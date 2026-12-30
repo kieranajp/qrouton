@@ -354,6 +354,27 @@ fn a_lost_decision_is_kept_but_a_renumbered_one_is_not_reported() {
     assert_eq!(lost(&page), ["F2 — Two\nAccepted"]);
 }
 
+// Catches a decision lost without a word when another finding with its title takes its number.
+#[test]
+fn a_finding_that_takes_the_number_of_its_namesake_does_not_hide_the_loss() {
+    let lost = |page: &Page| Vec::from_iter(page.edits.lost.iter().map(|f| f.copy()));
+    let first = "### F1 — Same\nEvidence: Here.\nTriage: accept\nKeep\n\n";
+    for evidence in ["There", "Here"] {
+        let second = |id| format!("### {id} — Same\nEvidence: {evidence}.\nTriage:\n");
+        let head = "# Review\n\n## Tests\n\n";
+        let both = format!("{head}{first}{}", second("F2"));
+        let mut page = Page::new("AUDIT", &both);
+        page.show(&format!("{head}{}", second("F1")));
+        assert_eq!(lost(&page), ["F1 — Same\nAccepted\nKeep"], "{evidence}");
+        page.show(&both);
+        assert!(lost(&page).is_empty(), "{evidence}");
+        // The decided one takes a new number, and nothing is lost.
+        let moved = first.replace("F1", "F2");
+        page.show(&format!("{head}{}\n{moved}", second("F1")));
+        assert!(lost(&page).is_empty(), "{evidence}");
+    }
+}
+
 // Catches one note that cannot be written holding back, or being blamed on, the others.
 #[test]
 fn an_unwritable_note_does_not_stop_the_rest() {

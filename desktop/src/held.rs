@@ -18,8 +18,8 @@ enum Depth {
 #[derive(Clone, PartialEq)]
 struct Place {
     depth: Depth,
-    /// The session, tab and lifetime of the terminal it would type in.
-    terminal: Option<[String; 3]>,
+    /// The connection, session, tab and lifetime of the terminal it would type in.
+    terminal: Option<(u64, [String; 3])>,
 }
 
 struct Press {
@@ -104,7 +104,10 @@ impl Workbench {
             Destination::Terminal(target)
                 if depth == Depth::Under(Layer::Workbench) && self.focus.is_focused(window) =>
             {
-                Some([self.view.chrome.slug.clone(), target.id, target.lifetime])
+                Some((
+                    self.view.epoch,
+                    [self.view.chrome.slug.clone(), target.id, target.lifetime],
+                ))
             }
             _ => None,
         };
@@ -150,7 +153,7 @@ mod tests {
             } else {
                 Layer::Form
             }),
-            terminal: terminal.map(|id| [id, id, id].map(String::from)),
+            terminal: terminal.map(|id| (0, [id, id, id].map(String::from))),
         }
     }
 

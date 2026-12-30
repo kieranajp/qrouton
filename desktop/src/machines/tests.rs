@@ -1350,6 +1350,42 @@ fn a_note_open_when_the_host_goes_is_kept_and_its_keys_reach_nobody(cx: &mut Tes
     }
 }
 
+// Catches a key held in the agent since before the link dropped sending again once the same
+// agent is back, whether or not the card came up meanwhile.
+#[gpui::test]
+fn a_key_held_in_the_agent_across_a_lost_link_sends_once(cx: &mut TestAppContext) {
+    for card in [false, true] {
+        let (rig, cx) = rig(Some("studio"), "", "", cx);
+        rig.send(|view| view.panes[0].target.generation = 1);
+        cx.run_until_parked();
+        let live = rig.views.borrow().clone();
+        let mut sent = rig
+            .root
+            .update(cx, |w, _| session::Sent::new(&mut w.commands));
+        hold(cx, "enter", false);
+        hold(cx, "enter", true);
+        assert_eq!(sent.take(), ["agent \\r", "agent \\r"]);
+        drop_link(&rig, retrying(Reason::Lost, ""));
+        cx.run_until_parked();
+        if card {
+            patience(cx);
+            hold(cx, "enter", true);
+        }
+        assert_eq!(shown(cx, "lost-card"), card);
+        back(&rig, &live, cx);
+        assert!(rig.root.read_with(cx, |w, _| w.typing("agent")));
+        for _ in 0..3 {
+            hold(cx, "enter", true);
+        }
+        assert_eq!(sent.take(), Vec::<String>::new(), "card {card}");
+        cx.simulate_event(gpui::KeyUpEvent {
+            keystroke: gpui::Keystroke::parse("enter").unwrap(),
+        });
+        press(cx, "enter");
+        assert_eq!(sent.take(), ["agent \\r"]);
+    }
+}
+
 // Catches a key still held on the card typing into the agent once the host is back, and a
 // held Enter sending nothing as the answer to ssh's next question.
 #[gpui::test]
