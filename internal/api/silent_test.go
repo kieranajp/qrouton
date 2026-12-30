@@ -64,7 +64,7 @@ func TestASilentClientLetsGo(t *testing.T) {
 
 	hub, path, _, tab := serveFlood(t, "exec cat")
 	proxy, hush := quietProxy(t, path)
-	silent, idle := openViewer(t, proxy, true, 0), openViewer(t, path, true, 0)
+	silent, idle := openViewer(t, proxy, true), openViewer(t, path, true)
 	silent.drive(tab)
 	idle.watch(tab)
 	stream, began := hub.streamFor(idle.id), time.Now()
