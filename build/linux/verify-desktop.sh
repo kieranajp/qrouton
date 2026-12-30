@@ -92,7 +92,7 @@ status_says() {
 	says "$1" "$2"
 }
 
-windows() { in_x xwininfo -root -tree > "$work/tree" && grep -c '"Qrouton": ("qrouton" "qrouton")' "$work/tree" || true; }
+windows() { in_x xwininfo -root -tree > "$work/tree" && grep -c 'Qrouton": ("qrouton" "qrouton")' "$work/tree" || true; }
 one_window() { [ "$(windows)" = 1 ]; }
 no_window() { [ "$(windows)" = 0 ]; }
 # drawn wants the many shades of smoothed text, since an empty window has a few.
