@@ -3,10 +3,16 @@
 package main
 
 import (
+	"os"
+	"os/exec"
+	"runtime"
+	"strings"
 	"testing"
 
+	v1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/config"
 	"github.com/kieranajp/qrouton/internal/launch"
+	"github.com/kieranajp/qrouton/internal/workbench"
 )
 
 // Catches a host's window that could open one of the host's paths on this
@@ -30,4 +36,46 @@ func TestARemoteWindowRunsNothingHere(t *testing.T) {
 func (p workbenchPorts) withHost(host string) workbenchPorts {
 	p.spec.Host = host
 	return p
+}
+
+// Catches a launch from ssh or a console that leaves a daemon behind for a window
+// that cannot open, and one that loses its ticket or stops possess.
+func TestNoDisplayStartsNothingButStillDeliversATicket(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("only Linux names its display in the environment")
+	}
+	h := newHost(t)
+	bin := h.gpuiLauncher(t)
+	h.companion(t, "exit 1")
+	t.Setenv("WAYLAND_DISPLAY", "")
+	refused := func(args ...string) {
+		t.Helper()
+		out, err := exec.CommandContext(t.Context(), bin, args...).CombinedOutput()
+		if err == nil || !strings.Contains(string(out), errNoDisplay.Error()) {
+			t.Fatalf("%q = %q, %v", args, out, err)
+		}
+	}
+	refused()
+	refused("--desktop", "gpui")
+	if err := os.Unsetenv("WAYLAND_DISPLAY"); err != nil {
+		t.Fatal(err)
+	}
+	refused("--ticket=https://linear.app/acme/issue/T-1")
+	if d := workbench.Discover(); d.Socket != "" {
+		t.Fatalf("a daemon started: %+v", d)
+	}
+	if out, err := h.run(); err != nil {
+		t.Fatalf("possess = %q, %v", out, err)
+	}
+	conn := h.window(t, workbench.Discover().Socket)
+	if out, err := exec.CommandContext(t.Context(), bin, "--ticket=https://linear.app/acme/issue/T-2").CombinedOutput(); err != nil {
+		t.Fatalf("a ticket for an open window = %q, %v", out, err)
+	}
+	offer, err := v1.NewAssemblyServiceClient(conn).Pending(t.Context(), &v1.AssemblyServicePendingRequest{})
+	if err != nil || !strings.HasSuffix(offer.GetTicket(), "/T-2") {
+		t.Fatalf("offered %v, %v", offer, err)
+	}
+	if opened := windowsLogged(t, h); len(opened) != 0 {
+		t.Fatalf("windows were tried: %q", opened)
+	}
 }

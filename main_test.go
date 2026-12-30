@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -38,9 +39,21 @@ const versionEnvVar = "QROUTON_TEST_VERSION"
 // moveWaitEnvVar shortens how long that process waits for the service.
 const moveWaitEnvVar = "QROUTON_TEST_MOVE_WAIT"
 
+// desktopEnvVar is the desktop that process opens when no flag names one.
+const desktopEnvVar = "QROUTON_TEST_DESKTOP"
+
+// wailsEnvVar has that process stand in for a Wails window instead of drawing one.
+const wailsEnvVar = "QROUTON_TEST_WAILS"
+
 func TestMain(m *testing.M) {
 	if os.Getenv(runMainEnvVar) == "1" {
 		version = os.Getenv(versionEnvVar)
+		defaultDesktop = cmp.Or(os.Getenv(desktopEnvVar), defaultDesktop)
+		if record := os.Getenv(wailsEnvVar); record != "" && len(os.Args) == 3 && os.Args[1] == "--"+workbenchSpecFlag {
+			if spec, err := launch.ParseWorkbenchSpec(os.Args[2]); err == nil && !spec.Daemon {
+				os.Exit(standInForWails(record, spec))
+			}
+		}
 		if wait, err := time.ParseDuration(os.Getenv(moveWaitEnvVar)); err == nil {
 			moveWait = wait
 		}
@@ -51,6 +64,26 @@ func TestMain(m *testing.M) {
 		os.Exit(0)
 	}
 	os.Exit(testenv.Main(m))
+}
+
+// standInForWails records its spec and says it is ready, unless a file beside the
+// record tells it to die.
+func standInForWails(record string, spec launch.WorkbenchSpec) int {
+	f, err := os.OpenFile(record, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return 1
+	}
+	defer f.Close()
+	if _, err := fmt.Fprintln(f, spec.Marshal()); err != nil {
+		return 1
+	}
+	if _, err := os.Stat(record + ".dies"); err == nil {
+		return 1
+	}
+	if err := spec.WindowReady(); err != nil {
+		return 1
+	}
+	return 0
 }
 
 // The one line the user gets back has to name something they recognise and a log

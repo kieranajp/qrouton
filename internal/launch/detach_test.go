@@ -3,6 +3,7 @@ package launch
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -376,6 +377,21 @@ func TestGPUIReady(t *testing.T) {
 	}
 }
 
+// Catches a launch that waits out a window which has already given its reason.
+func TestGPUIThatCannotDrawAndHangsIsEndedAtOnce(t *testing.T) {
+	dir := shortDir(t)
+	started := time.Now()
+	err := detachWindow(t.Context(), filepath.Join(dir, "host.sock"), os.Environ(), filepath.Join(dir, "client.log"), time.Minute, func(name string) []string {
+		return []string{"/bin/sh", "-c", `printf 'cannot draw: no GPU' > "$1"; exec sleep 60`, "sh", filepath.Join(dir, name)}
+	})
+	if !errors.Is(err, ErrCannotDraw) || !strings.HasSuffix(err.Error(), "no GPU") {
+		t.Fatalf("window = %v", err)
+	}
+	if waited := time.Since(started); waited > 30*time.Second {
+		t.Fatalf("waited %v", waited)
+	}
+}
+
 func TestFullLogPreventsDaemonAndWindowSpawn(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("requires /dev/full")
@@ -414,6 +430,20 @@ func TestDetachDesktopReturnsTheReasonAWindowGives(t *testing.T) {
 	}
 	if body, _ := os.ReadFile(filepath.Join(dir, spec.Ready)); string(body) != "failed: refused" {
 		t.Fatalf("the window wrote %q", body)
+	}
+}
+
+// Catches a GPUI window whose reason for failing reads as success. No generated
+// code is shared by the two languages.
+func TestGPUIMarksAFailureAsTheLauncherReadsIt(t *testing.T) {
+	source, err := os.ReadFile("../../desktop/src/strings.rs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, prefix := range map[string]string{"LAUNCH_FAILED": windowFailed, "CANNOT_DRAW": windowCannotDraw} {
+		if want := fmt.Sprintf("%s: &str = %q;", name, prefix); !strings.Contains(string(source), want) {
+			t.Errorf("the GPUI strings have no %s", want)
+		}
 	}
 }
 

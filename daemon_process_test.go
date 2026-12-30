@@ -44,16 +44,20 @@ type install struct {
 	ports         workbenchPorts
 	sockets, root string
 	records       string
+	// wails is where a stand-in for the Wails window writes the spec it was given.
+	wails string
 }
 
 func newInstall(t *testing.T) *install {
 	t.Helper()
 	sockets := filepath.Dir(fixtureSocket(t))
 	previous := workbench.SetSocketRootForTest(sockets)
-	in := &install{sockets: sockets, root: t.TempDir(), records: t.TempDir()}
+	in := &install{sockets: sockets, root: t.TempDir(), records: t.TempDir(), wails: filepath.Join(t.TempDir(), "wails")}
 	for name, value := range map[string]string{
 		"HOME": t.TempDir(), "XDG_CONFIG_HOME": t.TempDir(), "XDG_CACHE_HOME": t.TempDir(), "QROUTON_ROOT": "", "QROUTON_ORGS": "",
 		"GITHUB_TOKEN": "", runMainEnvVar: "1", socketRootEnvVar: sockets,
+		// A display that no window can reach.
+		"WAYLAND_DISPLAY": "qrouton-test", "DISPLAY": "", wailsEnvVar: in.wails,
 	} {
 		t.Setenv(name, value)
 	}

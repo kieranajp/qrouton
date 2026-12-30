@@ -169,6 +169,10 @@ const (
 	openedFormat     = "opened %s — window log: %s, daemon log: %s\n"
 	noSessionSubject = "an empty workbench"
 
+	gpuiFailedFormat   = "GPUI couldn’t start, so this is the Wails desktop. Reason: %s. Run qrouton --desktop gpui to try again."
+	gpuiMissingNotice  = "GPUI is not installed, so this is the Wails desktop."
+	bothDesktopsFailed = "%w; GPUI was tried first: %w"
+
 	unscopedNotice = "systemd-run --user --scope is unavailable (it needs systemd 254 or later and a user manager), so sessions and tabs share the workbench's cgroup"
 
 	macOSExecutablesDirName = "MacOS"

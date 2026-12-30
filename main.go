@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -40,6 +41,9 @@ import (
 // version is set by the package scripts via -X main.version. A build that is
 // not a release leaves it empty, which turns the update check off.
 var version string
+
+// defaultDesktop is the one to open when nobody names one.
+var defaultDesktop = desktopWails
 
 func main() {
 	if asker := os.Getenv(remote.AskpassEnvVar); asker != "" {
@@ -327,6 +331,9 @@ func detach(spec launch.WorkbenchSpec, env []string) error {
 }
 
 func detachWith(spec launch.WorkbenchSpec, env []string, window func(string, launch.WorkbenchSpec, []string) error) error {
+	if !hasDisplay() {
+		return errNoDisplay
+	}
 	bin, err := os.Executable()
 	if err != nil {
 		return err
@@ -342,6 +349,10 @@ func detachWith(spec launch.WorkbenchSpec, env []string, window func(string, lau
 		spec.Daemon, spec.Ticket, spec.TicketPrompt = false, "", ""
 	}
 	return window(bin, spec, env)
+}
+
+func hasDisplay() bool {
+	return runtime.GOOS != "linux" || os.Getenv("WAYLAND_DISPLAY") != "" || os.Getenv("DISPLAY") != ""
 }
 
 func startDaemon(bin string, spec launch.WorkbenchSpec, env []string) error {
@@ -533,7 +544,7 @@ func (p workbenchPorts) Open(ctx context.Context, host, asker string) error {
 // openHere is a launch as a menu would make it, which waits for its window.
 func (p workbenchPorts) openHere(ctx context.Context) error {
 	var said bytes.Buffer
-	cmd := exec.CommandContext(ctx, p.bin)
+	cmd := exec.CommandContext(ctx, p.bin, "--"+desktopFlag, desktopWails)
 	cmd.Env, cmd.Stderr = p.env, &said
 	err := cmd.Run()
 	if text := strings.TrimSpace(said.String()); err != nil && text != "" && ctx.Err() == nil {
