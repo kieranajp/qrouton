@@ -25,7 +25,7 @@ BOUND    := $(wildcard internal/api/*.go internal/config/*.go internal/desktop/*
 SOURCES  := $(wildcard $(FRONTEND)/*.html $(FRONTEND)/*.js $(FRONTEND)/*/index.html) \
             $(shell find $(FRONTEND)/src -type f 2>/dev/null)
 
-.PHONY: help build eval front front-check probe-check comment-check proto proto-check test race vet fmt check ci app archive cask-minimum deb deb-check headless headless-check install uninstall clean distclean
+.PHONY: help build eval front front-check probe-check comment-check proto proto-check test race vet fmt check ci app app-check archive cask-minimum deb deb-check headless headless-check install uninstall clean distclean
 .PHONY: gpui-build server-build server-binary gpui-boundary-check gpui-check gpui-run
 
 help:
@@ -47,7 +47,7 @@ help:
 	@echo 'Set VERSION=1.2.3 to package a release.'
 	@echo
 	@echo 'Used by CI and other targets:'
-	@echo '  archive cask-minimum comment-check deb-check eval fmt front front-check headless-check'
+	@echo '  app-check archive cask-minimum comment-check deb-check eval fmt front front-check headless-check'
 	@echo '  gpui-boundary-check probe-check proto proto-check race server-binary test vet'
 
 # The embedded asset tree is generated, and //go:embed fails to compile against
@@ -95,6 +95,9 @@ gpui-build:
 
 app: front
 	./build/macos/package.sh
+
+app-check: app
+	./build/macos/verify.sh dist/qrouton.app
 
 archive:
 	./build/macos/archive.sh
