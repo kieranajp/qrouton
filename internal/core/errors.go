@@ -139,7 +139,7 @@ func UnknownSession(slug string) error {
 // agentAlreadyRunning is a supervisor that outlived its workbench, which the one
 // workbench at a time means cannot happen — so it is reported rather than shown.
 func agentAlreadyRunning(slug string, pid int) error {
-	return fmt.Errorf("session %q already has an agent running as pid %d", slug, pid)
+	return fmt.Errorf("session %q already has an agent running as pid %d, or programs that it left in that process group", slug, pid)
 }
 
 func unknownOperation(op string) error {

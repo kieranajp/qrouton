@@ -141,7 +141,14 @@ func TestSessionsWaitingToReopenStartOnceAndByThemselves(t *testing.T) {
 	c := testWorkbench(t, newFakeClient(), opts)
 	startWorkbench(t, c, opts)
 	gone := make(chan struct{})
-	if err := c.Reopen([]string{"missing", "kraken"}, func(context.Context) error { <-gone; return nil }); err != nil {
+	if err := c.Reopen([]string{"missing", "kraken"}, func(ctx context.Context) error {
+		select {
+		case <-gone:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}); err != nil {
 		t.Fatal(err)
 	}
 	for what, start := range map[string]func() error{
@@ -201,10 +208,11 @@ func TestReplacingABusyCoreStopsNothingItself(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := c.Replace(StopWork, func(func() (string, string)) error { return nil }); !errors.Is(err, ErrHostBusy) {
+	err = c.Replace(StopWork, func(func() (string, string)) error { return nil })
+	made()
+	if !errors.Is(err, ErrHostBusy) {
 		t.Fatalf("a restart during a session start = %v", err)
 	}
-	made()
 	failed := errors.New("no successor")
 	err = c.Replace(StopWork, func(func() (string, string)) error {
 		if live := c.Sessions.Live(); len(live) != 1 || live[0] != "octopus" {

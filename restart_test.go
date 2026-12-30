@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/kieranajp/qrouton/internal/config"
 	"github.com/kieranajp/qrouton/internal/launch"
@@ -288,5 +289,35 @@ func TestRestartLeavesAManagedDaemonAlone(t *testing.T) {
 	answer, then := d.restart(workbench.RestartRequest{Force: true})
 	if answer.Result != workbench.RestartRefused || answer.Reason != errRestartManaged.Error() || then != nil {
 		t.Fatalf("a managed daemon answered %+v", answer)
+	}
+}
+
+// Catches a restart that stops agents whose sessions the new daemon cannot find,
+// because the sessions folder changed while they ran.
+func TestRestartRefusesWhileANewSessionsFolderWaits(t *testing.T) {
+	up := newUpgrade(t)
+	agent := up.starts(t, up.start(t), "octopus")[0]
+	up.installRelease(t, "2.0.0")
+	settings, err := config.ReadFile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings.Root = t.TempDir()
+	up.save(t, settings)
+	report, _, err := up.restart(t, "--"+forceFlag)
+	if err == nil || report.Result != workbench.RestartRefused || report.Reason != errRestartRootMoves.Error() || gone(agent.pid) {
+		t.Fatalf("restart = %+v, %v, agent gone %v", report, err, gone(agent.pid))
+	}
+}
+
+// Catches a forced stop whose agents come back at the next launch.
+func TestAForcedStopForgetsTheSessionsToReopen(t *testing.T) {
+	up := newUpgrade(t)
+	up.start(t)
+	if err := workbench.SaveReopen(workbench.ReopenList{Socket: "/gone.sock", Written: time.Now(), Sessions: []string{"octopus"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := up.run(possessStopName, "--"+forceFlag); err != nil || !absent(up.reopenList()) {
+		t.Fatalf("a forced stop = %v, list left %v", err, !absent(up.reopenList()))
 	}
 }

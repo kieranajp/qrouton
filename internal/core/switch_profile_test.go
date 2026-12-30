@@ -426,3 +426,16 @@ func TestSwitchProfileCopiesFromTheCommittedProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Catches a switch that meets a restart stopping the agent before there is a
+// daemon to take it over.
+func TestSwitchProfileDuringARestartStopsNothing(t *testing.T) {
+	t.Parallel()
+	f := newSwitchFixture(t, "claude")
+	f.record(t)
+	f.reg.retiring.Store(true)
+	if err := f.reg.SwitchProfile("octopus", "b"); !errors.Is(err, ErrShuttingDown) {
+		t.Fatalf("SwitchProfile = %v, want %v", err, ErrShuttingDown)
+	}
+	f.untouched(t)
+}

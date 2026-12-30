@@ -273,6 +273,8 @@ func (d *daemon) stopping(req workbench.StopRequest) (workbench.StopAnswer, func
 		if err := d.core.HandOver(func(func() (string, string)) error { return nil }); err != nil {
 			return workbench.StopAnswer{Refused: err.Error()}, nil
 		}
+	} else if err := workbench.DropReopen(); err != nil {
+		log.Printf(dropListLogFormat, err)
 	}
 	return answer, d.stop
 }

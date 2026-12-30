@@ -162,9 +162,9 @@ const (
 	nothingToStop        = "no qrouton daemon is running"
 	stoppedText          = "stopped the qrouton daemon"
 	restartedFormat      = "the daemon now runs build %s\n"
-	reopenedText         = "every session that was running has reopened, and its agent waits at the prompt"
+	reopenedText         = "every session that was running has been started again; an agent that could not resume says so in its terminal"
 	unopenedFormat       = "not reopened: %s\n"
-	reopenUnknownFormat  = "whether every session reopened is not known; the daemon log says: %s\n"
+	reopenUnknownText    = "the new daemon has not said whether every session reopened; qrouton possess status shows how it is"
 	unusableFormat       = "nothing was stopped, because the installed build cannot take over: %s"
 	stoppedWindowsFormat = "windows still open: %d. Run qrouton or qrouton possess to start a new daemon, which they will follow\n"
 
@@ -255,6 +255,8 @@ var (
 const (
 	browserStartLogFormat  = "browser start: not serving: %v"
 	reopenListLogFormat    = "daemon: cannot read which sessions to reopen: %v"
+	reopeningLogFormat     = "daemon: sessions to reopen after the restart: %s"
+	dropListLogFormat      = "daemon: cannot forget the sessions to reopen: %v"
 	restoreFailedLogFormat = "daemon: cannot publish its descriptor again: %v"
 	installedLogFormat     = "daemon: installed build %s is waiting"
 	unfitLogFormat         = "daemon: installed build %q cannot start: %v"

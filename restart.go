@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
+	"strings"
 	"time"
 
+	"github.com/kieranajp/qrouton/internal/config"
 	"github.com/kieranajp/qrouton/internal/core"
 	"github.com/kieranajp/qrouton/internal/environ"
 	"github.com/kieranajp/qrouton/internal/workbench"
@@ -28,6 +31,8 @@ type restartReport struct {
 	workbench.RestartAnswer
 	// Unopened names each session that did not reopen, with why.
 	Unopened []string `json:"unopened,omitempty"`
+	// Unconfirmed says that the new daemon never said whether they all did.
+	Unconfirmed bool `json:"unconfirmed,omitempty"`
 }
 
 func possessRestart(c *cli.Context) error {
@@ -42,10 +47,11 @@ func possessRestart(c *cli.Context) error {
 	if err != nil {
 		return err
 	}
-	known := true
 	if report.Result == workbench.RestartDone {
 		// Without the lock, which a window looking for the new daemon needs.
+		var known bool
 		report.Unopened, known = awaitReopened(c.Context)
+		report.Unconfirmed = !known
 	}
 	if c.Bool(jsonFlag) {
 		err = json.NewEncoder(c.App.Writer).Encode(report)
@@ -68,8 +74,8 @@ func possessRestart(c *cli.Context) error {
 		fmt.Fprintf(c.App.Writer, unopenedFormat, session)
 	}
 	switch {
-	case !known:
-		fmt.Fprintf(c.App.Writer, reopenUnknownFormat, daemonLog(discoverProcess().Socket))
+	case report.Unconfirmed:
+		fmt.Fprintln(c.App.Writer, reopenUnknownText)
 	case len(report.Unopened) == 0:
 		fmt.Fprintln(c.App.Writer, reopenedText)
 	}
@@ -135,6 +141,9 @@ func (d *daemon) restart(req workbench.RestartRequest) (workbench.RestartAnswer,
 	case found.Build == d.build:
 		return answer(workbench.RestartNothing, errSameBuild, found.Build), nil
 	}
+	if next, err := config.Load(); err == nil && next.Root != d.ports.cfg.Snapshot().Root && len(d.core.Sessions.Live()) != 0 {
+		return answer(workbench.RestartRefused, errRestartRootMoves, found.Build), nil
+	}
 	work, busy := core.KeepWork, errRestartBusy
 	if req.Force {
 		work, busy = core.StopWork, errRestartStarting
@@ -169,6 +178,8 @@ func (d *daemon) reopen() error {
 	if err != nil || list.Socket == "" {
 		return err
 	}
+	// The list goes before they start, so this is the only record of a crash's victims.
+	log.Printf(reopeningLogFormat, strings.Join(list.Sessions, ", "))
 	return d.core.Reopen(list.Sessions, func(ctx context.Context) error { return takeOver(ctx, list.Socket) })
 }
 

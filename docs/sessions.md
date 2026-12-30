@@ -142,6 +142,7 @@ Then it stops the agents and reopens their sessions, waiting at the prompt.
 - Claude Code resumes the conversation that the session recorded. The
   other agents resume the last one in that folder, as **Reload** does.
 - A session that cannot reopen stays closed. The command names it and says why.
+- It refuses while a new sessions folder waits in the settings.
 - A daemon that systemd runs refuses. Finish the work and run
   `qrouton possess`.
 
