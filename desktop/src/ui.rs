@@ -12,6 +12,7 @@ use gpui::{
     AnimationExt, App, ClickEvent, Div, ElementId, FocusHandle, FontWeight, MouseButton, Role,
     ScrollHandle, Stateful, Window, canvas, div, prelude::*, px, rgb,
 };
+pub(crate) use session::RowState;
 pub(crate) use session::{COLOURS, SYMBOLS, glyph, ink};
 pub use session::{OptionRow, SessionContent};
 pub(crate) use session::{SelectionEdges, age, crumb_cells};

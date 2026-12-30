@@ -155,6 +155,22 @@ pub(crate) fn glyph(name: &str, colour: u32) -> gpui::Svg {
     svg().data(format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><path d="{solid}" fill="white"/><path d="{line}" fill="none" stroke="white" stroke-width="2.2" stroke-linecap="round"/></svg>"#).as_bytes()).size(units(16.)).text_color(rgb(colour))
 }
 
+/// Where a corner mark sits on a session's row.
+#[derive(Clone, Copy)]
+enum Spot {
+    Top,
+    Foot { idle: bool },
+}
+
+impl Spot {
+    fn size(self) -> (f32, f32) {
+        match self {
+            Self::Foot { idle: true } => (15., 11.),
+            _ => (20., 19.),
+        }
+    }
+}
+
 struct Corner {
     colour: u32,
     glyph: SharedString,
@@ -175,28 +191,42 @@ impl Corner {
             label,
         }
     }
-    fn render(&self, left: bool) -> Div {
+    fn face(&self, spot: Spot) -> Div {
         let colour = rgb(self.colour);
+        let (width, height) = spot.size();
+        let (crust, symbol) = match spot {
+            Spot::Foot { idle: true } => (2., 9.),
+            _ => (3., 15.),
+        };
         row()
             .absolute()
-            .top_0()
-            .w(units(20.))
-            .h(units(19.))
+            .w(units(width))
+            .h(units(height))
             .justify_center()
-            .when(left, |d| {
-                d.left_0()
-                    .rounded_tl(units(RADIUS))
-                    .rounded_br(units(RADIUS))
-            })
-            .when(!left, |d| {
-                d.right_0()
-                    .rounded_tr(units(RADIUS))
-                    .rounded_bl(units(RADIUS))
-            })
             .bg(colour)
-            .border_b(units(3.))
+            .border_b(units(crust))
             .border_color(colour.blend(rgb(CHROME).opacity(0.35)))
-            .child(glyph(&self.glyph, ON_TAG).size(units(15.)))
+            .child(glyph(&self.glyph, ON_TAG).size(units(symbol)))
+    }
+    fn render(&self) -> Div {
+        self.face(Spot::Top)
+            .top_0()
+            .right_0()
+            .rounded_tr(units(RADIUS))
+            .rounded_bl(units(RADIUS))
+    }
+    /// In a collapsed row, under the crumb.
+    fn foot(&self, left: bool, idle: bool) -> Div {
+        let face = self.face(Spot::Foot { idle }).bottom_0();
+        if left {
+            face.left_0()
+                .rounded_bl(units(RADIUS))
+                .rounded_tr(units(RADIUS))
+        } else {
+            face.right_0()
+                .rounded_br(units(RADIUS))
+                .rounded_tl(units(RADIUS))
+        }
     }
 }
 
@@ -344,8 +374,11 @@ pub(crate) fn age(opened: SystemTime, now: SystemTime) -> Option<SharedString> {
 }
 
 pub struct SessionContent {
+    slug: SharedString,
     pub(crate) name: SharedString,
     detail: SharedString,
+    /// The detail is the folder's name, for want of a repository.
+    folder: bool,
     opened: Option<SystemTime>,
     age: Option<SharedString>,
     pulse: Pulse,
@@ -363,11 +396,11 @@ pub struct SessionContent {
 }
 
 impl SessionContent {
-    pub(crate) fn rail_tooltip(&self, item: Control) -> Control {
-        let description = self.description.clone();
-        item.content(|el| el.tip(description))
-    }
-    pub(crate) fn sticker_control(&self, slug: &str) -> Control {
+    pub(crate) fn sticker_control(&self, slug: &str, wide: bool, opening: bool) -> Control {
+        let idle = !opening && self.idle();
+        let spot = if wide { Spot::Top } else { Spot::Foot { idle } };
+        let (width, height) = spot.size();
+        let top = if wide { 0. } else { row_height(idle) - height };
         let mut item = Control::new(
             format!("sticker-{slug}"),
             format!("Change sticker for {}", self.name),
@@ -377,10 +410,10 @@ impl SessionContent {
         item.content(|el| {
             el.absolute()
                 .block_mouse_except_scroll()
-                .top_0()
+                .top(units(top))
                 .right_0()
-                .w(units(20.))
-                .h(units(19.))
+                .w(units(width))
+                .h(units(height))
                 .px_0()
                 .when(self.sticker.is_none(), |el| {
                     el.bg(rgb(EDGE))
@@ -388,7 +421,7 @@ impl SessionContent {
                         .group_hover("rail-row", |d| d.opacity(1.))
                         .hover(|d| d.opacity(1.).bg(rgb(MENU)))
                         .focus(|d| d.opacity(1.))
-                        .child(icon(Icon::Plus, ON_KEY).size(units(13.)))
+                        .child(icon(Icon::Plus, ON_KEY).size(units(13f32.min(height))))
                 })
         })
     }
@@ -401,7 +434,7 @@ impl SessionContent {
         self.heading
     }
     pub(crate) fn dashboard_sticker(&self) -> Option<Div> {
-        self.sticker.as_ref().map(|s| s.render(false))
+        self.sticker.as_ref().map(Corner::render)
     }
     pub(crate) fn prepare(sessions: &[SessionRow], stickers: &[Sticker]) -> Vec<Self> {
         let mut names = HashMap::new();
@@ -487,8 +520,10 @@ impl SessionContent {
             description.push_str(&format!(", {}", s.label));
         }
         Self {
+            slug: session.slug.clone().into(),
             name: name.clone().into(),
             detail,
+            folder: label.is_none(),
             age,
             opened,
             pulse,
@@ -511,33 +546,39 @@ impl SessionContent {
         matches!(self.status.1, Tone::Idle)
     }
 
-    fn facts(&self, state: RowState, idle: bool) -> Div {
+    /// What a wide row says beside its crumb, and the lines to repeat where they are cut.
+    fn facts(&self, state: RowState, idle: bool) -> (Div, Lines) {
         let RowState {
             selected,
             hit,
             current,
             opening,
             narrow,
+            whole,
             ..
         } = state;
         let detail = hit.and_then(|m| m.detail.as_ref());
         let marks = hit.map_or(&[][..], |m| m.name.as_slice());
+        // Without a repository the row falls back to the folder’s name, which the label leaves out.
+        let place = Some(self.detail.clone()).filter(|_| !(whole && self.folder));
         let compact = idle && hit.is_none();
         let bright = selected || !idle;
         let split_counts = narrow && compact && self.documents > 0 && self.todos > 0;
+        let name = highlighted(self.name.clone(), marks);
+        let mut lines = Lines(vec![(self.name.clone(), name.layout().clone())]);
         let mut text = column().flex_1().child(
             row()
                 .gap(units(MAIN_GAP))
-                .when(self.sticker.is_some(), |d| d.pr(units(13.)))
+                .when(self.sticker.is_some() && !whole, |d| d.pr(units(13.)))
                 .child(
                     crate::theme::heading(ROW_NAME)
                         .when(split_counts, |d| d.flex_1())
                         .min_w_0()
-                        .truncate()
+                        .when(!whole, |d| d.truncate())
                         .when(!bright, |d| {
                             d.font_weight(FontWeight::MEDIUM).text_color(rgb(ON_KEY))
                         })
-                        .child(highlighted(self.name.clone(), marks)),
+                        .child(name),
                 )
                 .when(split_counts, |el| {
                     el.child(count(self.documents, Icon::Doc, SESSION_DOC))
@@ -551,29 +592,35 @@ impl SessionContent {
             .mt(units(2.));
         if compact {
             facts = facts
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .child(self.detail.clone()),
-                )
+                .child(div().flex_1().min_w_0().truncate().children(place))
                 .when_some(self.age.clone(), |d, age| {
-                    d.child(div().min_w_0().truncate().child(age))
+                    d.child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .when(whole, |d| d.pl(units(GAP)))
+                            .child(age),
+                    )
                 });
         } else {
-            text = text.child(
+            let detail = match detail {
+                Some((text, ranges)) => {
+                    let detail = highlighted(text.clone().into(), ranges);
+                    lines.0.push((text.clone().into(), detail.layout().clone()));
+                    detail
+                }
+                None => highlighted(place.clone().unwrap_or_default(), &[]),
+            };
+            let shown = hit.is_some() || place.is_some();
+            text = text.children(shown.then(|| {
                 ROW_DETAIL
                     .apply(mono(div()))
                     .mt(units(1.))
                     .text_color(rgb(DIM))
                     .truncate()
-                    .child(if let Some((text, ranges)) = detail {
-                        highlighted(text.clone().into(), ranges)
-                    } else {
-                        highlighted(self.detail.clone(), &[])
-                    }),
-            );
+                    .debug_selector(|| "session-place".into())
+                    .child(detail)
+            }));
             let (label, tone) = if opening {
                 (crate::strings::OPENING, Tone::Quiet)
             } else {
@@ -617,7 +664,27 @@ impl SessionContent {
         if self.todos > 0 {
             facts = facts.child(count(self.todos, Icon::Todo, TODO));
         }
-        text.child(facts)
+        (text.child(facts), lines)
+    }
+
+    /// The wide row's words, for beside the crumb of a collapsed one.
+    pub(crate) fn label(&self, selected: bool, opening: bool) -> Div {
+        let idle = !opening && self.idle();
+        let state = RowState {
+            selected,
+            opening,
+            whole: true,
+            ..Default::default()
+        };
+        row()
+            .items_start()
+            .min_h(units(row_height(idle)))
+            .px(units(12.))
+            .pt(units(8.))
+            .pb(units(9.))
+            .rounded(units(RADIUS))
+            .bg(if selected { self.selected } else { self.hover })
+            .child(self.facts(state, idle).0)
     }
     fn render(&self, el: Stateful<Div>, state: RowState) -> Stateful<Div> {
         let RowState {
@@ -628,6 +695,8 @@ impl SessionContent {
             opening,
             hit,
             edge,
+            tip,
+            ..
         } = state;
         let mut description = self.description.clone();
         if let Some((text, _)) = hit.and_then(|m| m.detail.as_ref()) {
@@ -640,21 +709,13 @@ impl SessionContent {
             description = format!("{description}, {}", crate::strings::OPENING).into();
         }
         let idle = !opening && self.idle();
-        let height = if !wide {
-            RAIL_HEIGHT
-        } else if idle && hit.is_none() {
-            IDLE_HEIGHT
-        } else {
-            NAV_HEIGHT
-        };
         let el = el
             .aria_selected(selected)
-            .aria_description(description.clone())
-            .when(hit.is_some(), |el| el.tip(description))
+            .aria_description(description)
             .group("session")
             .px(units(if narrow { 6. } else { 9. }))
             .gap(units(NAV_GAP))
-            .h(units(height))
+            .h(units(row_height(idle && hit.is_none())))
             .when(hit.is_none(), |el| el.mb(units(SELECTED_MARGIN * edge)))
             .bg(if hit.is_none() {
                 self.rail_face.blend(self.selected.opacity(edge))
@@ -675,16 +736,25 @@ impl SessionContent {
                         .rounded_b(units(RADIUS)),
                 )
             })
-            .when(wide, |d| d.items_start().pt(units(8.)))
-            .when(!wide, |d| d.items_end().justify_center().pb(units(8.)))
+            .items_start()
+            .when(!wide, |d| d.justify_center())
+            .pt(units(8.))
             .child(
                 self.crumb
                     .tile(selected, idle)
-                    .when(wide, |d| d.mt(units(2.))),
+                    .debug_selector(|| format!("crumb-{}", self.slug))
+                    .mt(units(2.)),
             )
-            .when_some(self.sticker.as_ref(), |d, s| d.child(s.render(false)));
+            .when_some(self.sticker.as_ref(), |d, s| {
+                d.child(if wide {
+                    s.render()
+                } else {
+                    s.foot(false, idle)
+                })
+            });
         if wide {
-            return el.child(self.facts(state, idle));
+            let (facts, lines) = self.facts(state, idle);
+            return el.child(facts).when(tip, |el| lines.tip(el));
         }
         match self.status.1 {
             Tone::Warning => el.child(
@@ -693,17 +763,35 @@ impl SessionContent {
                     colour: GOLD,
                     label: String::new(),
                 }
-                .render(true),
+                .foot(true, idle),
             ),
-            Tone::Unread => el.child(unread_square().absolute().top(units(6.)).left(units(5.))),
+            Tone::Unread => el.child(unread_square().absolute().bottom(units(6.)).left(units(9.))),
             Tone::Failure => el.child(
                 icon(Icon::Failed, RED)
                     .absolute()
-                    .top(units(2.))
+                    .bottom(units(2.))
                     .left(units(2.)),
             ),
             _ => el,
         }
+    }
+}
+
+fn row_height(idle: bool) -> f32 {
+    if idle { IDLE_HEIGHT } else { NAV_HEIGHT }
+}
+
+/// Lines a row may cut short, as they were laid out.
+struct Lines(Vec<(SharedString, gpui::TextLayout)>);
+
+impl Lines {
+    /// Repeats in a tooltip only the lines that are cut.
+    fn tip(self, el: Stateful<Div>) -> Stateful<Div> {
+        el.tip_with(move || {
+            let cut = self.0.iter().filter(|(full, drawn)| drawn.text() != **full);
+            let cut: Vec<_> = cut.map(|(full, _)| full.as_ref()).collect();
+            (!cut.is_empty()).then(|| cut.join("\n").into())
+        })
     }
 }
 
@@ -745,14 +833,19 @@ fn unread_square() -> Div {
         .bg(rgb(GOLD))
 }
 
-struct RowState<'a> {
-    selected: bool,
-    wide: bool,
-    narrow: bool,
-    current: bool,
-    opening: bool,
-    hit: Option<&'a SessionMatch>,
-    edge: f32,
+#[derive(Default)]
+pub(crate) struct RowState<'a> {
+    pub selected: bool,
+    pub wide: bool,
+    pub narrow: bool,
+    pub current: bool,
+    pub opening: bool,
+    pub hit: Option<&'a SessionMatch>,
+    pub edge: f32,
+    /// Has a tooltip for the lines it cuts.
+    pub tip: bool,
+    /// Wraps long lines and does not cut them.
+    pub whole: bool,
 }
 
 pub struct OptionRow<'a> {
@@ -775,39 +868,23 @@ impl Control {
         Self::rail_item(
             id,
             session,
-            selected,
-            wide,
-            false,
-            f32::from(selected),
-            false,
+            RowState {
+                selected,
+                wide,
+                edge: f32::from(selected),
+                ..Default::default()
+            },
         )
     }
     pub(crate) fn rail_item(
         id: impl Into<ElementId>,
         session: &SessionContent,
-        selected: bool,
-        wide: bool,
-        narrow: bool,
-        edge: f32,
-        opening: bool,
+        state: RowState,
     ) -> Self {
         let name = format!("{}, {}", session.name, session.status.0);
         let mut item = Self::new(id, name, Role::Button);
-        item.hover = (!selected).then_some(session.hover);
-        item.content(|el| {
-            session.render(
-                el,
-                RowState {
-                    selected,
-                    wide,
-                    narrow,
-                    edge,
-                    opening,
-                    hit: None,
-                    current: false,
-                },
-            )
-        })
+        item.hover = (!state.selected).then_some(session.hover);
+        item.content(|el| session.render(el, state))
     }
 
     pub fn option(id: impl Into<ElementId>, option: OptionRow<'_>) -> Self {
@@ -832,11 +909,12 @@ impl Control {
                     RowState {
                         selected: option.selected,
                         wide: true,
-                        narrow: false,
+                        tip: true,
                         current: option.current,
                         opening: option.opening,
                         hit: Some(option.hit),
                         edge: f32::from(option.selected),
+                        ..Default::default()
                     },
                 )
             } else {

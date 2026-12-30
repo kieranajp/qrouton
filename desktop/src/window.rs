@@ -1016,6 +1016,10 @@ impl Workbench {
             comparison: self.comparison_requested(),
         }
     }
+    #[cfg(test)]
+    pub(crate) fn collapse_rail(&mut self) {
+        self.panes.collapse();
+    }
     pub(crate) fn wide_rail(&self) -> bool {
         self.panes.expanded_width(self.viewport()).is_some()
     }

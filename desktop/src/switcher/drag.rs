@@ -67,7 +67,7 @@ fn downwards<'a>(
     Some(place(source)? < place(target)?)
 }
 
-fn slugs(sessions: &[SessionRow]) -> impl Iterator<Item = &str> + Clone {
+pub(super) fn slugs(sessions: &[SessionRow]) -> impl Iterator<Item = &str> + Clone {
     sessions.iter().map(|session| session.slug.as_str())
 }
 
@@ -117,26 +117,31 @@ impl Rail {
         cx.notify();
     }
 
-    /// Points at the row under the pointer, as last drawn.
+    /// The session whose row, as last drawn, is at a point. Each row reaches halfway into the gaps.
+    pub(super) fn row_at(&self, at: Point<Pixels>) -> Option<&String> {
+        let gap = self.gap / 2.;
+        // A wheel turn can leave the offset past an end until the list is next laid out.
+        let offset = self.scroll.offset().y;
+        let y = at.y - offset.clamp(-self.scroll.max_offset().y, px(0.));
+        let holds = |row: gpui::Bounds<Pixels>| row.top() - gap <= y && y < row.bottom() + gap;
+        let index = (0..self.drawn.len())
+            .find(|index| self.scroll.bounds_for_item(*index).is_some_and(holds))?;
+        self.drawn
+            .get(index)
+            .filter(|_| self.scroll.bounds().contains(&at))
+    }
+
+    /// Points at the row under the pointer.
     fn aim(&mut self) {
         let Some(moving) = &self.moving else {
             return;
         };
-        let at = moving.at;
-        let (viewport, offset) = (self.scroll.bounds(), self.scroll.offset());
-        let gap = self.gap / 2.;
-        let target = (moving.travelled && viewport.contains(&at))
-            .then(|| {
-                self.drawn.iter().enumerate().find(|(index, _)| {
-                    self.scroll.bounds_for_item(*index).is_some_and(|row| {
-                        let y = at.y - offset.y;
-                        row.top() - gap <= y && y < row.bottom() + gap
-                    })
-                })
-            })
+        let target = moving
+            .travelled
+            .then(|| self.row_at(moving.at))
             .flatten()
-            .map(|(_, slug)| slug.clone())
-            .filter(|slug| *slug != moving.source);
+            .filter(|slug| **slug != moving.source)
+            .cloned();
         self.moving.as_mut().unwrap().target = target;
     }
 

@@ -3736,7 +3736,7 @@ fn narrow_rail_uses_a_warning_triangle_and_keeps_needs_you_accessible(cx: &mut T
     drag_rail_to(cx, 125.);
     assert!(cx.debug_bounds("rail-warning").is_none());
     let icon_row = cx.debug_bounds("session-second").unwrap();
-    assert_eq!(icon_row.size.height, px(58.));
+    assert_eq!(icon_row.size.height, px(71.));
     let edge = cx.debug_bounds("rail-divider").unwrap();
     assert_eq!(icon_row.size.width, edge.right() - px(18.));
     accessible(&tree(cx), "Button", "second, Needs you");
@@ -5404,7 +5404,11 @@ fn rail_sticker_clicks_leave_selection_alone_and_profiles_belong_to_the_context_
         tree(cx);
         let row = cx.debug_bounds("session-second").unwrap();
         let corner = cx.debug_bounds("sticker-second").unwrap();
-        assert_eq!(corner.top_right(), row.top_right());
+        if width > 1000. {
+            assert_eq!(corner.top_right(), row.top_right());
+        } else {
+            assert_eq!(corner.bottom_right(), row.bottom_right());
+        }
         click(cx, "sticker-second");
         assert!(root.read_with(cx, |w, _| matches!(
             w.address().destination,

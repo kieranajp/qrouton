@@ -129,6 +129,11 @@ impl Preferences {
         }
     }
 
+    #[cfg(test)]
+    pub fn collapse(&mut self) {
+        self.rail = Rail::Icons;
+    }
+
     pub fn expanded_width(&self, viewport: Viewport) -> Option<f32> {
         match self.rail {
             Rail::Expanded(width) if viewport.resizable_rail() => Some(width),

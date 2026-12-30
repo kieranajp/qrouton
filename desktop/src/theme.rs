@@ -372,6 +372,8 @@ pub const PAD: f32 = 8.;
 pub const COMPACT: f32 = 4.;
 pub const ICON_SIZE: f32 = 16.;
 pub const ICON_SMALL: f32 = 12.;
+/// Between the edge of a collapsed sidebar and its keys.
+pub const SIDE: f32 = 9.;
 pub const TILE: f32 = 30.;
 pub const NAV_GAP: f32 = 10.;
 pub const COUNT_GAP: f32 = 3.;
@@ -394,7 +396,6 @@ pub const ROW_DETAIL: Metrics = Metrics(11.5, 16.);
 pub const ROW_GAP: f32 = 2.;
 pub const IDLE_HEIGHT: f32 = 8. + ROW_NAME.1 + 2. + ROW_DETAIL.1 + 9.;
 pub const NAV_HEIGHT: f32 = IDLE_HEIGHT + 1. + ROW_DETAIL.1;
-pub const RAIL_HEIGHT: f32 = 58.;
 pub const READER_HEADER: f32 = 62.;
 pub const READING_MARGIN: f32 = 44.;
 pub const SEARCH_HEIGHT: f32 = 34.;

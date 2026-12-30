@@ -137,10 +137,8 @@ pub(crate) fn header(bar: Div) -> Div {
 
 impl Workbench {
     pub(crate) fn separate_frame(&self) -> bool {
-        (self.frame.left_width(self.view.scale()) > 0.
-            && (!self.wide_rail()
-                || self.rail_width() < self.frame.left_width(self.view.scale()) + 106.)
-            && cfg!(target_os = "linux"))
+        // A collapsed sidebar cannot hold keys on the left, and collapsing must not move its rows.
+        (self.frame.left_width(self.view.scale()) > 0. && cfg!(target_os = "linux"))
             || (self.frame.right_width() > 0.
                 && self.work_width() - self.frame.right_width() < 264.)
     }
@@ -172,5 +170,22 @@ impl Workbench {
             ));
         }
         Some(group)
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+
+    // Catches window keys on the left pushing the sidebar down only while it is collapsed.
+    #[gpui::test]
+    fn window_keys_on_the_left_keep_their_own_bar_in_both_widths(cx: &mut gpui::TestAppContext) {
+        let (bench, cx) = crate::assembly::tests::Bench::open(cx);
+        bench.root.update(cx, |w, _| {
+            w.frame.left[0] = Some(WindowButton::Close);
+            assert!(w.wide_rail() && w.separate_frame());
+            w.collapse_rail();
+            assert!(w.separate_frame());
+        });
     }
 }

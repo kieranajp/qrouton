@@ -1,4 +1,5 @@
 mod drag;
+mod label;
 pub(crate) mod search;
 use crate::{
     commands::{Intent, Layer},
@@ -7,7 +8,7 @@ use crate::{
     strings,
     theme::*,
     ui::{ActionIcon, Button, Control, KeySize, OptionRow},
-    ui::{SelectionEdges, SessionContent},
+    ui::{RowState, SelectionEdges, SessionContent},
     window::{Divider, Workbench},
 };
 use gpui::{Context, Div, Role, prelude::*, rgb};
@@ -164,6 +165,7 @@ pub(crate) struct Rail {
     /// The sessions in the order last drawn, and the space between them.
     drawn: Vec<String>,
     gap: gpui::Pixels,
+    label: label::Label,
 }
 
 impl Rail {
@@ -192,6 +194,7 @@ impl Rail {
                 press: Default::default(),
                 drawn: Vec::new(),
                 gap: Default::default(),
+                label: Default::default(),
             }
         })
     }
@@ -239,19 +242,25 @@ impl Render for Rail {
         self.edges.sample(window, cx.reduce_motion());
         self.check_drag(window, cx);
         self.gap = pixels(window, ROW_GAP);
-        if let Some(main) = self.owner.upgrade() {
-            let sessions = &main.read(cx).view.chrome.sessions;
-            self.drawn = sessions.iter().map(|row| row.slug.clone()).collect();
-        }
-        self.owner
+        let owner = self.owner.clone();
+        owner
             .update(cx, |main, cx| {
-                main.rail_body(self, main.resizable_rail(), cx)
+                let sessions = &main.view.chrome.sessions;
+                self.drawn = sessions.iter().map(|row| row.slug.clone()).collect();
+                let named = self.named(main, window, cx);
+                main.rail_body(self, main.resizable_rail(), named, cx)
             })
             .unwrap_or_else(|_| column())
     }
 }
 impl Workbench {
-    fn rail_body(&self, rail: &Rail, resizable: bool, cx: &mut Context<Self>) -> Div {
+    fn rail_body(
+        &self,
+        rail: &Rail,
+        resizable: bool,
+        named: Option<usize>,
+        cx: &mut Context<Self>,
+    ) -> Div {
         self.count_draw(|counts| counts.rail += 1);
         let wide = self.wide_rail();
         let chrome = &self.view.chrome;
@@ -267,38 +276,41 @@ impl Workbench {
             .overflow_y_scroll();
         let narrow = wide && self.rail_width() < 220.;
         let movable = self.can_move_sessions();
+        let opening = |slug: &str| self.editor.switcher().is_none() && self.opening(slug);
         for (session, content) in chrome.sessions.iter().zip(rail.rows.iter()) {
             let slug = session.slug.clone();
+            let selected = slug == chrome.slug;
+            let opening = opening(&slug);
             let item = Control::rail_item(
                 format!("session-{slug}"),
                 content,
-                slug == chrome.slug,
-                wide,
-                narrow,
-                rail.edges.depth(&slug, slug == chrome.slug),
-                self.editor.switcher().is_none() && self.opening(&slug),
+                RowState {
+                    selected,
+                    wide,
+                    narrow,
+                    opening,
+                    edge: rail.edges.depth(&slug, selected),
+                    tip: self.popup.is_none(),
+                    ..Default::default()
+                },
             );
-            let item = if self.popup.is_none() {
-                content.rail_tooltip(item)
-            } else {
-                item
+            let item = match rail.label.key(&slug) {
+                Some(key) => item.track(key),
+                None => item,
             };
             let corner = (self.view.mode == crate::session::Mode::Normal
                 && !chrome.stickers.is_empty())
             .then(|| {
                 self.bind(
-                    content.sticker_control(&slug),
+                    content.sticker_control(&slug, wide, opening),
                     Intent::Session(slug.clone(), crate::session_menu::Operation::Sticker),
                     cx,
                 )
                 .reveal(&rail.scroll)
             });
             let lit = matches!(&self.popup,Some(crate::commands::Popup::Session(target,_)) if *target==slug);
-            let item = item.content(|el| {
-                el.when(lit, |el| {
-                    el.bg(rgb(if chrome.slug == slug { RAISED } else { HOVER }))
-                })
-            });
+            let item = item
+                .content(|el| el.when(lit, |el| el.bg(rgb(if selected { RAISED } else { HOVER }))));
             let item = if movable {
                 self.draggable(item, &slug)
             } else {
@@ -341,9 +353,21 @@ impl Workbench {
         } else {
             KeySize::Small
         };
-        let pad = if wide { 11. } else { 9. };
+        let pad = if wide { 11. } else { SIDE };
         let separate = self.separate_frame();
         let native = cfg!(target_os = "macos");
+        // The window's own buttons fill a collapsed sidebar's header on macOS.
+        let low = native && !wide;
+        let switch = self.bind(
+            Control::icon("switch", strings::SWITCH_SESSION, ActionIcon::Switch, None).size(size),
+            Intent::Switch,
+            cx,
+        );
+        let (switch, low_switch) = if low {
+            (None, Some(switch))
+        } else {
+            (Some(switch), None)
+        };
         let header = row()
             .h(units(HEADER))
             .flex_none()
@@ -356,14 +380,7 @@ impl Workbench {
             .when(native && wide, |d| {
                 d.pl(units(self.frame.left_width(self.view.scale())))
             })
-            .child(
-                self.bind(
-                    Control::icon("switch", strings::SWITCH_SESSION, ActionIcon::Switch, None)
-                        .size(size),
-                    Intent::Switch,
-                    cx,
-                ),
-            )
+            .children(switch)
             .when(!native, |d| {
                 d.child(
                     self.bind(
@@ -392,11 +409,6 @@ impl Workbench {
             .size_full()
             .bg(rgb(RAIL))
             .pb(units(13.))
-            .when(native && !wide, |d| {
-                d.child(crate::frame::header(
-                    gpui::div().flex_none().h(units(HEADER)),
-                ))
-            })
             .child(crate::frame::header(header))
             .child(column().px(units(pad)).flex_none().child(dashboard))
             .child(
@@ -406,7 +418,15 @@ impl Workbench {
                     .mt(units(13.))
                     .mb(units(5.))
                     .child(list)
-                    .child(self.drag_tracker(cx)),
+                    .child(self.drag_tracker(cx))
+                    .when(!wide, |d| d.child(self.label_tracker())),
+            )
+            .children(named.map(|index| {
+                let slug = &chrome.sessions[index].slug;
+                rail.label(index, *slug == chrome.slug, opening(slug))
+            }))
+            .children(
+                low_switch.map(|key| row().justify_center().pb(units(8.)).flex_none().child(key)),
             )
             .children(
                 self.update_control(wide, cx)

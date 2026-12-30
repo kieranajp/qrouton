@@ -84,7 +84,7 @@ Build the plain version first and add a control when someone misses it. The to-d
 
 ## What qrouton is not
 
-- **Not a web app in a window.** No hover cards, toasts sliding in from a corner, marketing gradients or skeleton shimmer.
+- **Not a web app in a window.** No hover cards, toasts sliding in from a corner, marketing gradients or skeleton shimmer. The one exception is the label beside a crumb in the narrow sidebar, because nothing else there shows a session’s name.
 - **Not glass.** No blur, translucency or glow. Surfaces are opaque.
 - **Not a terminal theme.** Monospace marks machine text. It isn’t decoration.
 - **Not a game.** The keys are playful. Progress bars, streaks and celebrations are not coming.
@@ -522,12 +522,12 @@ The most important one to share, because it carries the most state: name, repos,
 | Session switcher | The full row, always three lines, in a wider list. Keyboard highlight looks like selection |
 | Dashboard, pull request groups | Heading form: one line, 24 px crumb, name at 14 px, same tint and sticker |
 | Dashboard, waiting and to-dos | Compact form: 24 to 28 px crumb and name only |
-| Narrow sidebar | Tile form: the crumb with its sticker. A butter `!` when it needs you, a small butter square when it is unread |
+| Narrow sidebar | Tile form: the crumb, at the same height as in the full row, so narrowing the sidebar moves no crumb. Under it on the left, a butter `!` when it needs you, a small butter square when it is unread, or a red cross when it failed. Under it on the right, the sticker. Pointing at a tile, or reaching it with the keyboard, shows the full row’s words in a label beside it |
 
 - Build the crumb, sticker and status text as parts, and the four forms as arrangements of them. A colour or wording change then happens once.
 - A **live** session has three lines: name, repo, status. An **idle** one, with no agent running, has two, with the repo and its age on the second, and its crumb at half strength. Live sessions stand out and a long list stays short.
 - A pulsing 8 px teal square sits before the status while agents work.
-- The repo is shown without its owner, which is in the tooltip. Document counts have a pink icon `#cfa9e0` and to-dos an orange one `#e6b08c`.
+- The repo is shown without its owner, unless two repos share a name. Screen readers always get the full name. A row has a tooltip only when its name is cut, and it holds the name alone. Document counts have a pink icon `#cfa9e0` and to-dos an orange one `#e6b08c`.
 - The **crumb** is generated from the session’s folder name: a 3 by 5 pattern mirrored to 5 by 5, always eight cells. Keep the exact pattern the boards use, or every session changes its face. It is the function called `crumb` in the script of the Agent working board. The ink also comes from the folder name. It is one of eight and carries no meaning, so two sessions can share one.
 - **Status text** has one source and one order: failed message, Needs you, Unread, agents working, Your turn, idle with its age.
 - **A running agent that has gone quiet** says Your turn. Some agents don’t report what they are doing, so silence is the only sign that they have finished.
@@ -858,9 +858,9 @@ The ink comes from the folder name too, never from the repo. It is one of eight 
 
 ## Stickers
 
-Stickers are the person’s own marks, chosen in Settings: a star, a question mark, a bookmark, an exclamation mark, each in one colour. They are solid, dark on their colour, and sit in the row’s top right corner, 20 by 19 px with a 3 px crust. They mean whatever the person decides, so the app never sets one or reads anything into it.
+Stickers are the person’s own marks, chosen in Settings: a star, a question mark, a bookmark, an exclamation mark, each in one colour. They are solid, dark on their colour, and sit in the row’s top right corner, 20 by 19 px with a 3 px crust. In the narrow sidebar they sit in the bottom right corner, and an idle session’s is 15 by 11 px with a 2 px crust, so that it clears the crumb. They mean whatever the person decides, so the app never sets one or reads anything into it.
 
-The butter `!` that marks a waiting session in the narrow sidebar is the app’s. Keep the two apart: the app’s mark goes on the left corner and the person’s on the right.
+The butter `!` that marks a waiting session in the narrow sidebar is the app’s. Keep the two apart: the app’s mark goes on the bottom left corner and the person’s on the bottom right.
 
 ## The logo
 
@@ -892,13 +892,13 @@ Dropdowns are drawn as qrouton keys, but once open they should work like the des
 ## macOS
 
 - Real menus in the menu bar: qrouton, File, Edit, View, Session, Window, Help. Everything in a right-click menu is also in Session, for the open one.
-- Window buttons at the top left, inside the sidebar’s 50 px header. No separate title bar.
+- Window buttons at the top left, inside the sidebar’s 50 px header. No separate title bar. In the narrow sidebar they fill that header, so Switch session moves to the foot, above New session.
 - Settings is its own window, opened with ⌘ and comma.
 - Drag the window by any empty part of the header line.
 
 ## Linux with a desktop, such as GNOME
 
-- Qrouton draws its own frame, with minimise, maximise and close as 24 px circles at the right end of the tab strip. Follow the desktop’s setting if someone has moved them left or removed some.
+- Qrouton draws its own frame, with minimise, maximise and close as 24 px circles at the right end of the tab strip. Follow the desktop’s setting if someone has moved them left or removed some. On the left they get a bar of their own above the sidebar, because a narrow sidebar cannot hold them.
 - A main menu key at the top of the sidebar holds Switch session, Settings, Full screen, About and Quit. There is no menu bar.
 - Shortcuts use Ctrl where macOS uses ⌘, except in the terminal, where Ctrl belongs to the shell. Copy and paste there are Ctrl Shift C and V.
 

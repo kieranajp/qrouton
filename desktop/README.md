@@ -108,7 +108,7 @@ If the connection drops, use **Check again** after signing in.
 
 The sidebar shows activity on a third line. A running agent that has gone
 quiet says **Your turn**. A session with no agent running is dimmed, and
-shows how long ago it opened. Hover over a row to see full repository names. The
+shows how long ago it opened. Hover over a name that is cut to see all of it. The
 pattern and colour of its icon both come from the session folder name, so
 they stay the same after a restart. Two sessions can share a colour.
 
@@ -294,7 +294,8 @@ Drag the sidebar’s right edge to resize it between 160 and 360 logical pixels.
 Pull past the minimum to snap to icons. Drag the same edge right to reopen.
 Drag the divider beside the work pane to resize that pane independently.
 Each window keeps both preferences across session switches. Below 1100 logical
-pixels the sidebar temporarily shows crumbs only. Below 760 the work pane
+pixels the sidebar temporarily shows crumbs only. Point at a crumb, or reach it
+with Tab, to see its session’s name and status beside it. Below 760 the work pane
 stacks above the agent. Widen the window to restore the previous layout.
 
 Zoom changes text, controls and terminal cells for this window. Other
