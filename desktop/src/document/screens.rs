@@ -132,7 +132,10 @@ impl DocumentPane {
         let d = &r.source.doc;
         let edits = self.scope().edits?;
         let (key, draft) = edits.conflict(&self.shown.instance, d, a, [None, None])?;
-        if edits.saving(key) || a.item(key).is_some_and(|item| item.title == draft.title) {
+        if self.editing(id).is_some_and(|e| e.note.is_some())
+            || edits.saving(key)
+            || a.item(key).is_some_and(|item| item.title == draft.title)
+        {
             return None;
         }
         let mut actions = row();

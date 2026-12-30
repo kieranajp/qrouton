@@ -904,12 +904,14 @@ impl Workbench {
                 };
                 let shown = self.scope(&id, cx).showing(d, item);
                 let Op::Pick(choice) = op else {
+                    self.writing = true;
                     let field = Input::embedded(&self.focus, Field::note(shown.note));
                     self.transition(
                         Editor::Note {
                             document: id,
                             key: item.key.clone(),
                             field,
+                            typed: false,
                         },
                         cx,
                     );
@@ -938,7 +940,9 @@ impl Workbench {
             Op::Discard(k) => {
                 let edits = Arc::make_mut(self.answers.get_mut(&key).unwrap());
                 edits.drafts.remove(&k);
-                edits.message = None;
+                if !edits.pending() {
+                    edits.message = None;
+                }
                 self.flush(&id, cx);
             }
             Op::DiscardLost(finding) => {
@@ -1100,11 +1104,13 @@ impl Workbench {
             Select(id) => {
                 self.dismiss(cx);
                 self.leave_document(cx);
+                self.resume_typing();
                 self.dispatch(Action::Select(id), cx);
             }
             NewShell => {
                 self.dismiss(cx);
                 self.leave_document(cx);
+                self.resume_typing();
                 self.dispatch(Action::NewShell, cx);
             }
             Close(id) => self.close_tab(&id, cx),
@@ -1124,6 +1130,7 @@ impl Workbench {
             }),
             Open(path) | RepositoryDocument(_, path) => {
                 self.dismiss(cx);
+                self.resume_typing();
                 self.dispatch(Action::OpenDocument(path, None), cx);
             }
             Find(id) => self.open_find(&id, cx),
@@ -1192,7 +1199,10 @@ impl Workbench {
             Destination::Blocked
         } else if self.searching() {
             Destination::Search(self.editor.finding().map(str::to_owned))
-        } else if matches!(self.keyboard, Keyboard::Gallery | Keyboard::Slides) {
+        } else if matches!(
+            self.keyboard,
+            Keyboard::Gallery | Keyboard::Slides | Keyboard::Interrupted
+        ) {
             Destination::Blocked
         } else if let Some(id) = self.keyboard.document() {
             Destination::Document(id.to_owned())
@@ -1666,9 +1676,16 @@ impl Workbench {
                 },
             }
         } else if matches!(self.keyboard, Keyboard::Gallery | Keyboard::Slides) {
+        } else if self.keyboard == Keyboard::Interrupted {
+            if key == "escape" {
+                self.resume_typing();
+            }
         } else if let Some(id) = self.keyboard.document() {
             match key {
-                "escape" => self.leave_document(cx),
+                "escape" => {
+                    self.leave_document(cx);
+                    self.resume_typing();
+                }
                 "pageup" | "pagedown" => {
                     let direction = if key == "pageup" { -1. } else { 1. };
                     self.reader

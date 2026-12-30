@@ -177,7 +177,7 @@ impl DocumentPane {
                         edits.is_some_and(|e| e.failed_beside(&self.shown.instance, d, a, shown));
                     if failed {
                         actions = actions.child(alone(
-                            "save-review",
+                            "save-others",
                             if kind == Kind::Spec {
                                 strings::TRY_AGAIN
                             } else {

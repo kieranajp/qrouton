@@ -18,6 +18,8 @@ pub(crate) enum Editor {
         field: Input,
         document: String,
         key: String,
+        /// Something was typed since it opened.
+        typed: bool,
     },
     Find {
         field: Input,

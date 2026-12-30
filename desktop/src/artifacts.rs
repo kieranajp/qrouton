@@ -99,6 +99,15 @@ impl Item {
             &self.source
         }
     }
+    /// Whether this is surely the same item as `old`, with the same answer.
+    pub(crate) fn same(&self, old: &Item) -> bool {
+        !self.twin
+            && !old.twin
+            && self.key == old.key
+            && self.title == old.title
+            && self.context() == old.context()
+            && self.saved == old.saved
+    }
     /// The answer as it reads back once it is saved.
     pub(crate) fn settled(&self, value: &Answer) -> Answer {
         let note = if self.label == "Todo" {

@@ -690,6 +690,24 @@ mod tests {
         assert!(w.save().is_none());
     }
 
+    // Catches typing cut off when the agent rewrites the question, and a note that cannot be copied.
+    #[gpui::test]
+    fn a_note_on_a_rewritten_question_stays_open_and_can_be_copied(cx: &mut TestAppContext) {
+        let spec = "## Open questions\n\n### Q1 — When?\n\n- A. Now\n\nAnswer:\n\n### Q2 — Who?\n\nAnswer:\n";
+        let mut w = ReviewWindow::open(cx);
+        w.show("SPEC", spec);
+        w.click("chapter-0");
+        w.note();
+        w.cx.simulate_keystrokes("a b");
+        w.push("edited", &spec.replace("When", "Where"));
+        w.at("copy-draft");
+        w.cx.simulate_keystrokes("c");
+        w.click("copy-draft");
+        let copied = w.cx.read_from_clipboard().unwrap().text().unwrap();
+        assert_eq!(copied, "abc");
+        assert!(w.save().is_none());
+    }
+
     #[gpui::test]
     fn returning_to_the_document_before_ack_does_not_resume_automatic_advance(
         cx: &mut TestAppContext,

@@ -35,6 +35,17 @@ pub(crate) enum Keyboard {
     Gallery,
     Slides,
     Document(String),
+    /// A document left the screen while someone was writing in it. Keys go nowhere until they
+    /// choose where to type.
+    Interrupted,
+}
+
+/// The note that was open when a new view arrived.
+struct OpenNote {
+    source: std::rc::Rc<document::Source>,
+    drafted: bool,
+    /// The new version is the one this window saved.
+    own: bool,
 }
 
 impl Keyboard {
@@ -95,6 +106,8 @@ pub struct Workbench {
     pub(crate) gallery: gpui::Entity<Gallery>,
     pub(crate) slides: gpui::Entity<crate::slides::Slides>,
     pub(crate) keyboard: Keyboard,
+    /// The document has the keyboard because of a note, so losing it must not reach a terminal.
+    pub(crate) writing: bool,
     /// The document kept beside whichever one is selected.
     pub(crate) companion: Option<String>,
     wide: bool,
@@ -275,6 +288,7 @@ impl Workbench {
             gallery,
             slides,
             keyboard: Default::default(),
+            writing: false,
             companion: None,
             wide: false,
             full_screen: Default::default(),
@@ -423,28 +437,9 @@ impl Workbench {
             self.reader
                 .update(cx, |pane, _| pane.workspace.cancel_advance());
         }
-        if let Editor::Note { document, key, .. } = &self.editor
-            && let Some(old) = self.view.documents.get(document)
-            && (reset
-                || changed
-                || next.instance != self.view.instance
-                || next.documents.get(document).is_none_or(|d| {
-                    d.source != old.source
-                        || (d.hash != old.hash
-                            && !self
-                                .edits(old)
-                                .is_some_and(|e| e.matches_save(&next.instance, d)))
-                }))
-        {
-            if let Some(edits) = self
-                .answers
-                .get_mut(&(self.view.chrome.slug.clone(), old.source.clone()))
-                && edits.drafts.contains_key(key)
-            {
-                Arc::make_mut(edits).abandon(key);
-            }
-            self.replace_editor(Editor::Closed, cx);
-        }
+        let writing = self.writing && self.keyboard.document().is_some();
+        let interrupted = self.interrupt_note(&next, reset || changed, cx);
+        let note = self.open_note(&next, cx);
         if let Some(Popup::Header { id, .. }) = &self.popup
             && (changed
                 || self.view.selection != next.selection
@@ -475,7 +470,112 @@ impl Workbench {
             pane.sync(&self.view, self.provider(), &self.links, cx)
         });
         self.last = Some(next);
-        self.reconcile_session(reset, connected, changed, focus_changed, cx);
+        self.reconcile_session(reset, connected, changed, focus_changed, note, cx);
+        if interrupted || writing && self.keyboard == Keyboard::None {
+            self.keyboard = Keyboard::Interrupted;
+        }
+    }
+
+    /// Closes an open note whose document is leaving the screen, and keeps its text as a draft.
+    fn interrupt_note(&mut self, next: &View, leaving: bool, cx: &mut Context<Self>) -> bool {
+        let Editor::Note { document, key, .. } = &self.editor else {
+            return false;
+        };
+        let Some(old) = self.view.documents.get(document) else {
+            return false;
+        };
+        let same = |d: &Arc<qrouton_rpc::v1::Document>| d.source == old.source;
+        if !leaving
+            && next.instance == self.view.instance
+            && next.documents.get(document).is_some_and(same)
+        {
+            return false;
+        }
+        if let Some(edits) = self
+            .answers
+            .get_mut(&(self.view.chrome.slug.clone(), old.source.clone()))
+            && edits.drafts.contains_key(key)
+        {
+            Arc::make_mut(edits).abandon(key);
+        }
+        self.replace_editor(Editor::Closed, cx);
+        true
+    }
+
+    fn open_note(&self, next: &View, cx: &gpui::App) -> Option<OpenNote> {
+        let Editor::Note { document, key, .. } = &self.editor else {
+            return None;
+        };
+        let source = self.reader.read(cx).workspace.source(document)?;
+        let edits = self.edits(&source.doc);
+        Some(OpenNote {
+            drafted: edits.is_some_and(|e| e.drafts.contains_key(key)),
+            own: next
+                .documents
+                .get(document)
+                .is_some_and(|d| edits.is_some_and(|e| e.matches_save(&next.instance, d))),
+            source,
+        })
+    }
+
+    /// Keeps an open note in place while its own item is unchanged. If the item changed or went,
+    /// what was typed stays open as a conflict, and a note nobody typed in closes.
+    fn keep_note(&mut self, before: OpenNote, cx: &mut Context<Self>) {
+        let Editor::Note {
+            document,
+            key,
+            typed,
+            ..
+        } = &self.editor
+        else {
+            return;
+        };
+        let workspace = &self.reader.read(cx).workspace;
+        let Some(source) = workspace.source(document) else {
+            return self.replace_editor(Editor::Closed, cx);
+        };
+        let now = source.artifact.items.iter().position(|i| i.key == *key);
+        let item = now.map(|n| &source.artifact.items[n]);
+        let conflicted = self.edits(&source.doc).is_some_and(|edits| {
+            edits.conflicted(&self.view.instance, &source.doc, &source.artifact, key)
+        });
+        let unchanged = if before.drafted || before.own {
+            !conflicted && item.is_some()
+        } else {
+            source.doc.hash == before.source.doc.hash
+                || item
+                    .zip(before.source.artifact.item(key))
+                    .is_some_and(|(new, old)| new.same(old))
+        };
+        if unchanged {
+            if !workspace.note_visible(document, key) {
+                let (document, key, n) = (document.clone(), key.clone(), now.unwrap());
+                let shown = self.reader.update(cx, |pane, cx| {
+                    pane.change(cx, |ws| ws.turn(&document, n));
+                    pane.workspace.note_visible(&document, &key)
+                });
+                if !shown {
+                    self.dismiss(cx);
+                }
+            }
+        } else if conflicted && *typed {
+            if let Some(field) = self.editor.field_mut()
+                && field.composing()
+            {
+                field.cancel_composition();
+                self.discarded_preedit = true;
+            }
+        } else {
+            self.replace_editor(Editor::Closed, cx);
+        }
+    }
+
+    /// Lets keys reach the terminal again after a note was interrupted.
+    pub(crate) fn resume_typing(&mut self) {
+        self.writing = false;
+        if self.keyboard == Keyboard::Interrupted {
+            self.keyboard = Keyboard::None;
+        }
     }
     fn reconcile_session(
         &mut self,
@@ -483,6 +583,7 @@ impl Workbench {
         connected: bool,
         changed: bool,
         focus_changed: bool,
+        note: Option<OpenNote>,
         cx: &mut Context<Self>,
     ) {
         if let Some(target) = self.composition.target.as_mut() {
@@ -555,11 +656,8 @@ impl Workbench {
             pane.sync(&self.view, self.companion.as_deref(), &self.links, cx)
         });
         self.sync_answers(cx);
-        if let Editor::Note { document, key, .. } = &self.editor
-            && (self.view.selected_tab() != Some(document)
-                || !self.reader.read(cx).workspace.note_visible(document, key))
-        {
-            self.dismiss(cx);
+        if let Some(note) = note {
+            self.keep_note(note, cx);
         }
         self.start_setup(cx);
         if self.setup.is_none() && connected {
@@ -797,6 +895,7 @@ impl Workbench {
     }
     pub(crate) fn choose(&mut self, slug: String, cx: &mut Context<Self>) {
         self.warning = None;
+        self.resume_typing();
         if self.view.chrome.slug == slug {
             self.dismiss(cx);
             return;
@@ -955,6 +1054,7 @@ impl Workbench {
     pub(crate) fn activate(&mut self, target: Target, window: &mut Window, cx: &mut Context<Self>) {
         self.dismiss(cx);
         self.leave_document(cx);
+        self.resume_typing();
         self.keyboard = Keyboard::None;
         self.navigating = false;
         self.focus.focus(window, cx);

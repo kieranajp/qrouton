@@ -716,7 +716,7 @@ impl Workspace {
     pub fn note_visible(&self, id: &str, key: &str) -> bool {
         self.readers
             .get(id)
-            .and_then(Reader::item)
+            .and_then(Reader::on_screen)
             .is_some_and(|item| item.key == key)
     }
     #[cfg(test)]

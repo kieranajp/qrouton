@@ -632,17 +632,19 @@ impl Workbench {
             field,
             document,
             key,
-            ..
-        } = &self.editor
+            typed,
+        } = &mut self.editor
         else {
             return;
         };
         if field.composing() {
             return;
         }
+        *typed = true;
+        let (document, key, note) = (document.clone(), key.clone(), field.text().to_owned());
         self.reader
             .update(cx, |pane, _| pane.workspace.cancel_advance());
-        let Some(source) = self.reader.read(cx).workspace.source(document) else {
+        let Some(source) = self.reader.read(cx).workspace.source(&document) else {
             return;
         };
         let d = &source.doc;
@@ -650,20 +652,20 @@ impl Workbench {
         if let Some(edits) = self
             .answers
             .get_mut(&scope)
-            .filter(|e| e.conflicted(&self.view.instance, d, &source.artifact, key))
+            .filter(|e| e.conflicted(&self.view.instance, d, &source.artifact, &key))
         {
-            let draft = Arc::make_mut(edits).drafts.get_mut(key).unwrap();
-            draft.answer.note = field.text().to_owned();
+            let draft = Arc::make_mut(edits).drafts.get_mut(&key).unwrap();
+            draft.answer.note = note;
             return;
         }
-        let Some(item) = source.artifact.item(key) else {
+        let Some(item) = source.artifact.item(&key) else {
             return;
         };
         let mut answer = self
             .edits(d)
-            .and_then(|e| e.drafts.get(key))
+            .and_then(|e| e.drafts.get(&key))
             .map_or_else(|| item.saved.clone(), |d| d.answer.clone());
-        answer.note = field.text().to_owned();
+        answer.note = note;
         let edits = self.answers.entry(scope).or_default();
         Arc::make_mut(edits).edit(&self.view.instance, d, item, answer);
     }

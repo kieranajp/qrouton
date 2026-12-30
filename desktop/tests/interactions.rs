@@ -3025,6 +3025,170 @@ fn unchanged_tasks_disable_send_and_a_failed_choice_keeps_the_saved_progress(
     accessible(&tree(cx), "Button", "Save again");
 }
 
+const LIST: &str = "# Tasks\n- [ ] Mine\n- [ ] Theirs\n";
+
+/// Opens a to-do list with a note open on its first item, beside a terminal that takes keys.
+fn typing<'a>(
+    cx: &'a mut TestAppContext,
+    note: &str,
+) -> (Entity<Workbench>, Views, &'a mut VisualTestContext) {
+    let (root, sender, cx) = setup(cx);
+    cx.simulate_resize(gpui::size(gpui::px(1440.), gpui::px(900.)));
+    cx.simulate_accessibility_activation();
+    show_structured(&sender, cx, "TODO", LIST);
+    click(cx, "review-note");
+    cx.simulate_input(note);
+    (root, sender, cx)
+}
+
+fn note(root: &Entity<Workbench>, cx: &mut VisualTestContext) -> String {
+    root.read_with(cx, |w, _| w.query().to_owned())
+}
+
+// Catches the note closing under the person, and keys reaching a terminal.
+#[gpui::test]
+fn typing_a_note_continues_while_the_file_changes(cx: &mut TestAppContext) {
+    let (root, sender, cx) = typing(cx, "abd");
+    cx.simulate_keystrokes("left");
+    show_structured(&sender, cx, "TODO", &LIST.replace("Theirs", "Changed"));
+    cx.simulate_input("c");
+    assert_eq!(note(&root, cx), "abcd");
+    // A composition carries on too.
+    cx.update(|window, cx| {
+        root.update(cx, |w, cx| {
+            w.replace_and_mark_text_in_range(None, "か", None, window, cx)
+        })
+    });
+    show_structured(&sender, cx, "TODO", &format!("Intro\n\n{LIST}"));
+    cx.update(|window, cx| {
+        root.update(cx, |w, cx| w.replace_text_in_range(None, "仮", window, cx))
+    });
+    assert_eq!(note(&root, cx), "abc仮d");
+    // Its own item goes, as when a file is read half-written, and comes back.
+    show_structured(&sender, cx, "TODO", "# Tasks\n");
+    accessible(&tree(cx), "Button", "Copy it");
+    cx.simulate_input("e");
+    show_structured(&sender, cx, "TODO", LIST);
+    assert!(cx.debug_bounds("copy-draft").is_none());
+    accessible(&tree(cx), "Button", "Done");
+    cx.simulate_input("f");
+    assert_eq!(note(&root, cx), "abc仮efd");
+    // The agent rewrites it for good.
+    show_structured(&sender, cx, "TODO", &LIST.replace("Mine", "Rewritten"));
+    cx.simulate_input("g");
+    click(cx, "copy-draft");
+    assert_eq!(
+        cx.read_from_clipboard().unwrap().text().unwrap(),
+        "open\nabc仮efgd"
+    );
+    assert!(cx.debug_bounds("workbench-notice").is_none());
+}
+
+// Catches keys meant for a note reaching the agent once the note is taken off the screen.
+#[gpui::test]
+fn an_interrupted_note_never_types_into_the_terminal(cx: &mut TestAppContext) {
+    type Change = fn(&mut View);
+    let changes: [(&str, Change); 5] = [
+        ("another tab", |v| {
+            v.surfaces.tabs.push(Tab {
+                id: "other".into(),
+                kind: "overview".into(),
+                ..Default::default()
+            });
+            v.surfaces.selected = "other".into();
+        }),
+        ("closed", |v| {
+            v.surfaces.tabs.retain(|t| t.id != "plan");
+            v.documents.remove("plan");
+        }),
+        ("reconnected", |v| v.epoch += 1),
+        ("restarted", |v| v.instance = "next".into()),
+        ("lost", |v| v.status = State::Error("gone".into())),
+    ];
+    for (n, (name, change)) in changes.into_iter().chain(changes).enumerate() {
+        let (root, sender, cx) = typing(cx, "ab");
+        // Enter finishes the note. What follows may still be meant for the page.
+        if n >= changes.len() {
+            cx.simulate_keystrokes("enter");
+        }
+        sender.send_modify(change);
+        cx.run_until_parked();
+        tree(cx);
+        cx.simulate_input("cd");
+        cx.simulate_keystrokes("enter");
+        if name == "lost" {
+            sender.send_modify(|v| {
+                v.status = State::Connected;
+                v.epoch += 1;
+            });
+            cx.run_until_parked();
+            tree(cx);
+            cx.simulate_input("ef");
+            cx.simulate_keystrokes("enter");
+        }
+        assert!(cx.debug_bounds("workbench-notice").is_none(), "{name}");
+        // Keys reach the terminal again once the person leaves the note.
+        cx.simulate_keystrokes("escape enter");
+        tree(cx);
+        assert!(cx.debug_bounds("workbench-notice").is_some(), "{name}");
+        // The text is still held, and closing the window asks about it.
+        assert!(!cx.simulate_close(), "{name}");
+        accessible(&tree(cx), "Button", "Discard and close");
+        drop(root);
+    }
+}
+
+// Catches the notice being out of reach, or copying less than the decision.
+#[gpui::test]
+fn a_removed_finding_offers_its_decision_to_copy_or_discard(cx: &mut TestAppContext) {
+    let (_root, sender, cx) = review_spec(cx, "");
+    sender.send_modify(|v| {
+        Arc::make_mut(v.documents.get_mut("plan").unwrap()).tells = vec!["Duplicated".into()]
+    });
+    let audit = "# Review\n## Duplicated\n### F1 — One\nTriage: reject\nNot ours\n\n### F2 — Two\nTriage:\n";
+    for rest in [
+        "# Review\n## Duplicated\n### F2 — Two\nTriage:\n",
+        "# Review\n",
+        "",
+    ] {
+        show_structured(&sender, cx, "AUDIT", audit);
+        assert!(cx.debug_bounds("copy-lost-0").is_none());
+        show_structured(&sender, cx, "AUDIT", rest);
+        accessible(&tree(cx), "Alert", "A finding you decided was removed");
+        click(cx, "copy-lost-0");
+        assert_eq!(
+            cx.read_from_clipboard().unwrap().text().unwrap(),
+            "F1 — One\nRejected\nNot ours"
+        );
+    }
+    click(cx, "discard-lost-0");
+    tree(cx);
+    assert!(cx.debug_bounds("copy-lost-0").is_none());
+}
+
+// Catches a frozen window: two keys on screen with one ID redraw each other for ever.
+#[gpui::test]
+fn two_failed_items_each_keep_their_own_way_to_save(cx: &mut TestAppContext) {
+    let (_root, sender, cx) = review_spec(cx, "");
+    show_structured(&sender, cx, "TODO", "# Tasks\n- [ ] One\n- [ ] Two\n");
+    click(cx, "done");
+    cx.run_until_parked();
+    cx.simulate_keystrokes("f6");
+    tab_to(cx, "Two");
+    press(cx, "space");
+    tree(cx);
+    click(cx, "done");
+    for key in ["save-review", "save-others", "save-review"] {
+        cx.run_until_parked();
+        let row = tree(cx);
+        assert_eq!(
+            accessible(&row, "Button", "One")["description"],
+            "Not saved"
+        );
+        click(cx, key);
+    }
+}
+
 // Catches a second press clearing the choice instead of trying it again.
 #[gpui::test]
 fn a_failed_choice_shows_the_saved_one_and_accept_still_accepts(cx: &mut TestAppContext) {

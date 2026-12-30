@@ -648,6 +648,7 @@ impl Workbench {
             } else {
                 if self.view.selected_tab() == Some(id) {
                     self.dismiss(cx);
+                    self.resume_typing();
                 }
                 self.dispatch(Action::Close(id.into()), cx);
             }

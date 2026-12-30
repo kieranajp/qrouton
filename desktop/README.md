@@ -186,11 +186,22 @@ Shift+Enter starts a second line. Choosing a decision while editing a
 note saves both together. Only a saved decision moves you to the next
 unanswered item.
 
-If saving fails, use **Save again**. If the file changed elsewhere,
-choose **Copy it** to keep a separate copy or **Discard it** to drop the
-draft. **Reapply** saves it against the current file when the item still
-matches. Drafts stay in this window while you switch sessions, close
-tabs or reconnect. A crash or forced quit loses unsaved edits.
+If saving fails, the item shows its last saved choice and names yours
+beside **Save again**. A change elsewhere in the file leaves your edit
+alone, and you can go on typing. Only a change to the same item stops it.
+Then choose **Copy it** to keep a separate copy or **Discard it** to drop
+the draft. **Reapply** saves it against the current file when the item
+still matches. Two to-dos with the same text also stop, because GPUI
+can’t tell which one you meant. Drafts stay in this window while you
+switch sessions, close tabs or reconnect. A crash or forced quit loses
+unsaved edits.
+
+If the agent removes a finding you decided, the audit’s list keeps your
+decision and note to copy or discard. The notice goes if the finding
+returns, and lasts until you close the window.
+
+If a document leaves the screen while you write in it, keys go nowhere
+until you press Escape or click where to type.
 
 Saving never types into the terminal. **Send answers**, **Plan the
 accepted fixes** and **Tell the agent** each ask before sending a fixed
