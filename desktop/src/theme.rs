@@ -28,22 +28,14 @@ pub const TAB: u32 = 0x191c29;
 pub const TAB_HOVER: u32 = 0x202334;
 pub const TAB_PRESSED: u32 = 0x141722;
 pub const SESSION_SELECTED: u32 = 0x272a3d;
-pub const TILE_EDGE: u32 = 0x232638;
+pub const CRUMB_EDGE: u32 = 0x232638;
 pub const BRIGHT: u32 = 0xedf0fe;
 pub const TEXT: u32 = 0xd3d9f7;
 pub const ON_KEY: u32 = 0xc2c9ea;
 pub const SESSION_DOC: u32 = 0xcfa9e0;
 pub const WORKING: u32 = 0x8fcdd0;
-/// Each ink and its shade.
-pub const OBJECT_INKS: [(u32, u32); 8] = [
-    (PEACH, 0xb06f52),
-    (0xcdd78a, 0x8a9355),
-    (0x86c98f, 0x4f875b),
-    (0x84d6cf, 0x47908c),
-    (0x7dbfe6, 0x467fa3),
-    (0xb3b0f5, 0x7470b5),
-    (0xd79be0, 0x945f9e),
-    (0xf5b0cb, 0xb0708b),
+pub const CRUMB_INKS: [u32; 8] = [
+    PEACH, 0xcdd78a, 0x86c98f, 0x84d6cf, 0x7dbfe6, 0xb3b0f5, 0xd79be0, 0xf5b0cb,
 ];
 pub const DIM: u32 = 0xa1a8c5;
 pub const QUIET: u32 = 0x8d93af;

@@ -6,7 +6,7 @@ use crate::{
     markdown::{Cell, layout::wrap},
     strings::slides as words,
     svg, theme,
-    ui::Object,
+    ui::crumb_cells,
 };
 use gpui::{
     Font, FontWeight, Hsla, SharedString, StrikethroughStyle, TextRun, TextSystem, UnderlineStyle,
@@ -32,22 +32,13 @@ pub(super) const EMOJI: f32 = 1.25;
 /// How far an emoji's picture rises above the baseline, in ems.
 const EMOJI_RISE: f32 = 1.;
 const CODE_PAD: f32 = 10.;
-const TITLE_TEXT: f32 = 680.;
-const TITLE_OBJECT: Rect = Rect {
-    x: WIDTH - 104. - 360.,
-    y: 173.,
-    w: 360.,
-    h: 360.,
-};
-/// How far below a title's object its dark copy sits.
-pub(super) const OBJECT_DEPTH: f32 = 14.;
 
 const GROUND: u32 = theme::CHROME;
 const BLOCK: u32 = 0x2a2d41;
 const HOT_CRUST: u32 = 0xb8764f;
 const HOT_TEXT: u32 = 0x4d2c1c;
 const HOT_STRONG: u32 = 0x1c1e2d;
-pub(super) const PICTURE_CRUST: u32 = 0x0c0e17;
+const PICTURE_CRUST: u32 = 0x0c0e17;
 const GREY: u32 = 0x60657e;
 
 /// The slide body font. Every line on a slide is measured with it.
@@ -100,11 +91,6 @@ pub(super) enum Item {
         at: Rect,
         source: Source,
         radius: f32,
-    },
-    /// The deck's own object, drawn over a dark copy.
-    Object {
-        at: Rect,
-        object: Object,
     },
 }
 
@@ -298,10 +284,7 @@ impl SlideLayout {
         let scale = m.k;
         let mut items = std::mem::take(&mut m.items);
         match slide.layout {
-            Layout::Title => items.push(Item::Object {
-                at: TITLE_OBJECT,
-                object: Object::titled(&deck.title),
-            }),
+            Layout::Title => crumb(&deck.title, &mut items),
             Layout::Content | Layout::Alt => {
                 let alt = slide.layout == Layout::Alt;
                 let ink = rgb(if alt { 0xa9b0cb } else { 0x7b819b }).into();
@@ -418,6 +401,26 @@ impl SlideLayout {
     }
 }
 
+/// The deck's title as a pattern, the way a session's name makes one.
+fn crumb(title: &str, items: &mut Vec<Item>) {
+    const CELL: f32 = 70.;
+    let cells = crumb_cells(title);
+    for (top, colour) in [(192., PICTURE_CRUST), (178., theme::PEACH)] {
+        for i in (0..25).filter(|i| cells & (1 << i) != 0) {
+            items.push(Item::Fill {
+                at: Rect {
+                    x: WIDTH - 104. - 5. * CELL + (i % 5) as f32 * CELL,
+                    y: top + (i / 5) as f32 * CELL,
+                    w: CELL,
+                    h: CELL,
+                },
+                colour: rgb(colour).into(),
+                radius: 0.,
+            });
+        }
+    }
+}
+
 fn crusted(block: &Block) -> bool {
     matches!(
         block,
@@ -439,7 +442,7 @@ impl Measure<'_> {
         self.pictures = false;
         self.small = false;
         let width = match slide.layout {
-            Layout::Title => TITLE_TEXT,
+            Layout::Title => 680.,
             _ => WIDTH - 2. * SIDE,
         };
         let ink = Ink::new(slide.layout);
@@ -1327,38 +1330,6 @@ mod tests {
             _ => None,
         });
         found.collect()
-    }
-
-    // Catches a title slide with no object, or one that moves over the words.
-    #[test]
-    fn a_title_slide_holds_one_object_clear_of_its_words() {
-        let (_cx, system) = system();
-        let title = "word ".repeat(40);
-        let text = format!("<!-- _class: title -->\n\n# {title}\n\nA quiet line under it\n");
-        let layout = lay(&text, &system, &none);
-        let objects: Vec<_> = layout
-            .items
-            .iter()
-            .filter_map(|item| match item {
-                Item::Object { at, .. } => Some(*at),
-                _ => None,
-            })
-            .collect();
-        let square = Rect {
-            x: 816.,
-            y: 173.,
-            w: 360.,
-            h: 360.,
-        };
-        assert_eq!(objects, [square]);
-        let mut lines = 0;
-        for item in &layout.items {
-            if let Item::Text(line) = item {
-                lines += 1;
-                assert!(line.x + line.width <= square.x - 52., "{}", line.text);
-            }
-        }
-        assert!(lines > 2);
     }
 
     // A font whose widths did not scale would push a line out of its box in a thumbnail.
