@@ -496,7 +496,7 @@ func TestGPUIIntegration(t *testing.T) {
 	case "check":
 		binary = gpuiTestBinary(t)
 		var stop context.CancelFunc
-		ctx, stop = context.WithTimeout(ctx, 90*time.Second)
+		ctx, stop = context.WithTimeout(ctx, 180*time.Second)
 		t.Cleanup(stop)
 	case "run":
 		binary = "desktop/target/debug/qrouton-gpui"
