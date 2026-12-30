@@ -3,7 +3,12 @@ use qrouton_rpc::{
     Caller, PROTOCOL,
     v1::{self, event::Payload},
 };
-use std::{env, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    env,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 use tonic::Code;
 
 #[path = "workbench/saves.rs"]
@@ -249,6 +254,32 @@ impl Desktop {
 
     fn send(&self, action: Action) {
         assert!(self.commands.send(&self.views.borrow(), action));
+    }
+
+    /// Drops the connection through `relay`, then connects straight to the daemon.
+    async fn reconnect(&mut self, relay: &Path, daemon: &Path, bridge: JoinHandle<()>) {
+        bridge.abort();
+        let mut offline = timeout(
+            Duration::from_secs(5),
+            self.views.wait_for(|v| matches!(v.status, State::Error(_))),
+        )
+        .await
+        .unwrap()
+        .unwrap()
+        .as_ref()
+        .clone();
+        std::fs::remove_file(relay).unwrap();
+        std::os::unix::fs::symlink(daemon, relay).unwrap();
+        self.commands
+            .choices
+            .send_replace(Choice::next(&mut offline, None));
+        timeout(
+            Duration::from_secs(10),
+            self.views.wait_for(|v| v.epoch > offline.epoch),
+        )
+        .await
+        .unwrap()
+        .unwrap();
     }
 
     fn target(&self) -> Target {
@@ -553,31 +584,7 @@ async fn retry_during_grace_releases_the_retained_grant_and_resumes_as_observer(
     guest.wait(|v| v.current().unwrap().writable()).await;
     owner.wait(|v| !v.current().unwrap().writable()).await;
     let previous = guest.target();
-    bridge.abort();
-    let mut offline = timeout(
-        Duration::from_secs(5),
-        guest
-            .views
-            .wait_for(|v| matches!(v.status, State::Error(_))),
-    )
-    .await
-    .unwrap()
-    .unwrap()
-    .as_ref()
-    .clone();
-    std::fs::remove_file(&relay).unwrap();
-    std::os::unix::fs::symlink(path, relay).unwrap();
-    guest
-        .commands
-        .choices
-        .send_replace(Choice::next(&mut offline, None));
-    timeout(
-        Duration::from_secs(10),
-        guest.views.wait_for(|v| v.epoch > offline.epoch),
-    )
-    .await
-    .unwrap()
-    .unwrap();
+    guest.reconnect(&relay, &path, bridge).await;
     guest
         .wait(|v| v.current().is_some_and(|p| p.ready()) && text(v).contains("started "))
         .await;
@@ -1118,6 +1125,96 @@ async fn background_failure_and_review_keep_provider_focus_but_never_redirect_sh
                 .is_some_and(|p| p.target == provider && p.writable())
         })
         .await;
+    client.shutdown().await;
+}
+
+/// Catches keys for a command reaching the agent, or the agent losing the keyboard for good.
+#[tokio::test]
+async fn a_clicked_command_takes_the_keyboard_and_overview_gives_it_back() {
+    const SOCKET: &str = "QROUTON_GPUI_COMMAND";
+    let path = PathBuf::from(env::var_os(SOCKET).unwrap());
+    let (relay, bridge) = forward(&path);
+    let mut client = Desktop::connect(relay.clone(), Mode::Fixture).await;
+    client.choose("harbour").await;
+    client
+        .wait(|v| {
+            text(v).contains("started ") && v.surfaces.tabs.iter().any(|t| t.status == "failed")
+        })
+        .await;
+    let agent = client.target();
+    let mut tabs = client.views.borrow().surfaces.tabs.clone().into_iter();
+    let finished = tabs.find(|t| t.status == "failed").unwrap().id;
+    let overview = client.views.borrow().surfaces.tabs[0].id.clone();
+    let plan = plan_path(&client.views.borrow());
+    let write = |client: &Desktop, line: &str| {
+        client.send(Action::Write(client.target(), format!("{line}\r").into()))
+    };
+    let asking = |v: &View| {
+        let mut tabs = v.surfaces.tabs.iter();
+        tabs.find(|t| t.label == "Migration" && t.status == "running")
+            .map(|t| t.id.clone())
+    };
+    write(&client, "ask");
+    let opened = client.wait(|v| asking(v).is_some()).await;
+    assert_eq!(opened.active, agent.id);
+    let command = asking(&opened).unwrap();
+
+    let leaving = [
+        ("one", Action::Select(overview)),
+        ("two", Action::Select(finished)),
+        ("three", Action::OpenDocument(plan, None)),
+        ("four", Action::Close(command.clone())),
+    ];
+    for (word, leave) in leaving {
+        client.send(Action::Select(command.clone()));
+        client
+            .wait(|v| {
+                v.active == command
+                    && text(v).contains("Apply it?")
+                    && v.current().is_some_and(|p| p.writable())
+            })
+            .await;
+        write(&client, word);
+        let answered = format!("answered {word}");
+        client.wait(|v| text(v).contains(&answered)).await;
+        client.send(leave);
+        client
+            .wait(|v| v.active == agent.id && v.selected_tab() != Some(&command))
+            .await;
+        write(&client, &format!("back from {word}"));
+        let back = client
+            .wait(|v| text(v).contains(&format!("received back from {word}")))
+            .await;
+        assert!(!text(&back).contains(&format!("received {word}")));
+    }
+    client.send(Action::NewShell);
+    client
+        .wait(|v| v.active != agent.id && v.current().is_some_and(|p| p.writable()))
+        .await;
+    client.send(Action::Close(client.target().id));
+    client.wait(|v| v.active == agent.id).await;
+
+    // Nobody has the keyboard once a command ends and the agent covers it.
+    client.wait(|v| asking(v).is_none()).await;
+    write(&client, "ask");
+    let opened = client.wait(|v| asking(v).is_some()).await;
+    let command = asking(&opened).unwrap();
+    client.send(Action::Select(command.clone()));
+    client
+        .wait(|v| v.active == command && v.current().is_some_and(|p| p.writable()))
+        .await;
+    write(&client, "done");
+    client
+        .wait(|v| v.active == command && v.current().is_some_and(|p| p.exit == Some(0)))
+        .await;
+    let other = Desktop::open(SOCKET, "harbour").await;
+    write(&other, "review");
+    let covered = client.wait(|v| v.selected_tab() != Some(&command)).await;
+    assert!(covered.current().is_none());
+    client.reconnect(&relay, &path, bridge).await;
+    let returned = client.wait(|v| !v.panes.is_empty()).await;
+    assert!(returned.current().is_none());
+    other.shutdown().await;
     client.shutdown().await;
 }
 

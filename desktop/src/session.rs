@@ -675,6 +675,7 @@ impl Session {
         if !self.admits(&cmd) {
             return Ok(());
         }
+        let returns = windows::returns_to_agent(&self.view, &cmd.action);
         match cmd.action {
             Action::Review(request, Review::Save(text)) => request.save(
                 &conn.identity,
@@ -699,18 +700,15 @@ impl Session {
             Action::OpenDocument(name, line) => {
                 self.documents
                     .open(conn, &mut self.view, name, line)
-                    .await?
+                    .await?;
+                self.move_keyboard(conn, None, returns).await?
             }
             action @ (Action::NewShell
             | Action::Select(_)
             | Action::Reorder(..)
             | Action::Close(_)) => {
-                if let Some(selected) = windows::apply(conn, &mut self.view, action).await? {
-                    self.snapshot(conn, None, false).await?;
-                    self.terminals
-                        .sync(conn, &mut self.view, Sync::Update, Some(&selected))
-                        .await?;
-                }
+                let chosen = windows::apply(conn, &mut self.view, action).await?;
+                self.move_keyboard(conn, chosen, returns).await?
             }
             action @ (Action::Activate(_)
             | Action::Click(_)
@@ -723,6 +721,30 @@ impl Session {
             }
         }
         Ok(())
+    }
+
+    /// Gives the keyboard to the terminal the person chose, or back to the agent once the active
+    /// terminal is hidden.
+    async fn move_keyboard(
+        &mut self,
+        conn: &mut Connection,
+        chosen: Option<String>,
+        returns: bool,
+    ) -> Result<(), Status> {
+        if chosen.is_none() && !returns {
+            return Ok(());
+        }
+        self.snapshot(conn, None, false).await?;
+        let hidden = self.view.selected_tab() != Some(self.view.active.as_str());
+        let agent = (returns && hidden).then(|| self.view.chrome.terminal.clone());
+        self.terminals
+            .sync(
+                conn,
+                &mut self.view,
+                Sync::Update,
+                chosen.or(agent).as_deref(),
+            )
+            .await
     }
 
     fn publish(&mut self, views: &watch::Sender<Arc<View>>, change: Change) -> bool {
@@ -924,7 +946,8 @@ async fn run(
             }
             Err(error) => {
                 if let Some(mut conn) = connection.take() {
-                    if !session.view.active.is_empty() {
+                    // With terminals on screen, an empty name means that typing was paused.
+                    if !session.view.active.is_empty() || !session.view.panes.is_empty() {
                         resume = Some(session.view.active.clone());
                     }
                     session.leave(&mut conn).await;

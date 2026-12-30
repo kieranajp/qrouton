@@ -371,18 +371,14 @@ impl Terminals {
         if !enter && selected.is_none() && wanted == self.visible {
             return Ok(());
         }
+        // Only the person moves the keyboard. If something else hides the terminal they type in,
+        // no terminal has it.
         let focus = if let Some(id) = selected.filter(|id| wanted.iter().any(|t| t == id)) {
             id.to_owned()
-        } else if enter {
+        } else if enter && selected.is_none() {
             conversation
         } else if wanted.contains(&self.active) {
             self.active.clone()
-        } else if self
-            .cache
-            .get(&self.active)
-            .is_some_and(|t| t.pane.exit.is_some())
-        {
-            conversation
         } else {
             String::new()
         };
@@ -1023,6 +1019,35 @@ pub(super) mod tests {
             assert!(rpc.detached.iter().any(|id| id == "tab"));
             assert_eq!(terms.visible, ["provider"]);
             assert!(!terms.cache["provider"].pane.writable());
+        }
+    }
+
+    /// Catches the next keys answering the agent when a command ends and its tab is hidden.
+    #[tokio::test]
+    async fn an_ended_command_hidden_by_the_agent_hands_the_keyboard_to_nobody() {
+        for lost in [false, true] {
+            let (mut terms, mut view, mut rpc) = provider_and_tab();
+            let mut tab = Terminal::new("tab".into(), "old".into(), Size::default());
+            tab.pane.exit = Some(0);
+            terms.cache.insert("tab".into(), tab);
+            terms.visible.push("tab".into());
+            terms.active = "tab".into();
+            rpc.failure = None;
+            view.surfaces.tabs.push(v1::Tab {
+                id: "plan".into(),
+                kind: "document".into(),
+                ..Default::default()
+            });
+            view.surfaces.selected = "plan".into();
+            let (sync, before) = if lost {
+                terms.forget();
+                (Sync::Reconnect, Some("tab"))
+            } else {
+                (Sync::Update, None)
+            };
+            terms.sync(&mut rpc, &mut view, sync, before).await.unwrap();
+            terms.publish(&mut view);
+            assert_eq!((view.active.as_str(), view.panes.len()), ("", 1), "{lost}");
         }
     }
 

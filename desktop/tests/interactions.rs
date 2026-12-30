@@ -701,6 +701,24 @@ fn running_job(cx: &mut TestAppContext) -> (Entity<Workbench>, Views, &mut Visua
     (root, sender, cx)
 }
 
+/// Catches keys vanishing without a word once the command being typed in has ended.
+#[gpui::test]
+fn an_ended_command_says_that_input_is_paused(cx: &mut TestAppContext) {
+    let (_root, sender, cx) = running_job(cx);
+    let mut paused = |change: fn(&mut View)| {
+        sender.send_modify(change);
+        cx.run_until_parked();
+        tree(cx);
+        cx.debug_bounds("input-paused").is_some()
+    };
+    assert!(!paused(|v| v.active = "job".into()));
+    assert!(paused(|v| v.panes[1].exit = Some(0)));
+    assert!(!paused(|v| v.active = "provider".into()));
+    // An agent that has ended may leave no terminal to click.
+    assert!(!paused(|v| v.panes[0].exit = Some(0)));
+    assert!(paused(|v| v.active.clear()));
+}
+
 #[gpui::test]
 fn round_trip_between_owned_grids_expires_paste_and_preedit_even_when_updates_coalesce(
     cx: &mut TestAppContext,

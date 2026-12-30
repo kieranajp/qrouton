@@ -1612,12 +1612,16 @@ impl Workbench {
                     .child("Composition cancelled. Press Escape to resume typing."),
             );
         }
-        if self.view.active.is_empty()
-            && !self.view.panes.is_empty()
+        let ended = |pane: &crate::terminal::Pane| {
+            pane.exit.is_some() && pane.target.id != self.view.chrome.terminal
+        };
+        if (self.view.active.is_empty() && !self.view.panes.is_empty()
+            || self.view.current().is_some_and(ended))
             && matches!(self.view.status, State::Connected)
         {
             root = root.child(
                 secondary()
+                    .debug_selector(|| "input-paused".to_string())
                     .px_3()
                     .py_1()
                     .child("Input paused. Click a terminal to resume typing."),

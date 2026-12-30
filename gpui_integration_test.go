@@ -95,6 +95,7 @@ echo "started $$"
 "$1" -test.run=^TestGPUIActivity$ || exit 1
 while read -r line; do
   if [ "$line" = "gallery" ]; then QROUTON_GPUI_GALLERY=1 "$1" -test.run=^TestGPUIActivity$; fi
+  if [ "$line" = "ask" ]; then QROUTON_GPUI_ASK=1 "$1" -test.run=^TestGPUIActivity$; fi
   if [ "$line" = "review" ]; then QROUTON_GPUI_REVIEW=1 "$1" -test.run=^TestGPUIActivity$; fi
   case "$line" in
     *"thoughts/shared/specs/S1-refunds.md"*) printf '%s\n' "$line" >>"$HOME/spec-notices" ;;
@@ -149,6 +150,11 @@ func TestGPUIActivity(t *testing.T) {
 			assets = append(assets, workbench.AssetRef{Source: name})
 		}
 		open(workbench.WindowOptions{Kind: workbench.KindDocument, Label: "GPUI critique", Select: true, Format: workbench.FormatAssets, Assets: assets})
+		return
+	}
+	if os.Getenv("QROUTON_GPUI_ASK") == "1" {
+		open(workbench.WindowOptions{Kind: workbench.KindTerminal, Label: "Migration", Icon: workbench.IconCommand,
+			Command: []string{"/bin/sh", "-c", `printf 'Apply it? '; while read -r line && [ "$line" != done ]; do echo "answered $line"; done`}})
 		return
 	}
 	if os.Getenv("QROUTON_GPUI_REVIEW") == "1" {
@@ -522,7 +528,7 @@ printf '%s' "$QROUTON_GPUI_REPLACE.next.grpc"
 		}
 		tests.Env = append(tests.Env, "QROUTON_GPUI_"+name+"="+endpoint)
 	}
-	for _, name := range []string{"TREE", "TABS", "DOCUMENT", "BACKGROUND", "ANSWERS", "DRAW", "GALLERY", "DECK"} {
+	for _, name := range []string{"TREE", "TABS", "DOCUMENT", "BACKGROUND", "ANSWERS", "DRAW", "GALLERY", "DECK", "COMMAND"} {
 		endpoint := gpuiWorkbench(t, false)
 		if name == "BACKGROUND" {
 			pid := sessionpaths.AgentPID(filepath.Join(filepath.Dir(endpoint), "orchard"))
@@ -547,6 +553,7 @@ printf '%s' "$QROUTON_GPUI_REPLACE.next.grpc"
 		"dragging_a_session_asks_the_daemon_to_move_it",
 		settings,
 		"vanished_tab_keeps_provider_writable",
+		"a_clicked_command_takes_the_keyboard_and_overview_gives_it_back",
 		"zoom_is_private_and_keeps_the_same_provider_grant",
 		"nested_agent_activity_and_repository_roles_survive_a_snapshot",
 		"two_views_share_tab_order_and_close_but_keep_their_own_selection",

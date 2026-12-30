@@ -115,8 +115,12 @@ sits below the tabs.
 From a Linux terminal, Ctrl+Shift+K switches sessions and Ctrl+Shift+F
 searches the selected document. Outside the terminal use Ctrl+K and Ctrl+F.
 On macOS use ⌘K and ⌘F. Escape returns to the previous input target.
-If a document hides the shell you were typing in, click the terminal you
-want to use next.
+Choosing a shell or a running command gives it the keyboard. A tab that an
+agent opens never takes it. To return to the agent, click its terminal. From
+a command, or a shell that has ended, choosing Overview, a document or a
+finished command returns there too, and so does closing the tab you type in.
+If a document hides a running shell, or an agent’s tab hides the terminal
+you type in, typing pauses until you click the terminal you want to use next.
 
 In a document, drag to select text and use Ctrl+C or ⌘C for the original
 Markdown. Choose **Copy document** in the document’s context menu for the
