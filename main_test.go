@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -17,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	hostscmd "github.com/kieranajp/qrouton/cmd/hosts"
 	"github.com/kieranajp/qrouton/internal/config"
 	"github.com/kieranajp/qrouton/internal/core"
 	"github.com/kieranajp/qrouton/internal/launch"
@@ -43,6 +45,12 @@ const moveWaitEnvVar = "QROUTON_TEST_MOVE_WAIT"
 // keepaliveEnvVar overrides SSH ServerAliveInterval,ServerAliveCountMax in test children.
 const keepaliveEnvVar = "QROUTON_TEST_KEEPALIVE"
 
+// desktopEnvVar is the desktop that process opens when no flag names one.
+const desktopEnvVar = "QROUTON_TEST_DESKTOP"
+
+// wailsEnvVar has that process stand in for a Wails window instead of drawing one.
+const wailsEnvVar = "QROUTON_TEST_WAILS"
+
 func linkBinary(bin, build string) (string, error) {
 	dir := filepath.Join(childrenDir(), filepath.Base(build))
 	if err := os.MkdirAll(dir, childDirMode); err != nil {
@@ -65,6 +73,12 @@ func TestMain(m *testing.M) {
 	if os.Getenv(runMainEnvVar) == "1" {
 		pinDaemonBinary = linkBinary
 		version = os.Getenv(versionEnvVar)
+		defaultDesktop = cmp.Or(os.Getenv(desktopEnvVar), defaultDesktop)
+		if record := os.Getenv(wailsEnvVar); record != "" && len(os.Args) == 3 && os.Args[1] == "--"+workbenchSpecFlag {
+			if spec, err := launch.ParseWorkbenchSpec(os.Args[2]); err == nil && !spec.Daemon {
+				os.Exit(standInForWails(record, spec))
+			}
+		}
 		if wait, err := time.ParseDuration(os.Getenv(moveWaitEnvVar)); err == nil {
 			moveWait = wait
 		}
@@ -84,6 +98,26 @@ func TestMain(m *testing.M) {
 		os.Exit(0)
 	}
 	os.Exit(testenv.Main(m))
+}
+
+// standInForWails records its spec and says it is ready, unless a file beside the
+// record tells it to die.
+func standInForWails(record string, spec launch.WorkbenchSpec) int {
+	f, err := os.OpenFile(record, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return 1
+	}
+	defer f.Close()
+	if _, err := fmt.Fprintln(f, spec.Marshal()); err != nil {
+		return 1
+	}
+	if _, err := os.Stat(record + ".dies"); err == nil {
+		return 1
+	}
+	if err := spec.WindowReady(); err != nil {
+		return 1
+	}
+	return 0
 }
 
 // The one line the user gets back has to name something they recognise and a log
@@ -292,7 +326,7 @@ func TestHelpListsOnlyWhatIsPublic(t *testing.T) {
 	}
 	internal := helpFor(t, launch.InternalCommand)
 	for _, want := range []string{"may change without notice", launch.AgentSubcommand + " ", launch.MCPSubcommand + " ",
-		launch.AgentEventSubcommand + " ", launch.AgentNoticeSubcommand + " ", launch.ShellSubcommand + " ", launch.LinkSubcommand + " "} {
+		launch.AgentEventSubcommand + " ", launch.AgentNoticeSubcommand + " ", launch.ShellSubcommand + " ", launch.LinkSubcommand + " ", hostscmd.Command.Name + " "} {
 		if !strings.Contains(internal, want) {
 			t.Errorf("internal --help lacks %q", want)
 		}

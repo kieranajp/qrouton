@@ -5,7 +5,7 @@ use qrouton_gpui::{session, strings};
 use session::{Mode, State};
 use std::{
     env,
-    ffi::OsStr,
+    ffi::{OsStr, OsString},
     fs::{File, OpenOptions},
     io::{self, Write},
     os::unix::fs::{MetadataExt, OpenOptionsExt},
@@ -41,9 +41,35 @@ fn readiness(socket: &Path, name: &OsStr) -> io::Result<File> {
     Ok(file)
 }
 
+fn said(arg: &OsStr) -> Option<String> {
+    arg.to_str().filter(|n| !n.is_empty()).map(str::to_owned)
+}
+
+/// What the launcher is told once the window has settled, or could not be drawn.
+fn answer(settled: Result<&State, &str>) -> Option<Vec<u8>> {
+    match settled {
+        Ok(State::Connected) => Some(vec![1]),
+        Ok(State::Error(reason)) => Some(format!("{}{reason}", strings::LAUNCH_FAILED).into()),
+        Ok(State::Connecting) => None,
+        Err(reason) => Some(format!("{}{reason}", strings::CANNOT_DRAW).into()),
+    }
+}
+
+/// In one write, because the launcher reads as soon as there is any.
+fn tell(launcher: &mut Option<File>, settled: Result<&State, &str>) -> bool {
+    let Some(file) = launcher else { return true };
+    answer(settled).is_some_and(|answer| file.write_all(&answer).is_ok())
+}
+
+fn has_display(var: impl Fn(&str) -> Option<OsString>) -> bool {
+    ["WAYLAND_DISPLAY", "DISPLAY"]
+        .into_iter()
+        .any(|name| var(name).is_some_and(|value| !value.is_empty()))
+}
+
 fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    let (path, mode, ready, notice) = match args.as_slice() {
+    let (path, mode, ready, notice, host) = match args.as_slice() {
         [flag] if flag == "--font-licenses" => {
             println!(
                 "{}\n{}\n{}",
@@ -53,13 +79,22 @@ fn main() -> ExitCode {
             );
             return ExitCode::SUCCESS;
         }
-        [fixture, socket] if fixture == "--fixture" => (socket, Mode::Fixture, None, None),
-        [socket, name, flag, notice] if flag == "--start" => (
-            socket,
-            Mode::Normal,
-            Some(name),
-            notice.to_str().filter(|n| !n.is_empty()).map(str::to_owned),
-        ),
+        [flag] if flag == "--build" => {
+            println!(
+                "{}",
+                serde_json::json!({"build": session::DESKTOP.build, "protocol": session::DESKTOP.protocol})
+            );
+            return ExitCode::SUCCESS;
+        }
+        [fixture, socket] if fixture == "--fixture" => (socket, Mode::Fixture, None, None, None),
+        [socket, name, flag, notice] if flag == "--start" => {
+            (socket, Mode::Normal, Some(name), said(notice), None)
+        }
+        [socket, name, flag, notice, remote, host]
+            if flag == "--start" && remote == "--host" && said(host).is_some() =>
+        {
+            (socket, Mode::Normal, Some(name), said(notice), said(host))
+        }
         _ => {
             let _ = writeln!(io::stderr(), "{}", strings::USAGE);
             return ExitCode::FAILURE;
@@ -70,12 +105,22 @@ fn main() -> ExitCode {
         let _ = writeln!(io::stderr(), "{}", strings::USAGE);
         return ExitCode::FAILURE;
     }
-    let Ok(ready) = ready.map(|name| readiness(&socket, name)).transpose() else {
+    let Ok(mut ready) = ready.map(|name| readiness(&socket, name)).transpose() else {
         let _ = writeln!(io::stderr(), "{}", strings::READY_ERROR);
         return ExitCode::FAILURE;
     };
+    // GPUI would start without one and draw nothing.
+    if cfg!(target_os = "linux") && !has_display(|name| env::var_os(name)) {
+        let _ = writeln!(io::stderr(), "{}", strings::NO_DISPLAY);
+        tell(&mut ready, Err(strings::NO_DISPLAY));
+        return ExitCode::FAILURE;
+    }
     let endpoint = if ready.is_some() {
-        let Ok(endpoint) = session::Endpoint::launched(socket, notice) else {
+        let endpoint = match host {
+            Some(host) => session::Endpoint::remote(&socket, &host, notice),
+            None => session::Endpoint::launched(socket, notice),
+        };
+        let Ok(endpoint) = endpoint else {
             let _ = writeln!(io::stderr(), "{}", strings::BAD_LAUNCHER);
             return ExitCode::FAILURE;
         };
@@ -101,6 +146,7 @@ fn main() -> ExitCode {
                     traffic_light_position: Some(gpui::point(px(10.), px(18.))),
                 }),
                 window_decorations: Some(gpui::WindowDecorations::Client),
+                app_id: Some(strings::APP_ID.into()),
                 ..Default::default()
             },
             move |window, cx| {
@@ -138,16 +184,21 @@ fn main() -> ExitCode {
         cx.spawn(async move |_| {
             if let Err(error) = opened.await {
                 let _ = writeln!(io::stderr(), "{}: {error:#}", strings::WINDOW_ERROR);
+                tell(&mut ready, Err(&format!("{error:#}")));
                 std::process::exit(1);
             }
-            if let Some(mut file) = ready {
+            if ready.is_some() {
                 let initial = startup
                     .wait_for(|v| matches!(v.status, State::Connected | State::Error(_)))
                     .await;
-                if !matches!(initial, Ok(ref v) if matches!(v.status,State::Connected))
-                    || file.write_all(&[1]).is_err()
-                {
-                    let _ = writeln!(io::stderr(), "{}", strings::READY_ERROR);
+                let status = initial.as_ref().map_or(&State::Connecting, |v| &v.status);
+                let told = tell(&mut ready, Ok(status));
+                if !told || !matches!(status, State::Connected) {
+                    let reason = match status {
+                        State::Error(reason) => reason,
+                        _ => strings::READY_ERROR,
+                    };
+                    let _ = writeln!(io::stderr(), "{reason}");
                     std::process::exit(1);
                 }
             }
@@ -187,4 +238,32 @@ fn readiness_only_writes_a_private_precreated_file_beside_the_socket() {
     readiness(&socket, name).unwrap().write_all(&[1]).unwrap();
     assert_eq!(std::fs::read(file.path()).unwrap(), [1]);
     assert!(readiness(&socket, name).is_err());
+}
+
+// Catches a failure that reads as success, or as the kind that the launcher answers
+// with Wails.
+#[test]
+fn each_outcome_gives_the_launcher_its_own_answer() {
+    let refused = State::Error("another release".into());
+    assert_eq!(answer(Ok(&State::Connected)).unwrap(), [1]);
+    assert_eq!(answer(Ok(&refused)).unwrap(), b"failed: another release");
+    assert_eq!(answer(Err("no GPU")).unwrap(), b"cannot draw: no GPU");
+    assert_eq!(answer(Ok(&State::Connecting)), None);
+}
+
+// Catches a start with no display, which GPUI reports as an open window.
+#[test]
+fn a_display_is_a_variable_that_names_one() {
+    for (wayland, x11, want) in [
+        (None, None, false),
+        (Some(""), None, false),
+        (Some(""), Some(""), false),
+        (Some("wayland-1"), None, true),
+        (None, Some(":0"), true),
+        (Some(""), Some("localhost:10.0"), true),
+    ] {
+        let var = |name: &str| if name == "DISPLAY" { x11 } else { wayland };
+        let found = has_display(|name| var(name).map(Into::into));
+        assert_eq!(found, want, "{wayland:?} {x11:?}");
+    }
 }

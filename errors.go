@@ -9,10 +9,13 @@ import (
 var (
 	errDesktop         = errors.New("unknown desktop, use --desktop wails or --desktop gpui")
 	errGPUIUnsupported = errors.New("unexpected arguments for the GPUI desktop")
+	errGPUIHost        = errors.New("--host needs --desktop gpui and accepts no other options")
 	errGPUIResolve     = errors.New("workbench endpoint lookup accepts no other options")
 	errGPUIAbsent      = errors.New("no workbench is running, start qrouton --desktop gpui first")
 	errGPUILegacy      = errors.New("this workbench has no published gRPC endpoint, use qrouton --desktop wails")
-	errGPUIBinary      = errors.New("expected a trusted executable qrouton-gpui beside qrouton, run make gpui-build or use --desktop wails")
+	errGPUIMissing     = errors.New("qrouton-gpui is not installed beside qrouton")
+	errGPUIBinary      = errors.New("the qrouton-gpui beside qrouton must be an executable file that only you or root can change")
+	errNoDisplay       = errors.New("there is no display to open a window on, because WAYLAND_DISPLAY and DISPLAY are both unset and no desktop answers on wayland-0; qrouton possess leaves a daemon running here without one")
 )
 
 var (

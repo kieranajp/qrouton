@@ -1,5 +1,5 @@
 use crate::{
-    commands::{Intent, Shortcut},
+    commands::{Intent, Layer, Shortcut},
     theme::*,
     ui::Control,
     window::Workbench,
@@ -145,7 +145,13 @@ impl Workbench {
                 && self.work_width() - self.frame.right_width() < 264.)
     }
 
-    pub(crate) fn frame_buttons(&self, left: bool, cx: &mut Context<Self>) -> Option<Div> {
+    /// The window's own keys, on the layer that draws them. A copy under another is inert.
+    pub(crate) fn frame_buttons(
+        &self,
+        layer: Layer,
+        left: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
         let frame = self.frame;
         let buttons = if left { frame.left } else { frame.right };
         let mut group = row().gap(units(PAD)).flex_none();
@@ -158,7 +164,8 @@ impl Workbench {
                 WindowButton::Maximize => Shortcut::Maximize,
                 WindowButton::Close => Shortcut::CloseWindow,
             };
-            group = group.child(self.bind(
+            group = group.child(self.bind_in(
+                layer,
                 Control::window_button(button, frame.maximized),
                 Intent::Desktop(action),
                 cx,

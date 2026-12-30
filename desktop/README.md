@@ -46,14 +46,25 @@ If the connection drops, GPUI looks for the published daemon three times.
 **Retry** checks again. Reconnecting to the same daemon restores the terminal
 as an observer. A replacement opens the dashboard and discards pending input.
 Choose the session again to resume. After an intentional stop, launch a desktop
-again to start the daemon.
+again to start the daemon. A window on another machine shows a card instead,
+and keeps trying unless the host refuses it.
+
+## Work on another machine
+
+Open **Settings > Machines** and connect to a host by any name `ssh` accepts.
+Run `qrouton possess` there first. `ssh`’s questions appear in that pane. The
+window is swapped for one that shows the host, whose name sits beside
+**Documents**. Press the name to come back to this computer or go elsewhere.
+[Sessions](../docs/sessions.md#work-over-ssh) covers dropped connections and
+what such a window leaves out.
 
 ## Update qrouton
 
 When a newer release is out, **Update to 1.8** appears above **New session**.
 In the icon rail it is an up arrow. On macOS it opens a panel with the
 Homebrew command to copy and a link to the release page. On Linux it opens
-the release page. GPUI downloads and installs nothing.
+the release page. GPUI downloads and installs nothing. A window on
+another machine shows no updates for it, because the command would run here.
 
 The daemon looks for a release when the first GPUI window connects, then every
 six hours while one stays open. With no GPUI window open it doesn’t look. A

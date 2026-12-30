@@ -13,6 +13,17 @@ if ! printf '%s\n' "$build_number" | grep -Eq '^[0-9]+$'; then
 	printf 'BUILD_NUMBER must be numeric (got %s)\n' "$build_number" >&2
 	exit 1
 fi
+if [ "${WITH_GPUI:-}" = 1 ]; then
+	require_shared_label
+fi
+
+sign() {
+	if [ "$sign_identity" = "-" ]; then
+		codesign --force --sign - "$@"
+	else
+		codesign --force --options runtime --timestamp --sign "$sign_identity" "$@"
+	fi
+}
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/qrouton-package.XXXXXX")
 trap 'rm -rf "$work"' EXIT HUP INT TERM
@@ -36,6 +47,13 @@ build_arch arm64 arm64
 build_arch amd64 x86_64
 lipo -create -output "$contents/MacOS/qrouton" "$work/qrouton-arm64" "$work/qrouton-amd64"
 
+if [ "${WITH_GPUI:-}" = 1 ]; then
+	build_gpui aarch64-apple-darwin "$work/gpui-arm64"
+	build_gpui x86_64-apple-darwin "$work/gpui-x86_64"
+	lipo -create -output "$contents/MacOS/qrouton-gpui" "$work/gpui-arm64" "$work/gpui-x86_64"
+	sign --identifier com.kieranajp.qrouton-gpui "$contents/MacOS/qrouton-gpui"
+fi
+
 iconset="$work/qrouton.iconset"
 mkdir -p "$iconset"
 sips -s format png "$root/docs/brand/logo-mark.svg" --out "$work/appicon.png" >/dev/null
@@ -53,11 +71,7 @@ cp "$root/build/macos/Info.plist" "$contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $build_number" "$contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :LSMinimumSystemVersion $deployment_target" "$contents/Info.plist"
 
-if [ "$sign_identity" = "-" ]; then
-	codesign --force --sign - "$staged"
-else
-	codesign --force --options runtime --timestamp --sign "$sign_identity" "$staged"
-fi
+sign "$staged"
 codesign --verify --deep --strict --verbose=2 "$staged"
 
 mkdir -p "$dist"

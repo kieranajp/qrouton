@@ -1,6 +1,7 @@
 use crate::{
     commands::{EditCommand, Shortcut},
     field::{Field, FieldKind, Register},
+    link::Secret,
     platform, shortcuts, ui,
 };
 use gpui::{
@@ -48,6 +49,16 @@ impl Input {
     }
     pub(crate) fn setting(label: &'static str, text: String, cx: &mut Context<Self>) -> Self {
         Self::form(FieldKind::Setting, label, text, cx)
+    }
+    pub(crate) fn secret(label: &'static str, cx: &mut Context<Self>) -> Self {
+        Self::form(FieldKind::Secret, label, String::new(), cx)
+    }
+    /// Empties the field, along with everything that could bring its text back.
+    pub(crate) fn take(&mut self, cx: &mut Context<Self>) -> Secret {
+        let kind = self.field.kind;
+        let taken = std::mem::replace(&mut self.field, Field::new(kind, String::new()));
+        cx.notify();
+        Secret::new(taken.text().to_owned())
     }
     pub(crate) fn has_selection(&self) -> bool {
         !self.field.selected().is_empty()
@@ -527,4 +538,38 @@ fn double_click_replaces_all_form_text_and_undo_restores_it(cx: &mut gpui::TestA
         input.read_with(cx, |field, _| field.text().to_owned()),
         "code {path}"
     );
+}
+
+// Catches an answer to ssh that input methods can read, that Undo brings back after
+// it was sent, or whose caret lands inside a character under the dots.
+#[gpui::test]
+fn a_secret_shows_dots_and_keeps_nothing_once_taken(cx: &mut gpui::TestAppContext) {
+    let (input, cx) = cx.add_window_view(|window, cx| {
+        let input = Input::secret("Answer", cx);
+        input.focus.focus(window, cx);
+        input
+    });
+    cx.simulate_input("aé👍z");
+    let read = |cx: &mut gpui::VisualTestContext| {
+        input.update_in(cx, |input, window, cx| {
+            input.text_for_range(0..20, &mut None, window, cx)
+        })
+    };
+    assert_eq!(read(cx).as_deref(), Some("•••••"));
+    cx.run_until_parked();
+    let field = cx.debug_bounds("secret").unwrap();
+    let start = field.left() + gpui::px(11.);
+    cx.simulate_click(gpui::point(start, field.center().y), Default::default());
+    cx.simulate_keystrokes("right right right backspace");
+    assert_eq!(
+        input.read_with(cx, |input, _| input.text().to_owned()),
+        "aéz"
+    );
+    input.update(cx, |input, cx| {
+        input.edit(EditCommand::SelectAll, cx);
+        assert!(!input.has_selection());
+        input.take(cx);
+        input.edit(EditCommand::Undo, cx);
+        assert_eq!(input.text(), "");
+    });
 }

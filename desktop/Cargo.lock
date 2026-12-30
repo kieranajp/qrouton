@@ -4683,6 +4683,7 @@ dependencies = [
  "unicode-bidi",
  "unicode-script",
  "unicode-segmentation",
+ "url",
 ]
 
 [[package]]

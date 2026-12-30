@@ -8,9 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -19,6 +21,7 @@ import (
 	agentcmd "github.com/kieranajp/qrouton/cmd/agent"
 	agenteventcmd "github.com/kieranajp/qrouton/cmd/agentevent"
 	environmentcmd "github.com/kieranajp/qrouton/cmd/environment"
+	hostscmd "github.com/kieranajp/qrouton/cmd/hosts"
 	mcpcmd "github.com/kieranajp/qrouton/cmd/mcp"
 	relaycmd "github.com/kieranajp/qrouton/cmd/relay"
 	shellcmd "github.com/kieranajp/qrouton/cmd/shell"
@@ -40,6 +43,9 @@ import (
 // version is set by the package scripts via -X main.version. A build that is
 // not a release leaves it empty, which turns the update check off.
 var version string
+
+// defaultDesktop is the one to open when nobody names one.
+var defaultDesktop = desktopWails
 
 func main() {
 	if asker := os.Getenv(remote.AskpassEnvVar); asker != "" {
@@ -85,7 +91,7 @@ var internalCommand = &cli.Command{
 	Usage:       internalUsage,
 	Description: internalDescription,
 	Hidden:      true,
-	Subcommands: append([]*cli.Command{agentcmd.Command, mcpcmd.Command, agenteventcmd.EventCommand, agenteventcmd.NoticeCommand, shellcmd.Command, relaycmd.Command, linkProcessCommand},
+	Subcommands: append([]*cli.Command{agentcmd.Command, mcpcmd.Command, agenteventcmd.EventCommand, agenteventcmd.NoticeCommand, shellcmd.Command, relaycmd.Command, linkProcessCommand, hostscmd.Command},
 		onlyWithService(daemonCommand, environmentcmd.Command)...),
 }
 
@@ -327,6 +333,10 @@ func detach(spec launch.WorkbenchSpec, env []string) error {
 }
 
 func detachWith(spec launch.WorkbenchSpec, env []string, window func(string, launch.WorkbenchSpec, []string) error) error {
+	display, found := findDisplay()
+	if !found {
+		return errNoDisplay
+	}
 	bin, err := os.Executable()
 	if err != nil {
 		return err
@@ -341,7 +351,33 @@ func detachWith(spec launch.WorkbenchSpec, env []string, window func(string, lau
 		}
 		spec.Daemon, spec.Ticket, spec.TicketPrompt = false, "", ""
 	}
-	return window(bin, spec, env)
+	return window(bin, spec, append(slices.Clip(env), display...))
+}
+
+const (
+	waylandVar     = "WAYLAND_DISPLAY"
+	defaultWayland = "wayland-0"
+	// displayWait bounds a desktop that listens but never answers.
+	displayWait = time.Second
+)
+
+// findDisplay reports whether a window could open, and what to add to its
+// environment. GTK tries wayland-0 when nothing names a display and GPUI does not,
+// so a desktop answering there is named for both.
+func findDisplay() (env []string, found bool) {
+	if runtime.GOOS != "linux" || os.Getenv(waylandVar) != "" || os.Getenv("DISPLAY") != "" {
+		return nil, true
+	}
+	dir := os.Getenv("XDG_RUNTIME_DIR")
+	if dir == "" {
+		return nil, false
+	}
+	desktop, err := net.DialTimeout("unix", filepath.Join(dir, defaultWayland), displayWait)
+	if err != nil {
+		return nil, false
+	}
+	desktop.Close()
+	return []string{waylandVar + "=" + defaultWayland}, true
 }
 
 func startDaemon(bin string, spec launch.WorkbenchSpec, env []string) error {
@@ -533,7 +569,7 @@ func (p workbenchPorts) Open(ctx context.Context, host, asker string) error {
 // openHere is a launch as a menu would make it, which waits for its window.
 func (p workbenchPorts) openHere(ctx context.Context) error {
 	var said bytes.Buffer
-	cmd := exec.CommandContext(ctx, p.bin)
+	cmd := exec.CommandContext(ctx, p.bin, "--"+desktopFlag, desktopWails)
 	cmd.Env, cmd.Stderr = p.env, &said
 	err := cmd.Run()
 	if text := strings.TrimSpace(said.String()); err != nil && text != "" && ctx.Err() == nil {

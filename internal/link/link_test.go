@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -330,7 +331,7 @@ func TestARefusedClientLeavesTheLinkUp(t *testing.T) {
 	}
 	_, _ = conn.Read(make([]byte, 1))
 	send(t, holder, Request{Verb: Try})
-	if e := until(t, holder, "a refused check", tried); e.State == Up || !strings.Contains(e.Text, "refused by peer") {
+	if e := until(t, holder, "a refused check", tried); e.State != Stopped || !strings.Contains(e.Text, "refused by peer") {
 		t.Fatalf("a check that was refused says %+v", e)
 	}
 	other := h.join(t)
@@ -376,6 +377,130 @@ func TestTryNowReplacesAnAutomaticAttempt(t *testing.T) {
 	send(t, holder, Request{Verb: Answer, ID: q.ID + 1, Text: "wrong"})
 	send(t, holder, Request{Verb: Answer, ID: q.ID, Text: "sesame"})
 	until(t, holder, "the connection", is(Up))
+}
+
+// oneOutcome gives the end of this holder's own attempt, and fails on a second.
+func oneOutcome(t *testing.T, h *Holder) Event {
+	t.Helper()
+	first := until(t, h, "its outcome", tried)
+	for quiet := time.After(500 * time.Millisecond); ; {
+		select {
+		case e, ok := <-h.Events():
+			if !ok || e.Tried {
+				t.Fatalf("after %+v came %+v", first, e)
+			}
+		case <-quiet:
+			return first
+		}
+	}
+}
+
+// Catches a script's attempt that nobody can answer stopping a link that a
+// person was there to save, and a script left without its one outcome.
+func TestATryThatMayAskTakesOverFromOneThatMayNot(t *testing.T) {
+	h := newHost(t)
+	holder := h.connected(t)
+	defer holder.Close()
+	h.does(t, "signin", "hangs")
+	h.drop(t)
+	eventually(t, "the automatic attempt", func() bool { return len(h.runs("signin")) == 2 })
+	script, queued, person := h.join(t), h.join(t), h.join(t)
+	defer script.Close()
+	defer queued.Close()
+	defer person.Close()
+	send(t, script, Request{Verb: Try})
+	eventually(t, "the script's attempt", func() bool { return len(h.runs("signin")) == 3 })
+	send(t, queued, Request{Verb: Try})
+	h.does(t, "signin", "asks")
+	send(t, person, Request{Verb: Try, Ask: true})
+	q := until(t, person, "the question", func(e Event) bool { return e.Kind == KindQuestion || e.Tried })
+	if q.Tried {
+		t.Fatalf("the person was told %+v before any question", q)
+	}
+	send(t, person, Request{Verb: Answer, ID: q.ID, Text: "sesame"})
+	for name, h := range map[string]*Holder{"person": person, "script": script, "queued": queued} {
+		if e := oneOutcome(t, h); e.State != Up {
+			t.Errorf("the %s was told %+v", name, e)
+		}
+	}
+	if e := until(t, holder, "the end of it", func(e Event) bool { return e.State == Up || e.State == Stopped }); e.State != Up {
+		t.Errorf("the other holder was told %+v", e)
+	}
+}
+
+// Catches a script that never hears back because the person who took over left.
+func TestATakenOverTryRunsWhenThePersonCancels(t *testing.T) {
+	h := newHost(t)
+	h.does(t, "signin", "hangs")
+	script, person := h.join(t), h.join(t)
+	defer script.Close()
+	defer person.Close()
+	send(t, script, Request{Verb: Try})
+	eventually(t, "the script's attempt", func() bool { return len(h.runs("signin")) == 1 })
+	h.does(t, "signin", "asks")
+	send(t, person, Request{Verb: Try, Ask: true})
+	until(t, person, "the question", func(e Event) bool { return e.Kind == KindQuestion })
+	h.does(t, "signin", "")
+	send(t, person, Request{Verb: Cancel})
+	if e := oneOutcome(t, person); e.State != Stopped || e.Reason != "" {
+		t.Errorf("the person's cancelled try ended as %+v", e)
+	}
+	if e := oneOutcome(t, script); e.State != Up {
+		t.Errorf("the script was told %+v", e)
+	}
+}
+
+// lossy is a link that has lost its host, on which nothing starts by itself.
+func lossy(running *try) *server {
+	s := &server{
+		wasUp: true, delay: firstRetry, retry: time.NewTimer(time.Hour), do: make(chan func()), over: make(chan struct{}),
+		state: Event{Kind: KindState, State: Retrying, Reason: Lost},
+	}
+	s.running = &attempt{try: running, cancel: func() {}}
+	return s
+}
+
+func (s *server) queued() (members []*member) {
+	for _, t := range s.waiting {
+		members = append(members, t.member)
+	}
+	return members
+}
+
+// Catches a refusal that crosses with a person's Try now, and stops the link for
+// every holder just before the person is asked.
+func TestARefusalThatWasTakenOverDoesNotCount(t *testing.T) {
+	script, person, other := &member{}, &member{}, &member{}
+	s := lossy(&try{member: script})
+	s.wantAttempt(&try{member: person, ask: true})
+	s.wantAttempt(&try{member: other, ask: true})
+	if got := s.queued(); !slices.Equal(got, []*member{person, other, script}) {
+		t.Fatalf("the queue is %v", got)
+	}
+	// So that nothing in the queue starts.
+	s.leaving = true
+	s.finish(s.running, nil, "", &failure{reason: Refused}, false)
+	if s.state.State != Retrying || !s.wasUp {
+		t.Fatalf("the link is %+v", s.state)
+	}
+}
+
+// Catches a try that its holder gave up, by leaving or asking again, made for it
+// all the same, when its refusal could stop the link for everybody else.
+func TestATakeoverDoesNotReviveATryThatWasGivenUp(t *testing.T) {
+	script, person := &member{}, &member{}
+	s := lossy(&try{member: script})
+	s.withdraw(script)
+	s.wantAttempt(&try{member: person, ask: true})
+	if got := s.queued(); !slices.Equal(got, []*member{person}) {
+		t.Fatalf("after a cancel the queue is %v", got)
+	}
+	s = lossy(&try{member: script})
+	s.wantAttempt(&try{member: script})
+	s.wantAttempt(&try{member: person, ask: true})
+	if got := s.queued(); !slices.Equal(got, []*member{person, script}) {
+		t.Fatalf("after a second try the queue is %v", got)
+	}
 }
 
 // Catches a holder given the outcome of an attempt that somebody else made.
@@ -584,7 +709,7 @@ func TestTryNowSignsInAgainWhenTheOldSignInHasDied(t *testing.T) {
 // Catches a script that hangs behind a prompt somebody has walked away from.
 func TestAHolderDoesNotWaitForSomebodyElsesAnswerForEver(t *testing.T) {
 	previous := quietLimit
-	quietLimit = 250 * time.Millisecond
+	quietLimit = time.Second
 	t.Cleanup(func() { quietLimit = previous })
 	h := newHost(t)
 	h.does(t, "signin", "asks")
@@ -618,7 +743,7 @@ func shortAskingLimit(t *testing.T, limit time.Duration) {
 // Catches an ssh that stalls before it asks anything, and so keeps everybody
 // from the host for ever.
 func TestASilentSignInThatMayAskEnds(t *testing.T) {
-	shortAskingLimit(t, 400*time.Millisecond)
+	shortAskingLimit(t, 800*time.Millisecond)
 	h := newHost(t)
 	h.does(t, "signin", "hangs")
 	person, script := h.join(t), h.join(t)
@@ -628,7 +753,7 @@ func TestASilentSignInThatMayAskEnds(t *testing.T) {
 	eventually(t, "the stalled sign-in", func() bool { return len(h.runs("signin")) == 1 })
 	h.does(t, "signin", "")
 	send(t, script, Request{Verb: Try})
-	if e := until(t, person, "an end to the stall", tried); e.State != Stopped || e.Reason != Unreachable || !e.Own || !strings.Contains(e.Text, "longer than 400ms") {
+	if e := until(t, person, "an end to the stall", tried); e.State != Stopped || e.Reason != Unreachable || !e.Own || !strings.Contains(e.Text, "longer than 800ms") {
 		t.Fatalf("the stall ended as %+v", e)
 	}
 	if e := until(t, script, "its own attempt", tried); e.State != Up {

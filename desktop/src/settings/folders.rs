@@ -58,6 +58,10 @@ impl Settings {
             .reveal(self.scroll());
         column().min_w_0().flex_1().child(activate)
     }
+    pub(super) fn choose(&self, field: &Entity<Input>, label: &'static str) -> Option<ui::Action> {
+        let here = self.rpc.machine.here()?;
+        Some(choose_folder(here, field, label).reveal(self.scroll()))
+    }
     pub(super) fn folders(&self, f: &Form, cx: &mut Context<Self>) -> Div {
         let root_hint = if f.base.pinned.as_ref().is_some_and(|p| p.root) {
             PINNED
@@ -70,7 +74,7 @@ impl Settings {
                     .min_w_0()
                     .when(!self.stacked, |d| d.flex_none().w(units(210.)))
                     .child(self.path(&f.root, "", cx))
-                    .child(choose_folder(&f.root, CHOOSE).reveal(self.scroll())),
+                    .children(self.choose(&f.root, CHOOSE)),
             ),
         );
         if self.editing_root || f.root.read(cx).error.is_some() {
@@ -96,9 +100,9 @@ impl Settings {
             let name = only(r.orgs.read(cx).text());
             let mut description = column().child(name.clone());
             if missing {
-                description = description
-                    .child(warning(MISSING_FOLDER))
-                    .when(!r.editing, |d| {
+                description = description.child(warning(MISSING_FOLDER)).when(
+                    !r.editing && self.here(),
+                    |d| {
                         d.child(
                             row().child(
                                 Control::button(("edit-missing", index), EDIT, Button::Neutral)
@@ -112,7 +116,8 @@ impl Settings {
                                     .reveal(self.scroll()),
                             ),
                         )
-                    })
+                    },
+                )
             }
             let edit = Control::button(
                 ("edit-folder", index),
@@ -131,11 +136,11 @@ impl Settings {
             let mut buttons = row()
                 .gap(units(14.))
                 .child(code(r.path.read(cx).text().to_owned()).flex_1())
-                .child(if missing && !r.editing {
-                    choose_folder(&r.path, FIND).reveal(self.scroll())
-                } else {
-                    edit
-                })
+                .child(
+                    self.choose(&r.path, FIND)
+                        .filter(|_| missing && !r.editing)
+                        .unwrap_or(edit),
+                )
                 .child(
                     remove(("remove-folder", index), &name)
                         .on_activate(cx.listener(move |this, _, _, cx| {
@@ -186,7 +191,7 @@ impl Settings {
                             mono(row())
                                 .child(r.path.clone())
                                 .when(!missing || r.editing, |d| {
-                                    d.child(choose_folder(&r.path, CHOOSE).reveal(self.scroll()))
+                                    d.children(self.choose(&r.path, CHOOSE))
                                 }),
                         )
                         .when(r.invalid(cx), |d| d.child(warning(SHARED_REQUIRED))),
@@ -209,7 +214,7 @@ impl Settings {
                     row()
                         .when(!self.stacked, |d| d.w(units(256.)).pr(units(40.)))
                         .child(self.path(&f.thoughts, &derived, cx))
-                        .child(choose_folder(&f.thoughts, CHOOSE).reveal(self.scroll())),
+                        .children(self.choose(&f.thoughts, CHOOSE)),
                 ),
         );
         if self.editing_default || f.thoughts.read(cx).error.is_some() {
