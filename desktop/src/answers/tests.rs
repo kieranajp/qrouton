@@ -237,6 +237,22 @@ fn typing_after_a_save_survives_the_agents_next_version() {
     }
 }
 
+// Catches a note jumping to a notice because the agent's version beat the receipt.
+#[test]
+fn an_answer_that_landed_is_not_a_conflict_before_its_receipt() {
+    let mut page = Page::new("TODO", TODO);
+    let key = page.decide("First", "done", "mine");
+    let saved = page.begin().unwrap();
+    page.write("First", "done", "mine and more");
+    page.show(&saved.replace("Third", "Changed"));
+    assert!(!page.conflicted(&key));
+    page.edits.acknowledge("landed".into());
+    page.edits.reconcile("here", Some(&page.doc.clone()), 1);
+    page.edits.carry("here", &page.doc, &page.items);
+    assert!(!page.conflicted(&key));
+    assert_eq!(page.edits.drafts[&key].answer.note, "mine and more");
+}
+
 // Catches an answer the file already holds being shown as unsaved.
 #[test]
 fn a_draft_the_file_already_holds_is_dropped() {

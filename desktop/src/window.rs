@@ -438,7 +438,7 @@ impl Workbench {
                 .update(cx, |pane, _| pane.workspace.cancel_advance());
         }
         let writing = self.writing && self.keyboard.document().is_some();
-        let interrupted = self.interrupt_note(&next, reset || changed, cx);
+        self.interrupt_note(&next, reset || changed, cx);
         let note = self.open_note(&next, cx);
         if let Some(Popup::Header { id, .. }) = &self.popup
             && (changed
@@ -471,25 +471,25 @@ impl Workbench {
         });
         self.last = Some(next);
         self.reconcile_session(reset, connected, changed, focus_changed, note, cx);
-        if interrupted || writing && self.keyboard == Keyboard::None {
+        if writing && self.keyboard == Keyboard::None {
             self.keyboard = Keyboard::Interrupted;
         }
     }
 
     /// Closes an open note whose document is leaving the screen, and keeps its text as a draft.
-    fn interrupt_note(&mut self, next: &View, leaving: bool, cx: &mut Context<Self>) -> bool {
+    fn interrupt_note(&mut self, next: &View, leaving: bool, cx: &mut Context<Self>) {
         let Editor::Note { document, key, .. } = &self.editor else {
-            return false;
+            return;
         };
         let Some(old) = self.view.documents.get(document) else {
-            return false;
+            return;
         };
         let same = |d: &Arc<qrouton_rpc::v1::Document>| d.source == old.source;
         if !leaving
             && next.instance == self.view.instance
             && next.documents.get(document).is_some_and(same)
         {
-            return false;
+            return;
         }
         if let Some(edits) = self
             .answers
@@ -499,7 +499,6 @@ impl Workbench {
             Arc::make_mut(edits).abandon(key);
         }
         self.replace_editor(Editor::Closed, cx);
-        true
     }
 
     fn open_note(&self, next: &View, cx: &gpui::App) -> Option<OpenNote> {

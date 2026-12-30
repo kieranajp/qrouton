@@ -289,7 +289,7 @@ impl Answers {
         let save = self.saving.as_ref().filter(|s| s.instance == instance);
         let own = save.is_some_and(|s| s.text == doc.text);
         self.drafts.retain(|key, draft| {
-            if draft.instance != instance || draft.hash == doc.hash {
+            if draft.hash == doc.hash {
                 return true;
             }
             let Some(item) = artifact
