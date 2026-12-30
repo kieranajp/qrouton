@@ -3686,7 +3686,7 @@ fn dragging_the_rail_to_icons_and_back_keeps_terminal_focus_and_wide_header(
         tree(cx);
         let work = cx.debug_bounds("divider").unwrap();
         let documents = cx.debug_bounds("documents").unwrap();
-        for (x, rail) in [(125., icons), (icons + 10., 160.), (260., 262.)] {
+        for (x, rail) in [(125., icons), (icons + 10., 220.), (260., 262.)] {
             drag_rail_to(cx, x * scale);
             assert_eq!(
                 cx.debug_bounds("rail-divider").unwrap().right(),
@@ -3701,81 +3701,50 @@ fn dragging_the_rail_to_icons_and_back_keeps_terminal_focus_and_wide_header(
 }
 
 #[gpui::test]
-fn narrow_rail_uses_a_warning_triangle_and_keeps_needs_you_accessible(cx: &mut TestAppContext) {
+fn the_rail_shows_whole_rows_or_only_crumbs(cx: &mut TestAppContext) {
     use gpui::{px, size};
     let (_, sender, cx) = setup(cx);
     cx.simulate_accessibility_activation();
     cx.simulate_resize(size(px(1440.), px(860.)));
-    sender.send_modify(|view| {
-        let row = &mut view.chrome.sessions[0];
-        row.summary = Some(qrouton_rpc::v1::AgentSummary {
-            state: "needs_you".into(),
-            running: true,
-            ..Default::default()
+    let year = std::time::Duration::from_secs(31_536_000);
+    for idle in [false, true] {
+        sender.send_modify(|view| {
+            let row = &mut view.chrome.sessions[0];
+            row.summary = Some(qrouton_rpc::v1::AgentSummary {
+                state: if idle { "" } else { "needs_you" }.into(),
+                running: !idle,
+                ..Default::default()
+            });
+            row.opened = Some((std::time::SystemTime::now() - year).into());
+            row.docs = 123;
+            row.todos = Some(qrouton_rpc::v1::TodoRollup {
+                open: 456,
+                ..Default::default()
+            });
         });
-        row.docs = 1234;
-        row.todos = Some(qrouton_rpc::v1::TodoRollup {
-            open: 567,
-            ..Default::default()
-        });
-    });
-    cx.run_until_parked();
-    tree(cx);
-    assert!(cx.debug_bounds("rail-warning").is_none());
-    drag_rail_to(cx, 158.);
-    let warning = cx.debug_bounds("rail-warning").unwrap();
-    let docs = cx.debug_bounds("session-count-1234").unwrap();
-    let tasks = cx.debug_bounds("session-count-567").unwrap();
-    assert!(warning.left() >= cx.debug_bounds("session-second").unwrap().left());
-    assert!(warning.size.width >= px(16.) && warning.right() <= docs.left());
-    assert!(
-        docs.right() <= tasks.left()
-            && tasks.right() <= cx.debug_bounds("session-second").unwrap().right()
-    );
-    accessible(&tree(cx), "Button", "second, Needs you");
-    drag_rail_to(cx, 125.);
-    assert!(cx.debug_bounds("rail-warning").is_none());
-    let icon_row = cx.debug_bounds("session-second").unwrap();
-    assert_eq!(icon_row.size.height, px(71.));
-    let edge = cx.debug_bounds("rail-divider").unwrap();
-    assert_eq!(icon_row.size.width, edge.right() - px(18.));
-    accessible(&tree(cx), "Button", "second, Needs you");
-    drag_rail_to(cx, f32::from(edge.center().x) + 12.);
-    assert!(cx.debug_bounds("rail-warning").is_some());
-    drag_rail_to(cx, 260.);
-    assert!(cx.debug_bounds("rail-warning").is_none());
-    cx.simulate_resize(size(px(960.), px(860.)));
-    cx.run_until_parked();
-    tree(cx);
-    assert!(cx.debug_bounds("rail-warning").is_none());
-}
-
-#[gpui::test]
-fn narrow_rail_keeps_both_large_counts_inside_an_idle_row(cx: &mut TestAppContext) {
-    use gpui::{px, size};
-    let (_, sender, cx) = setup(cx);
-    cx.simulate_accessibility_activation();
-    cx.simulate_resize(size(px(1440.), px(860.)));
-    sender.send_modify(|view| {
-        let row = &mut view.chrome.sessions[0];
-        row.summary = Some(Default::default());
-        row.opened = Some(
-            (std::time::SystemTime::now() - std::time::Duration::from_secs(31_536_000)).into(),
-        );
-        row.docs = 123;
-        row.todos = Some(qrouton_rpc::v1::TodoRollup {
-            open: 456,
-            ..Default::default()
-        });
-    });
-    cx.run_until_parked();
-    tree(cx);
-    drag_rail_to(cx, 158.);
-    let row = cx.debug_bounds("session-second").unwrap();
-    let docs = cx.debug_bounds("session-count-123").unwrap();
-    let tasks = cx.debug_bounds("session-count-456").unwrap();
-    assert!(docs.bottom() <= tasks.top());
-    assert!(docs.right() <= row.right() && tasks.right() <= row.right());
+        cx.run_until_parked();
+        tree(cx);
+        drag_rail_to(cx, 220.);
+        let row = cx.debug_bounds("session-second").unwrap();
+        let docs = cx.debug_bounds("session-count-123").unwrap();
+        let tasks = cx.debug_bounds("session-count-456").unwrap();
+        assert_eq!(docs.top(), tasks.top());
+        assert!(docs.right() <= tasks.left() && tasks.right() <= row.right());
+        let height = row.size.height;
+        for x in [200., 160.] {
+            drag_rail_to(cx, x);
+            assert!(cx.debug_bounds("session-count-123").is_none(), "{x}");
+            let edge = cx.debug_bounds("rail-divider").unwrap();
+            let row = cx.debug_bounds("session-second").unwrap();
+            assert_eq!(row.size.width, edge.right() - px(18.));
+            assert_eq!(row.size.height, height);
+            let state = if idle { "Idle" } else { "Needs you" };
+            accessible(&tree(cx), "Button", &format!("second, {state}"));
+            drag_rail_to(cx, f32::from(edge.center().x) + 12.);
+            let edge = cx.debug_bounds("rail-divider").unwrap();
+            assert_eq!(edge.right(), px(220.), "{x}");
+        }
+    }
 }
 
 #[gpui::test]
