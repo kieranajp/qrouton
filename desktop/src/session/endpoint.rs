@@ -21,7 +21,9 @@ use tonic::Status;
 
 /// The launcher's exit code for a daemon that the user stopped.
 const DAEMON_STOPPED: i32 = 3;
-/// Outlasts the launcher's own wait for systemd, and the start that follows it.
+/// How a daemon that the user stopped ends its windows' streams.
+const STOPPED_REASON: &[u8] = b"WORKBENCH_STOPPED";
+/// Outlasts the launcher's own wait for systemd and one start.
 const REVIVE_TIMEOUT: Duration = Duration::from_secs(90);
 
 /// How a window finds its daemon. One on another machine never looks here.
@@ -30,6 +32,8 @@ pub struct Endpoint {
     pub(super) machine: Machine,
     pub(super) notice: Option<String>,
     revivals: Revivals,
+    /// Whether the daemon last connected to said that the user stopped it.
+    stopped: bool,
 }
 
 /// Counts the daemons a window has started, so one that crashes as it boots is not
@@ -73,6 +77,7 @@ impl From<PathBuf> for Endpoint {
             machine: Machine::default(),
             notice: None,
             revivals: Revivals::default(),
+            stopped: false,
         }
     }
 }
@@ -92,6 +97,7 @@ impl Endpoint {
             machine: Machine::default(),
             notice,
             revivals: Revivals::default(),
+            stopped: false,
         }
     }
 
@@ -113,6 +119,7 @@ impl Endpoint {
             machine: Machine::away(host),
             notice,
             revivals: Revivals::default(),
+            stopped: false,
         }
     }
 
@@ -181,7 +188,7 @@ impl Endpoint {
                 };
             }
         };
-        let output = ask(bin, "--gpui-endpoint").await?;
+        let output = ask(bin, "--gpui-endpoint", true).await?;
         if !output.status.success() {
             return Err(Status::unavailable(strings::NO_DAEMON));
         }
@@ -199,10 +206,17 @@ impl Endpoint {
         let Way::Published { socket, launcher } = &self.way else {
             return Err(Status::unavailable(strings::CLOSED));
         };
+        let stopped = || Status::failed_precondition(strings::DAEMON_STOPPED);
+        if self.stopped {
+            return Err(stopped());
+        }
         let mut reason = String::new();
         while let Some(wait) = self.revivals.next() {
             sleep(wait).await;
-            let Ok(answer) = timeout(REVIVE_TIMEOUT, ask(launcher, "--gpui-revive")).await else {
+            // Left to finish even if this window closes. Killed, it would free the launch
+            // lock while its daemon still booted, and another window could start a second.
+            let answer = ask(launcher, "--gpui-revive", false);
+            let Ok(answer) = timeout(REVIVE_TIMEOUT, answer).await else {
                 reason = strings::REVIVE_TIMEOUT.into();
                 continue;
             };
@@ -211,7 +225,7 @@ impl Endpoint {
                 return published(socket, output.stdout);
             }
             if output.status.code() == Some(DAEMON_STOPPED) {
-                return Err(Status::failed_precondition(strings::DAEMON_STOPPED));
+                return Err(stopped());
             }
             reason = String::from_utf8_lossy(&output.stderr).trim().to_owned();
         }
@@ -220,13 +234,18 @@ impl Endpoint {
         )))
     }
 
-    pub(super) fn connected_for(&mut self, time: Duration) {
-        self.revivals.connected_for(time);
+    pub(super) fn disconnected(&mut self, after: Duration, error: &Status) {
+        self.revivals.connected_for(after);
+        self.stopped = error
+            .details()
+            .windows(STOPPED_REASON.len())
+            .any(|part| part == STOPPED_REASON);
     }
 
     /// The person asked again, which earns a full set of starts.
     pub(super) fn retry(&mut self) {
         self.revivals = Revivals::default();
+        self.stopped = false;
     }
 }
 
@@ -234,14 +253,14 @@ fn invalid() -> Status {
     Status::permission_denied(strings::BAD_LAUNCHER)
 }
 
-async fn ask(launcher: &Path, flag: &str) -> Result<Output, Status> {
+async fn ask(launcher: &Path, flag: &str, kill_on_drop: bool) -> Result<Output, Status> {
     if !link::trusted(launcher) {
         return Err(invalid());
     }
     Command::new(launcher)
         .arg(flag)
         .stdin(Stdio::null())
-        .kill_on_drop(true)
+        .kill_on_drop(kill_on_drop)
         .output()
         .await
         .map_err(|_| invalid())
@@ -303,6 +322,21 @@ mod tests {
         assert_eq!(error.message(), strings::DAEMON_STOPPED);
         assert!(!qrouton_rpc::transient(&error));
         assert_eq!(asks(dir.path()), "--gpui-revive\n");
+    }
+
+    // Catches a window that takes a stop for a crash while the stop is still under way.
+    #[tokio::test]
+    async fn a_daemon_that_said_it_was_stopped_is_left_down_until_retry() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut endpoint = local(dir.path(), "exit 1");
+        let details = [b"\x0a\x11", STOPPED_REASON].concat().into();
+        let farewell = Status::with_details(tonic::Code::Unavailable, "stopped", details);
+        endpoint.disconnected(Duration::ZERO, &farewell);
+        let error = endpoint.revive().await.unwrap_err();
+        assert_eq!(error.message(), strings::DAEMON_STOPPED);
+        assert_eq!(asks(dir.path()), "");
+        endpoint.retry();
+        assert!(!endpoint.stopped);
     }
 
     // Catches the launcher's reason being thrown away, and Retry doing nothing.

@@ -18,7 +18,7 @@ import (
 )
 
 // Catches a window left dead after a crash, typing repeated into the resumed session,
-// and a daemon that comes back after the user stopped it.
+// a failure that hides its reason or that Retry cannot mend, and a daemon that comes back after the user stopped it.
 func TestGPUICrash(t *testing.T) {
 	if os.Getenv("QROUTON_TEST_GPUI") != "crash" {
 		t.Skip("use make gpui-crash-check")
@@ -58,10 +58,26 @@ func TestGPUICrash(t *testing.T) {
 	var steps []string
 	passed := false
 	lines := bufio.NewScanner(io.TeeReader(output, os.Stdout))
+	settings, err := os.ReadFile(config.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	configure := func(body []byte) {
+		if err := os.WriteFile(config.Path(), body, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for lines.Scan() {
 		switch line := lines.Text(); {
 		case line == "crash":
 			in.crash(t)
+			steps = append(steps, line)
+		case line == "break":
+			configure([]byte("{"))
+			in.crash(t)
+			steps = append(steps, line)
+		case line == "mend":
+			configure(settings)
 			steps = append(steps, line)
 		case line == "stop":
 			if out, err := exec.CommandContext(ctx, launcher, "possess", "stop", "--force").CombinedOutput(); err != nil {
@@ -72,7 +88,7 @@ func TestGPUICrash(t *testing.T) {
 			passed = true
 		}
 	}
-	if err := window.Wait(); err != nil || !passed || strings.Join(steps, " ") != "crash stop" {
+	if err := window.Wait(); err != nil || !passed || strings.Join(steps, " ") != "crash break mend stop" {
 		t.Fatalf("the window ended with %v after %q, passed %v", err, steps, passed)
 	}
 	if d := workbench.Discover(); d.Socket != "" || d.Legacy {

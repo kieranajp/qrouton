@@ -66,6 +66,13 @@ func TestGPUIReviveStartsOneDaemonForTwoWindows(t *testing.T) {
 	if a.err != nil || b.err != nil || a.endpoint != b.endpoint || a.endpoint == first || a.endpoint != workbench.Discover().GRPC {
 		t.Fatalf("two windows were given %+v and %+v after %s", a, b, first)
 	}
+	sockets, err := filepath.Glob(filepath.Join(filepath.Dir(in.descriptor()), "*.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if live := slices.DeleteFunc(sockets, func(socket string) bool { return !workbench.Answered(socket) }); len(live) != 1 {
+		t.Fatalf("daemons answer at %q, want one", live)
+	}
 }
 
 // Catches a window that undoes the user's stop, and a stop it cannot tell from a crash.
@@ -122,7 +129,7 @@ func TestGPUIReviveKeepsTheTerminalsEnvironment(t *testing.T) {
 	<-user.ended
 	env := windowEnv()
 	if !slices.Contains(env, mark) || !slices.Contains(env, terminal) {
-		t.Fatalf("the terminal's window got %q", env)
+		t.Fatal("the terminal's window lacks its PATH or the mark")
 	}
 
 	in.crash(t)
@@ -136,6 +143,13 @@ func TestGPUIReviveKeepsTheTerminalsEnvironment(t *testing.T) {
 	in.runAgent(t, in.window(t, workbench.Discover().Socket))
 	agent := launchedEnv(t, in.records, 0)
 	if !slices.Contains(agent, terminal) || slices.Contains(agent, mark) {
-		t.Fatalf("the agent got %q", agent)
+		t.Fatal("the agent lacks the terminal's PATH, or has the mark")
+	}
+}
+
+// Catches a launch from inside a GPUI window handing its mark to agents.
+func TestGPUIReviveMarkStaysOutOfTheAgentEnvironment(t *testing.T) {
+	if got := agentEnvironment(nil, []string{launch.InteractiveEnvVar + "=1", "QR_WHO=me"}); !slices.Equal(got, []string{"QR_WHO=me"}) {
+		t.Fatalf("agents would get %q", got)
 	}
 }

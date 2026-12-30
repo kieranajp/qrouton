@@ -98,6 +98,26 @@ async fn a_window_outlives_a_crash_and_respects_a_stop() {
         assert!(!text(&resumed).contains(old), "{old} was typed again");
     }
 
+    ask("break");
+    let failed = desktop
+        .see(
+            "why it keeps stopping",
+            |v| matches!(&v.status, State::Error(e) if e.starts_with("The workbench keeps stopping.")),
+        )
+        .await;
+    let State::Error(reason) = &failed.status else {
+        unreachable!()
+    };
+    assert!(reason.contains(".log"), "{reason}");
+    ask("mend");
+    let retry = Choice::next(&mut failed.clone(), None);
+    desktop.commands.choices.send_replace(retry);
+    desktop
+        .see("the daemon that Retry started", |v| {
+            v.epoch > failed.epoch && matches!(v.status, State::Connected)
+        })
+        .await;
+
     ask("stop");
     desktop
         .see(

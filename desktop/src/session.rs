@@ -1099,7 +1099,7 @@ async fn run(
                     if time >= Duration::from_secs(5) {
                         retries = 0;
                     }
-                    endpoint.connected_for(time);
+                    endpoint.disconnected(time, &error);
                 }
                 let waiting = endpoint.waiting();
                 let retry = if endpoint.persistent() {
@@ -1374,6 +1374,43 @@ read -r end"#,
         seen(&mut updates, |v| v.epoch > 4).await;
         commands.shutdown();
         worker.await.unwrap();
+    }
+
+    // Catches a closing window that waits for its launcher, or that kills it and so
+    // frees the launch lock while a daemon is still booting.
+    #[tokio::test]
+    async fn closing_a_window_leaves_its_launcher_to_finish() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = r#"touch "$0.began"; sleep 1; touch "$0.done""#;
+        let launcher = crate::link::tests::scripted(dir.path(), script);
+        let mut endpoint = Endpoint::published(dir.path().join("old.grpc"), launcher, None);
+        let mut session = Session::new(Mode::Normal, Machine::default());
+        let (_choices, mut choices) = watch::channel(Choice::default());
+        let (_actions, mut actions) = mpsc::channel(1);
+        let (stop, mut shutdown) = watch::channel(false);
+        let (views, _updates) = watch::channel(Arc::new(View::default()));
+        let exists = |name: &str| dir.path().join(name).exists();
+        let until = async |name: &str| {
+            while !exists(name) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        let revived = revive(
+            &mut endpoint,
+            &mut session,
+            &mut choices,
+            &mut actions,
+            &mut shutdown,
+            &views,
+        );
+        let closes = async {
+            until("qrouton.began").await;
+            stop.send_replace(true);
+        };
+        let (revived, ()) = tokio::join!(revived, closes);
+        assert!(revived.is_none() && !exists("qrouton.done"));
+        let finished = timeout(Duration::from_secs(10), until("qrouton.done"));
+        finished.await.expect("the launcher was killed");
     }
 
     // Catches a key pressed as the connection drops that vanishes without a warning.
