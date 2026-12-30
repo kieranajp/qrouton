@@ -130,7 +130,7 @@ func openLocalGPUI(ctx context.Context, bin string, window launch.WorkbenchSpec,
 // fallBack opens Wails if it could work where GPUI did not. Both would meet the
 // same daemon, so its refusal is returned as it is.
 func fallBack(launcher string, spec launch.WorkbenchSpec, env []string, reason error) error {
-	if !slices.ContainsFunc([]error{errGPUIMissing, errGPUIBinary, launch.ErrCannotDraw, launch.ErrWorkbenchExited, launch.ErrWorkbenchNotReady},
+	if !slices.ContainsFunc([]error{errGPUIMissing, errGPUIBinary, launch.ErrCannotDraw, launch.ErrWorkbenchNotRun, launch.ErrWorkbenchExited, launch.ErrWorkbenchNotReady},
 		func(cause error) bool { return errors.Is(reason, cause) }) {
 		return reason
 	}
@@ -213,8 +213,9 @@ func openRemoteGPUI(ctx context.Context, bin, host string) error {
 	if err != nil {
 		return err
 	}
+	display, _ := findDisplay()
 	spec, log := launch.WorkbenchSpec{Host: host, Socket: socket, Scoped: userscope.Available()}, workbench.WindowLog(socket)
-	if err := launch.DetachGPUI(ctx, bin, endpoint, spec, os.Environ(), log); err != nil {
+	if err := launch.DetachGPUI(ctx, bin, endpoint, spec, append(os.Environ(), display...), log); err != nil {
 		return interrupted(err)
 	}
 	_ = config.RememberHost(host)

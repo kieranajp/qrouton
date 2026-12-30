@@ -83,39 +83,48 @@ func TestNoDisplayStartsNothingButStillDeliversATicket(t *testing.T) {
 	}
 }
 
-// Catches refusing a launch from ssh or an old terminal that Wails can still draw,
-// and trusting a socket that a dead desktop left behind.
+// Catches refusing a launch from ssh or an old terminal where a desktop still
+// answers, sending a window there without its address, and trusting a socket that a
+// dead desktop left behind.
 func TestNoDisplayStillFindsADesktopOnTheDefaultSocket(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("only Linux names its display in the environment")
 	}
+	in := newInstall(t)
+	bin := in.gpuiLauncher(t)
+	stub := in.companion(t, `printf %s "$WAYLAND_DISPLAY" > "$0.display"; printf 1 > "$ready"`)
 	dir, err := os.MkdirTemp("", "display")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	t.Setenv("WAYLAND_DISPLAY", "")
-	t.Setenv("DISPLAY", "")
-	t.Setenv("XDG_RUNTIME_DIR", "")
-	if hasDisplay() {
-		t.Error("found a display with nowhere to look")
+	launch := func() (string, error) {
+		out, err := exec.CommandContext(t.Context(), bin, "--desktop", "gpui").CombinedOutput()
+		return string(out), err
 	}
-	t.Setenv("XDG_RUNTIME_DIR", dir)
-	if hasDisplay() {
-		t.Error("found a display in an empty directory")
+	refused := func(where, runtimeDir string) {
+		t.Helper()
+		t.Setenv("XDG_RUNTIME_DIR", runtimeDir)
+		if out, err := launch(); err == nil || !strings.Contains(out, errNoDisplay.Error()) {
+			t.Fatalf("with %s = %q, %v", where, out, err)
+		}
 	}
+	refused("nowhere to look", "")
+	refused("no socket", dir)
 	desktop, err := net.ListenUnix("unix", &net.UnixAddr{Name: filepath.Join(dir, "wayland-0"), Net: "unix"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !hasDisplay() {
-		t.Error("missed a desktop that is listening")
+	if out, err := launch(); err != nil {
+		t.Fatalf("with a desktop listening = %q, %v", out, err)
+	}
+	if display, err := os.ReadFile(stub + ".display"); err != nil || string(display) != "wayland-0" {
+		t.Fatalf("the window was sent to %q, %v", display, err)
 	}
 	desktop.SetUnlinkOnClose(false)
 	if err := desktop.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if hasDisplay() {
-		t.Error("trusted a socket nobody answers")
-	}
+	refused("a socket nobody answers", dir)
 }

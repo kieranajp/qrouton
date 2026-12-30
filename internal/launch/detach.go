@@ -228,7 +228,7 @@ func detach(ctx context.Context, argv, env []string, socket, log string, timeout
 	cmd.Stdout, cmd.Stderr = file, file
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
-		return err
+		return fmt.Errorf("%w: %w", ErrWorkbenchNotRun, err)
 	}
 	var reaped atomic.Bool
 	exited := make(chan error, 1)

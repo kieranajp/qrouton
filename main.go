@@ -333,7 +333,8 @@ func detach(spec launch.WorkbenchSpec, env []string) error {
 }
 
 func detachWith(spec launch.WorkbenchSpec, env []string, window func(string, launch.WorkbenchSpec, []string) error) error {
-	if !hasDisplay() {
+	display, found := findDisplay()
+	if !found {
 		return errNoDisplay
 	}
 	bin, err := os.Executable()
@@ -350,28 +351,33 @@ func detachWith(spec launch.WorkbenchSpec, env []string, window func(string, lau
 		}
 		spec.Daemon, spec.Ticket, spec.TicketPrompt = false, "", ""
 	}
-	return window(bin, spec, env)
+	return window(bin, spec, append(slices.Clip(env), display...))
 }
 
-// displayWait bounds a desktop that listens but never answers.
-const displayWait = time.Second
+const (
+	waylandVar     = "WAYLAND_DISPLAY"
+	defaultWayland = "wayland-0"
+	// displayWait bounds a desktop that listens but never answers.
+	displayWait = time.Second
+)
 
-// hasDisplay reports whether a window could open. GTK tries wayland-0 when nothing
-// names a display, so a desktop answering there counts.
-func hasDisplay() bool {
-	if runtime.GOOS != "linux" || os.Getenv("WAYLAND_DISPLAY") != "" || os.Getenv("DISPLAY") != "" {
-		return true
+// findDisplay reports whether a window could open, and what to add to its
+// environment. GTK tries wayland-0 when nothing names a display and GPUI does not,
+// so a desktop answering there is named for both.
+func findDisplay() (env []string, found bool) {
+	if runtime.GOOS != "linux" || os.Getenv(waylandVar) != "" || os.Getenv("DISPLAY") != "" {
+		return nil, true
 	}
 	dir := os.Getenv("XDG_RUNTIME_DIR")
 	if dir == "" {
-		return false
+		return nil, false
 	}
-	desktop, err := net.DialTimeout("unix", filepath.Join(dir, "wayland-0"), displayWait)
+	desktop, err := net.DialTimeout("unix", filepath.Join(dir, defaultWayland), displayWait)
 	if err != nil {
-		return false
+		return nil, false
 	}
 	desktop.Close()
-	return true
+	return []string{waylandVar + "=" + defaultWayland}, true
 }
 
 func startDaemon(bin string, spec launch.WorkbenchSpec, env []string) error {

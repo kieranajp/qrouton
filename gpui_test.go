@@ -278,6 +278,7 @@ func TestGPUIByDefaultFallsBackToWailsOnlyWhereWailsCouldWork(t *testing.T) {
 		{"cannot draw", `printf 'cannot draw: no GPU' > "$ready"; exit 1`, true, "no GPU"},
 		{"cannot draw, then hangs", `echo $$ > "$0.pid"; printf 'cannot draw: no GPU' > "$ready"; exec sleep 60`, true, "no GPU"},
 		{"crash", "exit 3", true, launch.ErrWorkbenchExited.Error()},
+		{"cannot run", "", true, syscall.ENOEXEC.Error()},
 		{"untrusted", "", true, errGPUIBinary.Error()},
 		{"missing", "", true, ""},
 		{"refused by the daemon", `printf 'failed: another release' > "$ready"; exit 1`, false, "another release"},
@@ -286,6 +287,13 @@ func TestGPUIByDefaultFallsBackToWailsOnlyWhereWailsCouldWork(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			stub := in.companion(t, tc.script)
 			switch tc.name {
+			case "cannot run":
+				// With no user manager the launcher runs the window itself, not systemd-run.
+				t.Setenv("XDG_RUNTIME_DIR", "")
+				t.Setenv("DBUS_SESSION_BUS_ADDRESS", "")
+				if err := os.WriteFile(stub, []byte("\x7fELF"), 0o700); err != nil {
+					t.Fatal(err)
+				}
 			case "untrusted":
 				if err := os.Chmod(stub, 0o777); err != nil {
 					t.Fatal(err)
