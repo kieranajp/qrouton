@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -241,15 +242,20 @@ func TestRestartsAtOnceHandOverOnce(t *testing.T) {
 	up := newUpgrade(t)
 	up.starts(t, up.start(t), "octopus")
 	up.installRelease(t, "2.0.0")
+	own, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
 	results := make([]string, 2)
 	var asking sync.WaitGroup
 	for i := range results {
 		asking.Go(func() {
-			report, _, err := up.restart(t, "--"+forceFlag)
-			results[i] = report.Result
-			if err != nil {
-				t.Error(err)
+			var report restartReport
+			out, err := exec.Command(own, possessName, possessRestartName, "--"+forceFlag, "--"+jsonFlag).Output()
+			if err := errors.Join(err, json.Unmarshal(out, &report)); err != nil {
+				t.Errorf("restart printed %q, %v", out, err)
 			}
+			results[i] = report.Result
 		})
 	}
 	asking.Wait()
@@ -277,10 +283,9 @@ func TestRestartExplainsADaemonThatCannot(t *testing.T) {
 
 // Catches a restart that ends a daemon which systemd runs.
 func TestRestartLeavesAManagedDaemonAlone(t *testing.T) {
-	d, _ := presented(t, launch.WorkbenchSpec{})
+	d := newDaemon(workbenchPorts{cfg: &config.Config{Root: t.TempDir()}})
 	d.managed = true
 	answer, then := d.restart(workbench.RestartRequest{Force: true})
-	d.managed = false
 	if answer.Result != workbench.RestartRefused || answer.Reason != errRestartManaged.Error() || then != nil {
 		t.Fatalf("a managed daemon answered %+v", answer)
 	}
