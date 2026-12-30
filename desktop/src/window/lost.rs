@@ -89,6 +89,7 @@ impl Workbench {
             return false;
         }
         match e.keystroke.key.as_str() {
+            "enter" if self.held_key.repeating => (),
             "enter" => self.press_lost(Press::Answer, cx),
             "escape" => self.press_lost(Press::Cancel, cx),
             // The window's own keys for these still work.

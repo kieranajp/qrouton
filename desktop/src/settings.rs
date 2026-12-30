@@ -831,7 +831,11 @@ impl Settings {
                 .is_some_and(|f| f.new_owner.read(cx).focus.is_focused(window))
         {
             self.add_owner(cx)
-        } else if e.keystroke.key == "enter" && !self.discard && self.enter_machine(window, cx) {
+        } else if e.keystroke.key == "enter"
+            && !e.is_held
+            && !self.discard
+            && self.enter_machine(window, cx)
+        {
         } else if e.keystroke.key == "escape" {
             if self.discard {
                 self.keep_editing(window, cx)

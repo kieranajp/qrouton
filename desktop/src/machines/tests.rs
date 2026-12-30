@@ -1294,6 +1294,15 @@ fn back(rig: &Rig, live: &Arc<View>, cx: &mut VisualTestContext) {
     tree(cx);
 }
 
+fn hold(cx: &mut VisualTestContext, key: &'static str, is_held: bool) {
+    cx.simulate_event(gpui::KeyDownEvent {
+        keystroke: gpui::Keystroke::parse(key).unwrap(),
+        is_held,
+        prefer_character_input: false,
+    });
+    cx.run_until_parked();
+}
+
 // Catches a note lost with its host, and keys meant for it answering the agent once the
 // host is back.
 #[gpui::test]
@@ -1338,6 +1347,55 @@ fn a_note_open_when_the_host_goes_is_kept_and_its_keys_reach_nobody(cx: &mut Tes
         press(cx, "escape");
         assert!(rig.root.read_with(cx, |w, _| w.typing("agent")));
     }
+}
+
+// Catches a key still held on the card typing into the agent once the host is back, and a
+// held Enter sending nothing as the answer to ssh's next question.
+#[gpui::test]
+fn a_key_held_on_the_card_acts_once(cx: &mut TestAppContext) {
+    let (rig, cx) = rig(Some("studio"), "", "", cx);
+    rig.send(|view| view.panes[0].target.generation = 1);
+    cx.run_until_parked();
+    let live = rig.views.borrow().clone();
+    let (link, mut orders) = mpsc::unbounded_channel();
+    let mut sent = rig.root.update(cx, |w, _| {
+        w.commands.link = link;
+        session::Sent::new(&mut w.commands)
+    });
+    let ask = |id| link::News {
+        status: Status::Connecting,
+        question: Some(Question {
+            id,
+            text: PASSWORD.into(),
+        }),
+    };
+    drop_link(&rig, ask(1));
+    patience(cx);
+    tree(cx);
+    cx.simulate_input("sesame");
+    hold(cx, "enter", false);
+    assert!(matches!(orders.try_recv(), Ok(link::Order::Answer(1, _))));
+    drop_link(&rig, ask(2));
+    cx.run_until_parked();
+    assert_eq!(focused(cx), strings::machines::ANSWER);
+    hold(cx, "enter", true);
+    assert!(orders.try_recv().is_err());
+
+    drop_link(&rig, retrying(Reason::Lost, ""));
+    cx.run_until_parked();
+    while focused(cx) != strings::machines::TRY_NOW {
+        press(cx, "tab");
+    }
+    hold(cx, "enter", false);
+    sent.take();
+    back(&rig, &live, cx);
+    hold(cx, "enter", true);
+    assert_eq!(sent.take(), Vec::<String>::new());
+    cx.simulate_event(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse("enter").unwrap(),
+    });
+    press(cx, "enter");
+    assert_eq!(sent.take(), ["agent \\r"]);
 }
 
 // Catches a session dropped into another place under the card, or after the host is back
@@ -1412,4 +1470,28 @@ fn a_form_has_the_keyboard_again_when_the_host_is_back(cx: &mut TestAppContext) 
         assert_eq!(focused(cx), before, "card {card}");
         assert!(tree(cx).contains("Half made"));
     }
+}
+
+// Catches the Enter that answers one question in Settings, still held, sending nothing as
+// the answer to the next.
+#[gpui::test]
+fn enter_held_in_settings_answers_one_question(cx: &mut TestAppContext) {
+    let script = format!("take; ask 1 \"{PASSWORD}\"; take; ask 2 \"Code: \"; take");
+    let (rig, cx) = rig(None, &script, "", cx);
+    let (_settings, mut own) = rig.settings(cx);
+    let own = &mut own;
+    click(own, "connect-1");
+    rig.reaches(own, |step| matches!(step, Step::Asked(q) if q.id == 1));
+    tree(own);
+    own.simulate_input("sesame");
+    hold(own, "enter", false);
+    rig.reaches(own, |step| matches!(step, Step::Asked(q) if q.id == 2));
+    tree(own);
+    hold(own, "enter", true);
+    own.simulate_input("1234");
+    hold(own, "enter", false);
+    rig.until(own, "both answers", |rig, _| {
+        rig.read("sent").lines().count() == 3
+    });
+    assert!(rig.read("sent").contains(r#""text":"1234""#));
 }
