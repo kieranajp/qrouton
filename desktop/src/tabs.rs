@@ -516,7 +516,7 @@ impl Workbench {
             } else {
                 label
             };
-            let movable = !tab.pinned && self.command_allowed(Shortcut::TabMenu);
+            let movable = !tab.pinned && self.command_allowed(Shortcut::TabMenu, cx);
             let label = if movable {
                 let payload = TabDrag {
                     source: id.clone(),
@@ -567,7 +567,7 @@ impl Workbench {
                 .on_mouse_down(
                     MouseButton::Right,
                     cx.listener(move |this, e: &gpui::MouseDownEvent, w, cx| {
-                        if this.command_allowed(Shortcut::TabMenu) {
+                        if this.command_allowed(Shortcut::TabMenu, cx) {
                             this.context_menu(e.position, Popup::Tab(target.clone()), w, cx);
                         }
                     }),
@@ -578,7 +578,7 @@ impl Workbench {
                 group
                     .on_aux_click(
                         cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                            if middle_click(event) && this.command_allowed(Shortcut::TabMenu) {
+                            if middle_click(event) && this.command_allowed(Shortcut::TabMenu, cx) {
                                 this.run(Intent::Close(middle.clone()), window, cx);
                                 if let Some(dialog) = &this.confirm {
                                     dialog.keep.focus(window, cx);
@@ -596,7 +596,7 @@ impl Workbench {
                     .on_drop(cx.listener(move |this, drag: &TabDrag, window, cx| {
                         if drag.owner == cx.entity_id()
                             && drag.session.current_session(&this.view)
-                            && this.command_allowed(Shortcut::TabMenu)
+                            && this.command_allowed(Shortcut::TabMenu, cx)
                             && let Some(to) = this.strip.drop_index(&this.view, &drag.source, &id)
                         {
                             this.run(Intent::Move(drag.source.clone(), to), window, cx);

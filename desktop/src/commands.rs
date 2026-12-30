@@ -558,9 +558,12 @@ impl Workbench {
         self.available(&intent, cx).then_some(intent)
     }
 
-    pub(crate) fn command_allowed(&self, command: Shortcut) -> bool {
+    pub(crate) fn command_allowed(&self, command: Shortcut, cx: &App) -> bool {
         match command {
             Shortcut::CloseWindow | Shortcut::Quit if self.presenting() => self.confirm.is_none(),
+            Shortcut::Settings if self.layer() == Layer::Form => {
+                self.setup.is_none() && !self.reports.visible() && self.assembly.drafting(cx)
+            }
             _ if self.form_open() || self.presenting() => false,
             Shortcut::CloseWindow | Shortcut::Quit => self.confirm.is_none(),
             _ if self.full_screen.shows(Viewer::Gallery) => false,
@@ -585,7 +588,7 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.command_allowed(command)
+        if self.command_allowed(command, cx)
             && let Some(intent) = self.resolve(command, cx)
         {
             if matches!(
@@ -600,10 +603,13 @@ impl Workbench {
                 self.menu_scroll = Default::default();
             }
             let from = window.focused(cx).filter(|handle| handle != &self.focus);
-            if !matches!(command, Shortcut::CloseWindow | Shortcut::Quit) || !self.navigating {
-                self.focus.focus(window, cx);
+            // A form keeps its own focus while Settings opens beside it.
+            if self.layer() != Layer::Form {
+                if !matches!(command, Shortcut::CloseWindow | Shortcut::Quit) || !self.navigating {
+                    self.focus.focus(window, cx);
+                }
+                self.navigating = false;
             }
-            self.navigating = false;
             self.run(intent, window, cx);
             self.form_opened_from(from);
             if let Some(dialog) = &self.confirm {
@@ -1143,7 +1149,7 @@ impl Workbench {
             Desktop(command) => {
                 self.popup = None;
                 match command {
-                    Shortcut::Settings => self.open_settings(false, window, cx),
+                    Shortcut::Settings => self.open_settings(None, window, cx),
                     Shortcut::NewSession => self.new_session(String::new(), cx),
                     Shortcut::Scale(zoom) => self.dispatch(Action::Zoom(zoom), cx),
                     Shortcut::FullScreen if window.window_controls().fullscreen => {
@@ -1169,7 +1175,7 @@ impl Workbench {
             }
             Machines => {
                 self.popup = None;
-                self.open_settings(true, window, cx);
+                self.open_settings(Some(crate::settings::Page::Machines), window, cx);
             }
             StopSwap => {
                 if let Some(attempt) = self.swapping.unseen() {
@@ -1658,6 +1664,14 @@ impl Workbench {
             if self.setup.is_some() {
             } else if self.reports.visible() {
                 self.report_key(e, window, cx);
+            } else if !e.is_held
+                && shortcut(&e.keystroke, false, cfg!(target_os = "macos"))
+                    == Some(Shortcut::Settings)
+                && self.command_allowed(Shortcut::Settings, cx)
+            {
+                self.invoke(Shortcut::Settings, window, cx);
+                window.prevent_default();
+                cx.stop_propagation();
             } else {
                 self.assembly_key(e, window, cx);
             }

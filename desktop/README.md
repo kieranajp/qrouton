@@ -118,6 +118,17 @@ Choose a session before using **Sign in**. Finish the login in the terminal
 tab that opens in that session. Return to Settings to see the updated status.
 If the connection drops, use **Check again** after signing in.
 
+New session has **Manage accounts** beside the agent. It opens Settings in
+its own window and leaves your draft as it is. The Settings shortcut works
+there too. An account you add, rename or delete changes in the form at once,
+and your choice stays. If you delete the chosen account, the form picks the
+first one and says so. Changes made in another desktop window don’t appear.
+
+While a draft is open, Settings can’t sign in or restart the workbench.
+Create the session first. You can create it with an account that is signed out.
+
+In a window on another machine, the accounts are that machine’s.
+
 ## Follow the work
 
 The sidebar shows activity on a third line. A running agent that has gone

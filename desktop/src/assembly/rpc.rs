@@ -11,6 +11,14 @@ pub(super) struct Start {
     pub seed: v1::AssemblySeed,
 }
 
+pub(super) async fn runners(rpc: Rpc) -> Result<Vec<v1::Runner>, Status> {
+    Ok(Client::new(rpc.channel)
+        .runners(rpc.identity.request(v1::AssemblyServiceRunnersRequest {}))
+        .await?
+        .into_inner()
+        .runners)
+}
+
 pub(super) async fn begin(rpc: Rpc) -> Result<Start, Status> {
     let mut client = Client::new(rpc.channel.clone());
     let prefixes = client
@@ -18,11 +26,7 @@ pub(super) async fn begin(rpc: Rpc) -> Result<Start, Status> {
         .await?
         .into_inner()
         .prefixes;
-    let runners = client
-        .runners(rpc.identity.request(v1::AssemblyServiceRunnersRequest {}))
-        .await?
-        .into_inner()
-        .runners;
+    let runners = runners(rpc.clone()).await?;
     if !rpc.active() {
         return Err(Status::unavailable("Reconnect to open a session."));
     }

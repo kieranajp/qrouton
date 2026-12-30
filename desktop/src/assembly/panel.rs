@@ -221,7 +221,7 @@ impl Dialog {
         self.focus = Some(self.first_item.clone());
     }
 
-    fn dismiss_menu(&mut self, cx: &gpui::App) {
+    pub(super) fn dismiss_menu(&mut self, cx: &gpui::App) {
         self.focus = match self.menu.take() {
             Some(Menu::Owners) => Some(self.owners_focus.clone()),
             Some(Menu::Runners) => Some(self.agent_focus.clone()),

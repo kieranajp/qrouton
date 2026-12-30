@@ -1402,6 +1402,10 @@ fn forms() {
     window("new-session-agent", view, |this, _, cx| {
         draft(this, true, cx)
     });
+    window("new-session-account-deleted", view, |this, _, cx| {
+        draft(this, true, cx);
+        this.sample_deleted_account(cx);
+    });
     let held = |name: &str, role: &str| v1::HeldRepo {
         id: format!("harbour/{name}"),
         role: role.into(),
@@ -1538,6 +1542,38 @@ fn settings() {
                 None,
             );
         }
+    }
+}
+
+#[test]
+#[ignore]
+fn settings_over_a_draft() {
+    let (_runtime, rpc) = offline();
+    for (width, scale) in [(920., 100), (640., 100), (920., 150)] {
+        capture(
+            "settings-agents-draft",
+            (width, 690., scale),
+            |window, cx| {
+                let view = v1::SettingsView {
+                    runners: vec![v1::RunnerLegend {
+                        id: "claude".into(),
+                        label: "Claude Code".into(),
+                    }],
+                    ..Default::default()
+                };
+                Settings::sample(
+                    gpui::WeakEntity::new_invalid(),
+                    rpc.clone(),
+                    1,
+                    scale as f32 / 100.,
+                    view,
+                    window,
+                    cx,
+                )
+            },
+            |settings, _, _| settings.sample_draft(),
+            None,
+        );
     }
 }
 

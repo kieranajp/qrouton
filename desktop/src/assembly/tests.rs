@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    commands::{Destination, Intent, Layer, Popup},
+    commands::{Destination, Intent, Layer, Popup, Shortcut},
     machines::Leave,
     session::{Sent, View, channels},
     tabs::Decision,
@@ -757,4 +757,253 @@ fn switch_to_guided_sits_below_documents_at_every_width(cx: &mut TestAppContext)
         let guide = cx.debug_bounds("guide").unwrap();
         assert!(guide.top() >= documents.bottom(), "{width}");
     }
+}
+
+fn account(id: &str, profile: &str) -> v1::Runner {
+    v1::Runner {
+        id: id.into(),
+        label: id.into(),
+        profile: profile.into(),
+        profile_label: profile.into(),
+        installed: true,
+    }
+}
+
+impl Bench {
+    /// The second step of a draft with every field filled, and `work` chosen of three accounts.
+    fn filled_draft(&self, cx: &mut VisualTestContext) -> Entity<Dialog> {
+        self.new_session(cx);
+        let dialog = self.dialog(cx);
+        dialog.update(cx, |d, cx| {
+            for (field, text) in [
+                (&d.name, "Late refunds"),
+                (&d.description, "Refunds arrive twice."),
+                (&d.branch, "late-refunds"),
+            ] {
+                field.update(cx, |field, cx| field.set(text.into(), cx));
+            }
+            d.ticket = "https://github.com/harbour/payments/issues/4".into();
+            d.prefixes = vec!["feat".into(), "fix".into()];
+            d.prefix = 1;
+            d.repos.toggle("harbour/payments".into());
+            d.guided = false;
+            d.runners = vec![
+                account("codex", ""),
+                account("codex", "work"),
+                account("codex", "home"),
+            ];
+            d.runner = 1;
+            d.agent_step = true;
+            d.focus = Some(d.agent_focus.clone());
+            cx.notify();
+        });
+        self.draw(cx);
+        dialog
+    }
+
+    fn accounts_changed(&self, cx: &mut VisualTestContext) {
+        self.root.update(cx, |w, cx| w.accounts_changed(cx));
+        self.draw(cx);
+    }
+
+    /// Answers the form's latest request for the accounts.
+    fn answer(&self, runners: Vec<v1::Runner>, cx: &mut VisualTestContext) {
+        self.dialog(cx).update(cx, |d, cx| {
+            d.refreshed(d.asked, Ok(runners), cx);
+            cx.notify();
+        });
+        self.draw(cx);
+    }
+}
+
+fn chosen(dialog: &Entity<Dialog>, cx: &mut VisualTestContext) -> (String, String) {
+    let draft = dialog.read_with(cx, |d, cx| d.draft(cx));
+    (draft.runner, draft.profile)
+}
+
+fn click(cx: &mut VisualTestContext, id: &'static str) {
+    let at = cx.debug_bounds(id).expect(id).center();
+    cx.simulate_click(at, Default::default());
+}
+
+const SETTINGS: &str = if cfg!(target_os = "macos") {
+    "cmd-,"
+} else {
+    "ctrl-,"
+};
+
+// Catches a draft lost to Settings, or edits in Settings lost to Manage accounts.
+#[gpui::test]
+fn settings_opens_over_a_draft_and_leaves_it_alone(cx: &mut TestAppContext) {
+    let (mut bench, cx) = Bench::open(cx);
+    // A report that waits for review must not get in the way.
+    bench.change(cx, |view| {
+        crate::bug_report::tests::queue(&mut view.chrome, "pending")
+    });
+    let dialog = bench.filled_draft(cx);
+    let draft = |cx: &mut VisualTestContext| {
+        let state = |d: &Dialog, cx: &gpui::App| (d.draft(cx), d.agent_step, d.replaced);
+        dialog.read_with(cx, state)
+    };
+    let before = draft(cx);
+    assert!(
+        before.0.runner == "codex" && before.0.repos.len() == 1 && before.0.mode == "assistant"
+    );
+    bench.sent.take();
+
+    cx.simulate_keystrokes(SETTINGS);
+    bench.draw(cx);
+    let handle = bench.root.read_with(cx, |w, _| w.settings).expect("opened");
+    let settings = handle.root(cx).unwrap();
+    assert!(settings.read_with(cx, |s, _| s.page == Page::General));
+    settings.update(cx, |s, cx| s.edit_for_test(cx));
+    assert!(bench.inside(cx));
+
+    click(cx, "manage-accounts");
+    bench.draw(cx);
+    assert!(bench.root.read_with(cx, |w, _| w.settings) == Some(handle));
+    assert!(settings.read_with(cx, |s, cx| s.page == Page::Agents && s.dirty_for_test(cx)));
+
+    handle
+        .update(cx, |_, window, _| window.remove_window())
+        .unwrap();
+    bench.draw(cx);
+    assert!(bench.dialog(cx) == dialog && bench.inside(cx));
+    assert!(draft(cx) == before);
+    assert_eq!(bench.sent.take(), Vec::<String>::new());
+
+    click(cx, "manage-accounts");
+    bench.draw(cx);
+    let again = bench.root.read_with(cx, |w, _| w.settings).unwrap();
+    assert!(again != handle);
+    let page = |s: &crate::settings::Settings, _: &gpui::App| s.page == Page::Agents;
+    assert!(again.root(cx).unwrap().read_with(cx, page));
+}
+
+// Catches a choice kept by its place in the list, or a menu left open over a changed list.
+#[gpui::test]
+fn a_new_account_appears_and_the_choice_stays(cx: &mut TestAppContext) {
+    let (bench, cx) = Bench::open(cx);
+    let dialog = bench.filled_draft(cx);
+    let before = dialog.read_with(cx, |d, cx| d.draft(cx));
+    let old = dialog.read_with(cx, |d, _| d.asked);
+    bench.accounts_changed(cx);
+    assert_eq!(dialog.read_with(cx, |d, _| d.asked), old + 1);
+    click(cx, "runner");
+    bench.draw(cx);
+    assert!(dialog.read_with(cx, |d, _| matches!(d.menu, Some(Menu::Runners))));
+
+    // A reply to an older request changes nothing.
+    dialog.update(cx, |d, cx| d.refreshed(old, Ok(vec![]), cx));
+    assert_eq!(dialog.read_with(cx, |d, _| d.runners.len()), 3);
+
+    let mut renamed = account("codex", "work");
+    renamed.profile_label = "Client".into();
+    bench.answer(
+        vec![
+            account("claude", ""),
+            account("codex", ""),
+            account("codex", "fresh"),
+            renamed,
+            account("codex", "home"),
+        ],
+        cx,
+    );
+    assert!(before.profile == "work" && dialog.read_with(cx, |d, cx| d.draft(cx)) == before);
+    assert!(dialog.read_with(cx, |d, _| d.menu.is_none() && !d.replaced));
+
+    click(cx, "runner");
+    bench.draw(cx);
+    click(cx, "runner-codex/fresh");
+    bench.draw(cx);
+    assert_eq!(chosen(&dialog, cx), ("codex".into(), "fresh".into()));
+}
+
+// Catches a session created with an account that has gone, or with another one unannounced.
+#[gpui::test]
+fn deleting_the_chosen_account_falls_back_and_says_so(cx: &mut TestAppContext) {
+    let (bench, cx) = Bench::open(cx);
+    let dialog = bench.filled_draft(cx);
+    bench.accounts_changed(cx);
+    bench.answer(vec![account("codex", ""), account("codex", "home")], cx);
+    assert_eq!(chosen(&dialog, cx), ("codex".into(), String::new()));
+    assert!(cx.debug_bounds("account-deleted").is_some());
+
+    click(cx, "runner");
+    bench.draw(cx);
+    click(cx, "runner-codex/home");
+    bench.draw(cx);
+    assert!(cx.debug_bounds("account-deleted").is_none());
+}
+
+// Catches a session made with an account other than the one it was sent with, or a failed
+// one that comes back with a stale list.
+#[gpui::test]
+fn an_account_change_during_creation_changes_nothing(cx: &mut TestAppContext) {
+    let (bench, cx) = Bench::open(cx);
+    for busy in [Busy::Checking, Busy::Working] {
+        let dialog = bench.filled_draft(cx);
+        let before = dialog.read_with(cx, |d, cx| d.draft(cx));
+        bench.accounts_changed(cx);
+        dialog.update(cx, |d, _| d.busy = Some(busy));
+        // One reply was on its way, and another change follows.
+        bench.answer(vec![account("claude", "")], cx);
+        let asked = dialog.read_with(cx, |d, _| d.asked);
+        bench.accounts_changed(cx);
+        dialog.read_with(cx, |d, cx| {
+            assert!(d.draft(cx) == before && !d.replaced && d.asked == asked)
+        });
+
+        dialog.update(cx, |d, cx| {
+            d.complete(Err(Status::unknown("clone failed")), cx);
+            cx.notify();
+        });
+        bench.draw(cx);
+        assert_eq!(dialog.read_with(cx, |d, _| d.asked), asked + 1);
+        bench.answer(vec![account("claude", "")], cx);
+        assert_eq!(chosen(&dialog, cx), ("claude".into(), String::new()));
+        assert!(dialog.read_with(cx, |d, _| d.replaced && d.error == "clone failed"));
+        bench.cancel(cx);
+    }
+}
+
+// Catches the shortcut being let through over every form.
+#[gpui::test]
+fn settings_stays_shut_during_the_welcome_tour(cx: &mut TestAppContext) {
+    let (bench, cx) = Bench::open(cx);
+    let rpc = bench.root.read_with(cx, |w, _| w.view.rpc.clone().unwrap());
+    let shut = |over: &str, cx: &mut VisualTestContext| {
+        bench.draw(cx);
+        assert!(bench.root.read_with(cx, |w, _| w.form_open()), "{over}");
+        cx.simulate_keystrokes(SETTINGS);
+        bench.draw(cx);
+        bench.root.read_with(cx, |w, cx| {
+            assert!(!w.command_allowed(Shortcut::Settings, cx), "{over}");
+            assert!(w.settings.is_none(), "{over}");
+        });
+    };
+    // A draft can wait under either of these.
+    bench.new_session(cx);
+    for tour in [true, false] {
+        let setup = cx.new(|cx| match tour {
+            true => crate::setup::Setup::sample(rpc.clone(), 2, cx),
+            false => crate::setup::Setup::sample_move(rpc.clone(), cx),
+        });
+        bench.root.update(cx, |w, cx| {
+            w.setup = Some(setup);
+            cx.notify();
+        });
+        shut(if tour { "tour" } else { "documents" }, cx);
+        bench.root.update(cx, |w, cx| {
+            w.setup = None;
+            cx.notify();
+        });
+        bench.draw(cx);
+    }
+    bench.cancel(cx);
+    bench.change(cx, |view| {
+        crate::bug_report::tests::queue(&mut view.chrome, "pending")
+    });
+    bench.root.update(cx, |w, cx| w.open_report(cx));
+    shut("report", cx);
 }

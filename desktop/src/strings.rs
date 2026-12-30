@@ -266,6 +266,8 @@ pub const SYMBOL: &str = "Symbol";
 pub const REMOVE: &str = "Remove";
 pub const RESTART_FOLDERS: &str = "Restart to use the new folders";
 pub const RESTART_HINT: &str = "Finish or unload running agents and shells first.";
+pub const RESTART_ENDS_DRAFT: &str =
+    "A restart would end the session you are making. Create or cancel it first.";
 pub const DISCARD_RELOAD: &str = "Discard and reload";
 pub const SAVE_CHANGES: &str = "Save changes";
 
@@ -316,6 +318,8 @@ pub const STOP_ADDING: &str = "Stop adding";
 pub const WAIT_WINDOW: &str = "The window will close when creation finishes.";
 pub const RECONNECT_DRAFT: &str = "Reconnect draft";
 pub const COPY_REQUEST: &str = "Copy request";
+pub const MANAGE_ACCOUNTS: &str = "Manage accounts";
+pub const ACCOUNT_DELETED: &str = "That account was deleted. Check who runs this.";
 pub const UNKNOWN_SIGN_IN: &str = "Sign-in unknown";
 pub const SIGNED_IN: &str = "Signed in";
 pub const SIGNED_OUT: &str = "Signed out";
@@ -513,6 +517,7 @@ pub(crate) mod prefs {
     pub const MANAGE: &str =
         "Profile changes apply immediately. Sessions keep their original profile.";
     pub const DASHBOARD_LOGIN: &str = "Open a session to sign in.";
+    pub const DRAFT_LOGIN: &str = "Create this session first, then sign in.";
     pub fn login_destination(slug: &str) -> String {
         format!("Sign in opens a tab in {slug}.")
     }

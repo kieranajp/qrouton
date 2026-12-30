@@ -235,7 +235,7 @@ impl Settings {
         cx.notify()
     }
     fn login(&mut self, key: Key, cx: &mut Context<Self>) {
-        if !self.can_manage() {
+        if !self.can_manage() || self.draft_open(cx) {
             return;
         }
         let Some(owner) = self.owner.upgrade() else {
@@ -607,6 +607,8 @@ impl Settings {
             },
             move |this, r, cx| {
                 this.accounts.saving = false;
+                // A failed reply may still have changed something.
+                let _ = this.owner.update(cx, |main, cx| main.accounts_changed(cx));
                 match r {
                     Ok(view) => {
                         this.profiles = Some(view);
@@ -706,7 +708,7 @@ impl Settings {
             let target = key.clone();
             let mut actions = row().child(self.profile_action(
                 start,
-                !slug.is_empty() && free,
+                !slug.is_empty() && free && !self.drafting,
                 move |this, _, _, cx| this.login(target.clone(), cx),
                 cx,
             ));
@@ -773,7 +775,9 @@ impl Settings {
             )),
             &key,
         );
-        let hint = if slug.is_empty() {
+        let hint = if self.drafting {
+            DRAFT_LOGIN.to_string()
+        } else if slug.is_empty() {
             DASHBOARD_LOGIN.to_string()
         } else {
             login_destination(slug)
@@ -894,6 +898,13 @@ impl Settings {
             panel = panel.child(warning(error.clone()).debug_selector(|| "profile-error".into()))
         }
         panel.child(actions)
+    }
+}
+
+#[cfg(test)]
+impl Accounts {
+    pub(super) fn sample_session(&mut self, slug: &str) {
+        self.session = slug.into();
     }
 }
 
@@ -1028,5 +1039,45 @@ mod tests {
             a.reconnect(false);
             assert!(a.editor.is_none());
         })
+    }
+
+    // Catches a sign-in that opens under the form, or a restart that ends the draft.
+    #[gpui::test]
+    fn signing_in_and_restarting_wait_for_an_open_draft(cx: &mut gpui::TestAppContext) {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let (bench, cx) = crate::assembly::tests::Bench::open(cx);
+        bench.new_session(cx);
+        bench.root.update_in(cx, |w, window, cx| {
+            w.open_settings(Some(Page::Agents), window, cx)
+        });
+        bench.draw(cx);
+        let handle = bench.root.read_with(cx, |w, _| w.settings.unwrap());
+        let settings = handle.root(cx).unwrap();
+        for drafting in [true, false] {
+            settings.update(cx, |s, cx| {
+                s.clean_for_test(cx);
+                assert_eq!(s.drafting, drafting);
+                s.login(Key::new("codex", ""), cx);
+                assert_eq!(s.accounts.login.is_none(), drafting);
+                // A restart that is sent has nowhere to go, and leaves its failure behind.
+                s.rpc = Rpc::unreachable(&runtime);
+                s.message.clear();
+                s.restart(cx);
+            });
+            let mut sent = false;
+            for _ in 0..if drafting { 20 } else { 400 } {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                cx.run_until_parked();
+                sent |= settings.read_with(cx, |s, _| !s.message.is_empty());
+                if sent {
+                    break;
+                }
+            }
+            assert_eq!(sent, !drafting);
+            if drafting {
+                cx.simulate_keystrokes("escape");
+                bench.draw(cx);
+            }
+        }
     }
 }

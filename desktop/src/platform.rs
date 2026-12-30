@@ -156,7 +156,7 @@ impl Workbench {
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         for &(command, action) in ACTIONS {
-            if !self.command_allowed(command) {
+            if !self.command_allowed(command, cx) {
                 continue;
             }
             let Some(intent) = self.resolve(command, cx) else {
