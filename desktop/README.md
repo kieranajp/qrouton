@@ -257,6 +257,11 @@ Shift+Enter starts a second line. Choosing a decision while editing a
 note saves both together. Only a saved decision moves you to the next
 unanswered item.
 
+Tick a to-do’s box to finish it without opening it. Untick a finished one
+to reopen it. Its note stays. A to-do that names a pull request, as
+`owner/repo#12` or by its GitHub address, shows it at the right in the
+colour of its state. Open the to-do to press it and see the page.
+
 If saving fails, the item shows its last saved choice and names yours
 beside **Save again**. A change elsewhere in the file leaves your edit
 alone, and you can go on typing. Only a change to the same item stops it.

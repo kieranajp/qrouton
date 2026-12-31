@@ -511,6 +511,102 @@ mod tests {
         assert_eq!(text, "# Ship\n\n## Deploy\n- [x] First\n- [ ] Other\n");
     }
 
+    // Catches a note lost, or moved to another item, by a tick.
+    #[gpui::test]
+    fn ticking_a_finished_todo_reopens_it_and_keeps_its_note(cx: &mut TestAppContext) {
+        let list = "- [ ] Next\n- [x] First — Kept\n- [-] Second — Why\n- [ ] Last — Mine\n";
+        for (box_, from, to) in [
+            ("tick-1", "[x] First", "[ ] First"),
+            ("tick-2", "[-] Second", "[ ] Second"),
+        ] {
+            let mut w = ReviewWindow::open(cx);
+            w.show("TODO", list);
+            w.click(box_);
+            let (request, text) = w.save().unwrap();
+            assert_eq!(text, list.replace(from, to));
+            w.push("saved", &text);
+            request.reply.send(Ok(Some("saved".into()))).unwrap();
+            let note = if to.contains("First") { "Kept" } else { "Why" };
+            assert_eq!(w.note(), note);
+        }
+        // A note half typed on the open item is saved with it.
+        let mut w = ReviewWindow::open(cx);
+        w.show("TODO", list);
+        w.note();
+        w.cx.simulate_keystrokes("n o w");
+        w.click("tick-3");
+        let typed = list.replace("Next", "Next — now");
+        assert_eq!(w.save().unwrap().1, typed.replace("[ ] Last", "[x] Last"));
+        let mut w = ReviewWindow::open(cx);
+        w.show("TODO", list);
+        w.note();
+        w.cx.simulate_keystrokes("n o w");
+        w.click("tick-0");
+        assert_eq!(w.save().unwrap().1, typed.replace("[ ] Next", "[x] Next"));
+    }
+
+    // Catches a press that lands on whatever item took the place of the one pressed.
+    #[gpui::test]
+    fn a_todo_press_held_across_an_edit_cannot_tick_another_item(cx: &mut TestAppContext) {
+        let twins = "- [ ] Same\n- [ ] Same\n- [ ] Other\n";
+        for (list, from, to, ticks) in [
+            (TASKS, "First", "Else", false),
+            (TASKS, "- [ ] First\n", "", false),
+            (
+                TASKS,
+                "- [ ] First\n- [ ] Next",
+                "- [ ] Next\n- [ ] First",
+                false,
+            ),
+            (TASKS, "- [ ] First", "- [ ] First\n  - Run: `new`", false),
+            (twins, "Other", "Changed", false),
+            (TASKS, "Next", "Other", true),
+        ] {
+            let mut w = ReviewWindow::open(cx);
+            w.show("TODO", list);
+            let edited = list.replacen(from, to, 1);
+            assert_ne!(edited, list);
+            let first = if list == TASKS { "tick-3" } else { "tick-0" };
+            w.hold(first, |w| w.push("edited", &edited));
+            let expected = ticks.then(|| edited.replacen("[ ]", "[x]", 1));
+            assert_eq!(
+                w.save().map(|(_, text)| text),
+                expected,
+                "{from:?} to {to:?}"
+            );
+        }
+    }
+
+    // Catches a tick beside the open item moving it, or stopping it from moving on.
+    #[gpui::test]
+    fn ticking_a_closed_todo_leaves_the_open_one_alone(cx: &mut TestAppContext) {
+        let list = "- [ ] One\n- [ ] Two\n- [ ] Three\n";
+        let mut w = ReviewWindow::open(cx);
+        w.show("TODO", list);
+        let at = |w: &ReviewWindow| {
+            let reader = w.root.read_with(w.cx, |w, _| w.reader.clone());
+            reader.read_with(w.cx, |r, _| r.workspace.index("work"))
+        };
+        let settle = |w: &mut ReviewWindow, hash: &str| {
+            let (request, text) = w.save().unwrap();
+            w.push(hash, &text);
+            request.reply.send(Ok(Some(hash.into()))).unwrap();
+            w.cx.run_until_parked();
+        };
+        w.click("tick-1");
+        settle(&mut w, "two");
+        assert_eq!(at(&w), 0);
+        w.click("tick-1");
+        settle(&mut w, "reopened");
+        assert_eq!(at(&w), 1);
+        w.click("review-line-0");
+        w.click("tick-0");
+        w.click("tick-1");
+        settle(&mut w, "one");
+        settle(&mut w, "both");
+        assert_eq!(at(&w), 2);
+    }
+
     #[gpui::test]
     fn an_unrelated_snapshot_leaves_the_reader_alone_while_a_save_is_pending(
         cx: &mut TestAppContext,

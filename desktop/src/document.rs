@@ -19,7 +19,10 @@ use crate::{
     strings,
     terminal::Target,
     theme::*,
-    ui::{self, ActionIcon, Button, Control, Tip as _},
+    ui::{
+        self, ActionIcon, Button, Control, Tip as _,
+        pulls::{PullState, Reference},
+    },
 };
 use gpui::{
     Context, Div, EventEmitter, FontWeight, ListAlignment, ListOffset, ListState, MouseButton,
@@ -508,6 +511,8 @@ struct Shown {
     /// The current request for each document's diagrams, and whether it failed.
     diagrams: HashMap<String, (u32, bool)>,
     links: Arc<LinkTargets>,
+    /// The state of each pull request GitHub has given, by its repository and number.
+    pulls: HashMap<(String, i32), PullState>,
 }
 
 impl Shown {
@@ -539,6 +544,16 @@ impl Shown {
                 .map(|(id, d)| (id.clone(), (d.request, d.failed)))
                 .collect(),
             links: links.clone(),
+            pulls: view
+                .chrome
+                .pull_requests
+                .iter()
+                .flat_map(|list| &list.items)
+                .filter_map(|pr| {
+                    let name = (pr.repo.to_lowercase(), pr.number);
+                    Some((name, PullState::known(pr)?))
+                })
+                .collect(),
         }
     }
 }

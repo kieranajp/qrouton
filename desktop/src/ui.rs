@@ -1155,6 +1155,29 @@ impl Control {
         })
     }
 
+    /// The box that ticks a to-do, beside the row that opens it.
+    pub fn task_box(
+        id: impl Into<ElementId>,
+        title: impl Into<gpui::SharedString>,
+        task: TaskState,
+    ) -> Self {
+        Self::new(id, title, Role::CheckBox).content(|el| {
+            el.size(units(TASK_BOX))
+                .px_0()
+                .aria_toggled(matches!(task, TaskState::Done).into())
+                .when(matches!(task, TaskState::Skipped), |el| {
+                    el.aria_description(strings::NOT_NEEDED)
+                })
+                .child(checkbox(task))
+        })
+    }
+    /// Opens the pull request that a to-do names.
+    pub(crate) fn pull(id: impl Into<ElementId>, pull: &pulls::Reference) -> Self {
+        Self::new(id, pull.label(), Role::Button)
+            .key(Button::Neutral, row().child(pull.caption()), false)
+            .size(KeySize::Small)
+            .value()
+    }
     pub fn follow(selected: bool) -> Self {
         Self::checkbox_row("follow", strings::FOLLOW, selected).content(|d| d.px(units(4.)))
     }

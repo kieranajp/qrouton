@@ -203,6 +203,7 @@ fn a_release_drops_only_a_zero_patch() {
 pub const SAVE_AGAIN: &str = "Save again";
 pub const SAVED: &str = "Saved";
 pub const NOT_SAVED: &str = "Not saved";
+pub const NOT_NEEDED: &str = "Not needed";
 pub const DECIDED: &str = "Decided";
 pub const DISCARD_ANSWERS: &str = "Discard all unsaved answers?";
 pub const DISCARD_ANSWERS_DETAIL: &str = "Includes other sessions’ drafts.";

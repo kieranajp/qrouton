@@ -51,19 +51,65 @@ impl DocumentPane {
         } else if answer.failure.is_some() {
             strings::NOT_SAVED.into()
         } else if answer.note.is_empty() && answer.choice == "skipped" {
-            "Not needed".into()
+            strings::NOT_NEEDED.into()
         } else {
             answer.note
         };
-        let mut button = task_row(("review-line", i), item.title.clone(), detail, open, state);
+        let pull = item.pull.as_ref().map(|pull| Reference {
+            state: self
+                .shown
+                .pulls
+                .get(&(pull.repo.to_lowercase(), pull.number))
+                .copied(),
+            pull: pull.clone(),
+            settled: answer.choice != "open",
+        });
+        let mut button = task_row(
+            ("review-line", i),
+            item.title.clone(),
+            detail,
+            pull.as_ref().filter(|_| !open),
+            open,
+            state,
+        );
         if (open || r.review.collapsed && r.review.index == n && r.task_group_line().is_none())
             && let Some(focus) = &r.review.focus
         {
             button = button.track(focus);
         }
-        let mut card = column()
-            .w_full()
-            .child(self.document_control(id, button, Op::At(n)));
+        // Twins look alike, so a press on one must not outlive its version of the file.
+        let version = if item.twin { doc.hash.as_str() } else { "" };
+        let tick = Control::task_box("tick", item.title.clone(), state)
+            .content(|el| el.debug_selector(move || format!("tick-{i}")));
+        let key = pull.filter(|_| open).and_then(|pull| {
+            let key = Control::pull("task-pull", &pull);
+            Some(self.bind(key, pull.page()?))
+        });
+        let mut card = column().w_full().child(
+            row()
+                .w_full()
+                .gap_0()
+                .pl(units(14. - (TASK_BOX - 16.) / 2.))
+                .child(
+                    div()
+                        .id(asking(item, &format!("tick {version}")))
+                        .flex_none()
+                        .child(self.document_control(id, tick, Op::Tick(n))),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(self.document_control(id, button, Op::At(n))),
+                )
+                .children(key.map(|key| {
+                    div()
+                        .id(asking(item, "pull"))
+                        .flex_none()
+                        .pr(units(14.))
+                        .child(key)
+                })),
+        );
         if open {
             let mut body = column()
                 .w_full()
@@ -777,7 +823,7 @@ const TRIAGE: [(&str, &str); 3] = [
     ("defer", "Defer"),
 ];
 const REOPEN: [(&str, &str); 1] = [("open", "Reopen")];
-const FINISH: [(&str, &str); 2] = [("skipped", "Not needed"), ("done", "Done")];
+const FINISH: [(&str, &str); 2] = [("skipped", strings::NOT_NEEDED), ("done", "Done")];
 
 /// What the key for a choice says. A question's options go by their letter.
 pub(super) fn choice_name(kind: Option<Kind>, choice: &str) -> &str {
@@ -852,26 +898,33 @@ pub fn task_row(
     id: impl Into<gpui::ElementId>,
     label: String,
     detail: String,
+    pull: Option<&Reference>,
     selected: bool,
     task: ui::TaskState,
 ) -> Control {
     let name = match task {
         ui::TaskState::Done => format!("Done · {label}"),
-        ui::TaskState::Skipped => format!("Not needed · {label}"),
+        ui::TaskState::Skipped => format!("{} · {label}", strings::NOT_NEEDED),
         ui::TaskState::Open => label.clone(),
     };
     let open = matches!(task, ui::TaskState::Open);
+    let description = pull
+        .map(Reference::label)
+        .into_iter()
+        .chain(Some(detail.clone()).filter(|detail| !detail.is_empty()))
+        .collect::<Vec<_>>()
+        .join(" · ");
     Control::feature(id, name).content(|el| {
         el.h_auto()
             .min_h(units(if open { 44. } else { 34. }))
             .w_full()
             .py(units(4.))
-            .px(units(14.))
+            .pl(units(13. - (TASK_BOX - 16.) / 2.))
+            .pr(units(14.))
             .justify_start()
             .whitespace_normal()
             .aria_selected(selected)
             .gap(units(13.))
-            .child(ui::checkbox(task))
             .child(
                 PROSE
                     .apply(div())
@@ -885,8 +938,10 @@ pub fn task_row(
                     .when(matches!(task, ui::TaskState::Done), |d| d.line_through())
                     .child(label),
             )
+            .when(!description.is_empty(), |d| d.aria_description(description))
+            .children(pull.map(|pull| pull.caption().flex_none().max_w(gpui::relative(0.45))))
             .when(!detail.is_empty(), |d| {
-                d.aria_description(detail.clone()).child(
+                d.child(
                     small()
                         .max_w(gpui::relative(0.45))
                         .truncate()

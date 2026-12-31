@@ -365,6 +365,8 @@ pub const PANEL_DEPTH: f32 = 6.;
 pub const DIALOG_RADIUS: f32 = 10.;
 pub const SCRIM: u32 = 0x0c0d1280;
 pub const CONTROL_HEIGHT: f32 = 28.;
+/// The target around a to-do’s box.
+pub const TASK_BOX: f32 = 28.;
 pub const RADIUS: f32 = 3.;
 pub const DISABLED: f32 = 0.40;
 pub const GAP: f32 = 6.;

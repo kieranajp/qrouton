@@ -8,7 +8,10 @@ use qrouton_gpui::{
     terminal::{Size, Terminal},
     window::Workbench,
 };
-use qrouton_rpc::v1::{AgentNode, ChromeFields, Document, RepoStat, SessionRow, Tab};
+use qrouton_rpc::v1::{
+    AgentNode, ChromeFields, Document, GitHubPullRequest, PullRequestList, RepoStat, SessionRow,
+    Tab,
+};
 use std::{path::PathBuf, sync::Arc};
 use tokio::sync::watch;
 
@@ -3313,6 +3316,77 @@ fn unchanged_tasks_disable_send_and_a_failed_choice_keeps_the_saved_progress(
     click(cx, "save-review");
     cx.run_until_parked();
     accessible(&tree(cx), "Button", "Save again");
+}
+
+// Catches the box opening the item, and a held key ticking twice or acting on another control.
+#[gpui::test]
+fn space_on_a_todo_checkbox_ticks_it_without_opening_it(cx: &mut TestAppContext) {
+    let (_root, sender, cx) = review_spec(cx, "");
+    let list = "# Tasks\n- [ ] Open\n- [ ] Closed\n- [-] Skipped\n";
+    show_structured(&sender, cx, "TODO", list);
+    cx.simulate_keystrokes("f6");
+    tab_to(cx, "Closed");
+    let role = |cx: &mut VisualTestContext| {
+        let t = tree(cx);
+        t["nodes"][t["gpui_focus"].as_str().unwrap()]["aria"]["role"].clone()
+    };
+    assert_eq!(role(cx), "CheckBox");
+    let first = tree(cx);
+    assert_eq!(accessible(&first, "CheckBox", "Closed")["toggled"], "False");
+    let skipped = accessible(&first, "CheckBox", "Skipped");
+    assert_eq!(skipped["description"], "Not needed");
+    // Some systems send a held key as fresh presses, with one release.
+    cx.simulate_keystrokes("space space");
+    press(cx, "space");
+    cx.run_until_parked();
+    let ticked = tree(cx);
+    assert_eq!(accessible(&ticked, "Button", "Open")["selected"], true);
+    let row = accessible(&ticked, "Button", "Closed");
+    assert_eq!(row["selected"], false);
+    assert_eq!(row["description"], "Not saved");
+    assert_eq!(
+        (focused(cx).as_str(), role(cx)),
+        ("Closed", "CheckBox".into())
+    );
+    let target = cx.debug_bounds("tick-2").unwrap().size;
+    assert!(target.width >= gpui::px(24.) && target.height >= gpui::px(24.));
+}
+
+// Catches a state made up for a pull request that GitHub has not described.
+#[gpui::test]
+fn an_unknown_pull_request_claims_no_state(cx: &mut TestAppContext) {
+    let (_root, sender, cx) = review_spec(cx, "");
+    let list = "- [ ] Mine\n- [ ] Known\n  - Where: Acme/web#12\n- [ ] Unknown\n  - Where: acme/web#13\n- [ ] Blank\n  - Where: acme/web#14\n";
+    show_structured(&sender, cx, "TODO", list);
+    let says = |cx: &mut VisualTestContext, title: &str| {
+        accessible(&tree(cx), "Button", title)["description"].clone()
+    };
+    assert_eq!(says(cx, "Known"), "Acme/web#12");
+    let known = |state: &str, number| GitHubPullRequest {
+        repo: "acme/web".into(),
+        number,
+        state: state.into(),
+        ..Default::default()
+    };
+    sender.send_modify(|v| {
+        v.chrome.pull_requests = Some(PullRequestList {
+            items: vec![known("merged", 12), known("", 14)],
+            ..Default::default()
+        });
+    });
+    cx.run_until_parked();
+    assert_eq!(says(cx, "Known"), "Acme/web#12 · Merged");
+    assert_eq!(says(cx, "Unknown"), "acme/web#13");
+    assert_eq!(says(cx, "Blank"), "acme/web#14");
+    // The open item's reference is a key of its own.
+    click(cx, "review-line-3");
+    assert!(says(cx, "Unknown").is_null());
+    accessible(&tree(cx), "Button", "acme/web#13");
+    click(cx, "task-pull");
+    assert_eq!(
+        cx.opened_url().unwrap(),
+        "https://github.com/acme/web/pull/13"
+    );
 }
 
 const LIST: &str = "# Tasks\n- [ ] Mine\n- [ ] Theirs\n";

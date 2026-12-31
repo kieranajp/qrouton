@@ -440,11 +440,19 @@ impl Render for Gallery {
                             .disabled(),
                     ),
             )
+            .child(row().children([
+                activate(Control::task_box("tick", "Turn on retries", ui::TaskState::Done), "Tick"),
+                activate(
+                    Control::task_box("untick", "Restart the old worker", ui::TaskState::Skipped),
+                    "Untick",
+                ),
+            ]))
             .child(activate(
                 qrouton_gpui::document::task_row(
                     "review",
                     "Turn on retries".into(),
                     "Done".into(),
+                    None,
                     false,
                     ui::TaskState::Done,
                 ),
@@ -456,6 +464,7 @@ impl Render for Gallery {
                         "open-task",
                         "Confirm retries arrive after the queue has drained and the worker has restarted".into(),
                         String::new(),
+                        None,
                         true,
                         ui::TaskState::Open,
                     ),
@@ -466,6 +475,7 @@ impl Render for Gallery {
                         "skipped-task",
                         "Restart the old worker".into(),
                         "Not needed".into(),
+                        None,
                         false,
                         ui::TaskState::Skipped,
                     ),
