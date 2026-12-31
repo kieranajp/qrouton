@@ -234,6 +234,27 @@ func TestRestartMovesABusyDaemonAndReopensItsSessions(t *testing.T) {
 	}
 }
 
+// Catches a window sent back to the old install, which would replace the new daemon
+// with its own, because nothing said that the update went to another folder.
+func TestRestartNamesTheProgramThatTookOver(t *testing.T) {
+	up := newUpgrade(t)
+	up.start(t)
+	other := filepath.Join(t.TempDir(), appName)
+	if err := os.Link(up.bin, other); err != nil {
+		t.Fatal(err)
+	}
+	up.install(t, fmt.Sprintf("%s=2.0.0 exec %q \"$@\"", versionEnvVar, other))
+	want, err := filepath.EvalSymlinks(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, result := range []string{workbench.RestartDone, workbench.RestartNothing} {
+		if report, _, err := up.restart(t); err != nil || report.Result != result || report.Program != want {
+			t.Fatalf("restart = %+v, %v, not %s from %s", report, err, result, want)
+		}
+	}
+}
+
 // Catches agents stopped for a build that cannot take over, and a list left behind
 // that a later daemon would act on.
 func TestRestartStopsNothingUnlessTheNewDaemonPublishes(t *testing.T) {
@@ -359,8 +380,8 @@ func TestSessionsReopenOnlyInTheFolderTheyRanIn(t *testing.T) {
 	if err := workbench.SaveReopen(list); err != nil {
 		t.Fatal(err)
 	}
-	if unopened, known := awaitReopened(t.Context(), up.start(t)); !known || len(unopened) != 0 || len(up.ran(t)) != 0 || absent(up.reopenList()) {
-		t.Fatalf("another folder's list: unopened %q, %v, ran %v, list gone %v", unopened, known, up.ran(t), absent(up.reopenList()))
+	if status, known := awaitReopened(t.Context(), up.start(t)); !known || len(status.Unopened) != 0 || len(up.ran(t)) != 0 || absent(up.reopenList()) {
+		t.Fatalf("another folder's list: unopened %q, %v, ran %v, list gone %v", status.Unopened, known, up.ran(t), absent(up.reopenList()))
 	}
 	if _, err := up.run(possessStopName); err != nil {
 		t.Fatal(err)

@@ -35,10 +35,12 @@ pub(crate) struct Offer {
     from: String,
     version: String,
     asking: Option<gpui::Task<()>>,
+    /// Goes up when what is running must be asked afresh, which makes earlier answers stale.
+    pub round: u64,
 }
 
 impl Offer {
-    pub fn new(cx: &mut Context<Workbench>) -> Self {
+    pub fn new(round: u64, cx: &mut Context<Workbench>) -> Self {
         Self {
             safe: cx.focus_handle().tab_stop(true),
             running: None,
@@ -49,6 +51,7 @@ impl Offer {
             from: String::new(),
             version: String::new(),
             asking: None,
+            round,
         }
     }
 }
@@ -139,7 +142,7 @@ impl Workbench {
 
     /// Opens the panel afresh. Only a press leads here.
     pub(crate) fn offer_restart(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.offer = Offer::new(cx);
+        self.offer = Offer::new(self.offer.round + 1, cx);
         self.show_offer(window, cx);
     }
 
@@ -181,6 +184,7 @@ impl Workbench {
         if !matches!(self.popup, Some(Popup::Restart)) {
             return false;
         }
+        let round = self.offer.round;
         if let Some(rpc) = &self.view.rpc {
             rpc.dispatch(
                 cx,
@@ -189,15 +193,19 @@ impl Workbench {
                         .running(rpc.identity.request(v1::UpdateServiceRunningRequest {}))
                         .await
                 },
-                |this, reply, _| {
-                    this.found_running(reply.ok().map(|reply| reply.into_inner().sessions))
+                move |this, reply, _| {
+                    let found = reply.ok().map(|reply| reply.into_inner().sessions);
+                    this.found_running(round, found);
                 },
             );
         }
         true
     }
 
-    pub(crate) fn found_running(&mut self, found: Option<Vec<v1::RunningSession>>) {
+    pub(crate) fn found_running(&mut self, round: u64, found: Option<Vec<v1::RunningSession>>) {
+        if round != self.offer.round {
+            return;
+        }
         self.offer.unchecked = found.is_none();
         self.offer.running = found.map(|mut sessions| {
             let rows = &self.view.chrome.sessions;
@@ -227,6 +235,9 @@ impl Workbench {
             self.settle_restart();
         } else {
             self.offer.halt = Some(halt);
+            // The user saw that list before the restart, and others may run by now.
+            (self.offer.running, self.offer.unchecked) = (None, false);
+            self.offer.round += 1;
             self.show_offer(window, cx);
         }
     }

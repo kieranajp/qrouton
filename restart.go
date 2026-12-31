@@ -30,6 +30,8 @@ const (
 // a field may be added but never renamed.
 type restartReport struct {
 	workbench.RestartAnswer
+	// Program is the qrouton that the daemon now runs from, which may not be this one.
+	Program string `json:"program,omitempty"`
 	// Unopened names each session that did not reopen, with why.
 	Unopened []string `json:"unopened,omitempty"`
 	// Unconfirmed says that the new daemon never said whether they all did.
@@ -56,9 +58,8 @@ func possessRestart(c *cli.Context) error {
 	if next != "" {
 		// Without the lock, which a window looking for the new daemon needs. A restart
 		// that another one overtook has the same sessions to wait for.
-		var known bool
-		report.Unopened, known = awaitReopened(c.Context, next)
-		report.Unconfirmed = !known
+		status, known := awaitReopened(c.Context, next)
+		report.Program, report.Unopened, report.Unconfirmed = status.Program, status.Unopened, !known
 	}
 	if c.Bool(jsonFlag) {
 		err = json.NewEncoder(c.App.Writer).Encode(report)
@@ -106,22 +107,24 @@ func askRestart(ctx context.Context, force bool) (answer workbench.RestartAnswer
 	return answer, err
 }
 
-// awaitReopened answers which sessions the daemon at socket could not reopen, once
-// it has tried them all. It is not known if that daemon goes first.
-func awaitReopened(ctx context.Context, socket string) (unopened []string, known bool) {
+// awaitReopened answers what the daemon at socket last said, once it has tried to
+// reopen every session. It is not known whether they all did if that daemon goes first.
+func awaitReopened(ctx context.Context, socket string) (last workbench.StatusAnswer, known bool) {
 	ctx, cancel := context.WithTimeout(ctx, reopenWait)
 	defer cancel()
 	for workbench.Answered(socket) {
-		if status, err := workbench.Status(ctx, socket); err == nil && !status.Reopening {
-			return status.Unopened, true
+		if status, err := workbench.Status(ctx, socket); err == nil {
+			if last = status; !last.Reopening {
+				return last, true
+			}
 		}
 		select {
 		case <-ctx.Done():
-			return nil, false
+			return last, false
 		case <-time.After(closingInterval):
 		}
 	}
-	return nil, false
+	return last, false
 }
 
 // restart gives way to the installed build. Nothing stops until that build's

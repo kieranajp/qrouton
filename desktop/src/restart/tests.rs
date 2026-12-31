@@ -1,5 +1,6 @@
 use super::*;
 use crate::{
+    link::tests::scripted,
     machines::{
         Step,
         tests::{Rig, click, draft, focused, press, rig, shown, tree},
@@ -68,7 +69,7 @@ fn prove_stand_in(rig: &Rig, cx: &mut VisualTestContext) {
 
 fn found(rig: &Rig, cx: &mut VisualTestContext, sessions: Vec<v1::RunningSession>) {
     rig.root.update(cx, |w, cx| {
-        w.found_running(Some(sessions));
+        w.found_running(w.offer.round, Some(sessions));
         cx.notify();
     });
 }
@@ -165,7 +166,7 @@ fn nothing_restarts_until_the_panel_says_what_would_stop(cx: &mut TestAppContext
     click(cx, "restart-now");
     assert!(panel_open(&rig, cx) && !rig.root.read_with(cx, |w, _| w.restarting()));
     rig.root.update(cx, |w, cx| {
-        w.found_running(None);
+        w.found_running(w.offer.round, None);
         cx.notify();
     });
     assert!(tree(cx).contains(words::UNCHECKED));
@@ -352,9 +353,31 @@ echo '{{"result":"restarted","build":"1.8.0","unopened":["squid: no such folder"
     assert_eq!((runs(&rig), rig.read("opened").lines().count()), (1, 1));
 }
 
+// Catches the old install's window opened over the new daemon, or none of the notice
+// and session passed on to the right one.
+#[gpui::test]
+fn the_new_window_comes_from_the_program_that_took_over(cx: &mut TestAppContext) {
+    let (rig, cx) = waiting(DONE, "", cx);
+    let other = tempfile::tempdir().unwrap();
+    let program = scripted(other.path(), r#"echo "$*" >> "$0.opened""#);
+    let report = serde_json::json!({
+        "result": "restarted", "program": program, "unopened": ["first: gone"],
+    });
+    let script = format!("echo '{report}'");
+    std::fs::write(rig.dir.path().join("qrouton.restart"), script).unwrap();
+    open(&rig, cx);
+    click(cx, "restart-now");
+    rig.reaches(cx, |step| *step == Step::Opened);
+    assert_eq!(
+        std::fs::read_to_string(other.path().join("qrouton.opened")).unwrap(),
+        "--desktop gpui --session= --notice=“First things” did not reopen: gone\n"
+    );
+    assert_eq!(rig.read("opened"), "");
+}
+
 // Catches a failure that costs the window, goes unexplained, says that nothing was
 // stopped when nobody knows, or is told again once the update is done, and a Try again
-// that stops agents without listing them.
+// that stops agents without listing them, or goes by the list from before.
 #[gpui::test]
 fn a_restart_that_did_not_happen_says_why_and_changes_nothing(cx: &mut TestAppContext) {
     let safe = "qrouton is still running 1.7, and nothing was stopped.";
@@ -398,8 +421,19 @@ fn a_restart_that_did_not_happen_says_why_and_changes_nothing(cx: &mut TestAppCo
         assert_eq!(focused(cx), strings::CLOSE);
         assert_eq!((kept(cx), rig.read("opened")), (before, String::new()));
         click(cx, "restart-again");
-        assert!(tree(cx).contains(words::QUESTION) && shown(cx, "running-first"));
+        // The answer to a question from before the restart.
+        rig.root.update(cx, |w, cx| {
+            w.found_running(w.offer.round - 1, Some(Vec::new()));
+            cx.notify();
+        });
+        let said = tree(cx);
+        assert!(said.contains(words::QUESTION) && said.contains(words::CHECKING));
+        assert!(!shown(cx, "running-first"));
+        click(cx, "restart-now");
+        assert!(panel_open(&rig, cx) && !rig.root.read_with(cx, |w, _| w.restarting()));
         assert_eq!((focused(cx).as_str(), runs(&rig)), (words::LATER, 1));
+        found(&rig, cx, vec![session("squid", 1, 1, "working")]);
+        assert!(shown(cx, "running-squid"));
         click(cx, "restart-now");
         rig.until(cx, "another try", |rig, cx| {
             runs(rig) == 2 && panel_open(rig, cx)
@@ -575,7 +609,7 @@ fn a_new_session_form_stops_a_restart(cx: &mut TestAppContext) {
     rig.send(|view| view.rpc = Some(rig.rpc.clone()));
     cx.run_until_parked();
     rig.root.update(cx, |w, cx| {
-        w.found_running(Some(Vec::new()));
+        w.found_running(w.offer.round, Some(Vec::new()));
         w.new_session(String::new(), cx);
     });
     rig.root

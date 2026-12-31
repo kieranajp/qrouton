@@ -1798,7 +1798,7 @@ fn restarts() {
         let name = format!("restart-panel-{name}");
         draw(&name, &sizes, None, view(""), |w, window, cx| {
             w.run(Intent::Restart, window, cx);
-            w.found_running(Some(running.clone()));
+            w.found_running(w.offer.round, Some(running.clone()));
         });
     }
     let reason = "qrouton 1.8.0: exec format error";
@@ -1819,7 +1819,7 @@ fn restarts() {
     ] {
         let name = format!("restart-{name}");
         draw(&name, &sizes, None, view(""), |w, window, cx| {
-            w.found_running(Some(Vec::new()));
+            w.found_running(w.offer.round, Some(Vec::new()));
             w.halted(0, halt.clone(), window, cx)
         });
     }

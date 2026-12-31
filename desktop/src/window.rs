@@ -324,7 +324,7 @@ impl Workbench {
             host_key: Default::default(),
             more_key: Default::default(),
             update_key: Default::default(),
-            offer: crate::restart::Offer::new(cx),
+            offer: crate::restart::Offer::new(0, cx),
             strip_scroll: Default::default(),
             menu_search: None,
             menu_query: String::new(),

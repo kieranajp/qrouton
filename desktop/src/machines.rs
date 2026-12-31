@@ -18,8 +18,8 @@ mod panel;
 mod restart;
 mod swap;
 pub(crate) use panel::{Press, Prompt, busy, failure, headline, question, said, told, well, yes};
-use restart::Restarting;
 pub use restart::{Halt, Restart};
+use restart::{Restarted, Restarting};
 pub(crate) use swap::{Leave, Swapping};
 
 /// What a window needs to reach any machine.
@@ -140,8 +140,7 @@ struct Current {
     attempt: Attempt,
     link: Option<Link>,
     restarting: Option<Restarting>,
-    /// What the new window will say.
-    notice: Option<String>,
+    restarted: Option<Restarted>,
     launch: Option<Launch>,
 }
 
@@ -157,7 +156,7 @@ impl Current {
             },
             link,
             restarting: None,
-            notice: None,
+            restarted: None,
             launch: None,
         };
         match &current.attempt.swap.restart {
@@ -175,7 +174,11 @@ impl Current {
     }
 
     fn open(&mut self, tools: &Tools) {
-        match Launch::start(&tools.launcher, &self.attempt.swap, self.notice.as_deref()) {
+        let restarted = self.restarted.as_ref();
+        // This window's own qrouton may be the old one, which would bring its daemon back.
+        let program = restarted.and_then(|restarted| restarted.program.as_ref());
+        let launcher = program.unwrap_or(&tools.launcher);
+        match Launch::start(launcher, &self.attempt.swap.machine, restarted) {
             Ok(launch) => {
                 self.launch = Some(launch);
                 self.attempt.step = Step::Opening;
@@ -199,8 +202,8 @@ impl Current {
             let ended = restarting.ended().await;
             self.restarting = None;
             match ended {
-                Ok(notice) => {
-                    self.notice = notice;
+                Ok(restarted) => {
+                    self.restarted = Some(restarted);
                     self.open(tools);
                 }
                 Err(halt) => self.attempt.step = Step::Halted(halt),
@@ -346,20 +349,24 @@ struct Launch {
 }
 
 impl Launch {
-    fn start(launcher: &Path, swap: &Swap, notice: Option<&str>) -> Result<Self, Down> {
+    fn start(
+        launcher: &Path,
+        machine: &Machine,
+        restarted: Option<&Restarted>,
+    ) -> Result<Self, Down> {
         if !trusted(launcher) {
             return Err(Down::said(Reason::Window, strings::BAD_LAUNCHER.into()));
         }
         let mut command = Command::new(launcher);
         command.args(["--desktop", "gpui"]);
-        if let Some(host) = swap.machine.host() {
+        if let Some(host) = machine.host() {
             command.arg(format!("--host={host}"));
         }
-        if let Some(restart) = &swap.restart {
-            command.arg(format!("--session={}", restart.session));
-        }
-        if let Some(notice) = notice {
-            command.arg(format!("--notice={notice}"));
+        if let Some(restarted) = restarted {
+            command.arg(format!("--session={}", restarted.session));
+            if let Some(notice) = &restarted.notice {
+                command.arg(format!("--notice={notice}"));
+            }
         }
         let mut child = command
             .stdin(Stdio::null())
