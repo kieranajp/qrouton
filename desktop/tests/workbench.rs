@@ -701,6 +701,7 @@ async fn remote_window_swaps_there_and_back() {
             id: 1,
             machine: next,
             picked: false,
+            restart: None,
         };
         assert!(desk.orders.send(Order::Connect(swap)).is_ok());
         loop {

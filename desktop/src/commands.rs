@@ -93,6 +93,7 @@ pub enum Shortcut {
     FullScreen,
     Quit,
     About,
+    Restart,
     CloseWindow,
     Minimize,
     Maximize,
@@ -143,6 +144,7 @@ pub(crate) enum Popup {
     App,
     Host,
     Update,
+    Restart,
     Info(&'static str, String),
 }
 
@@ -154,6 +156,8 @@ pub(crate) enum Layer {
     Form,
     /// The card over a remote window that has lost its host.
     Lost,
+    /// The card over a window whose daemon is restarting.
+    Restarting,
     Confirm,
 }
 
@@ -199,6 +203,9 @@ pub(crate) enum Intent {
     Update,
     CopyUpdate,
     ReleasePage,
+    Restart,
+    RestartNow,
+    RetryRestart,
     DismissInfo,
     Documents,
 
@@ -243,6 +250,7 @@ impl Intent {
                 | Self::Identity
                 | Self::Documents
                 | Self::Update
+                | Self::Restart
         )
     }
 }
@@ -362,6 +370,8 @@ impl Workbench {
     pub(crate) fn layer(&self) -> Layer {
         if self.confirm.is_some() {
             Layer::Confirm
+        } else if self.restarting() {
+            Layer::Restarting
         } else if self.form_open() && !self.presenting() {
             Layer::Form
         } else if self.popup.is_some() {
@@ -433,8 +443,14 @@ impl Workbench {
         };
         let action = control.on_activate(cx.listener(
             move |this, event: &gpui::ClickEvent, window, cx| {
+                // The first click may have put this key where another was.
+                if intent == Intent::RestartNow && event.click_count() > 1 {
+                    return;
+                }
                 let intent = if layer == Layer::Confirm && ui::safe_enter(event) {
                     Intent::Keep
+                } else if intent == Intent::RestartNow && ui::safe_enter(event) {
+                    Intent::DismissInfo
                 } else {
                     intent.clone()
                 };
@@ -444,6 +460,7 @@ impl Workbench {
                 if this.press(layer, &drawn, intent, event.is_keyboard(), window, cx)
                     && enters_menu
                     && this.menu_search.is_none()
+                    && !matches!(this.popup, Some(Popup::Restart))
                 {
                     this.menu_focus.enter(window, cx);
                 }
@@ -547,6 +564,7 @@ impl Workbench {
             NewShell => Intent::NewShell,
             Documents if self.view.chrome.slug.is_empty() => return None,
             Documents => Intent::Documents,
+            Restart => Intent::Restart,
             TabMenu => Intent::MoreTabs,
             MoveTab(step) => {
                 let id = tab()?;
@@ -596,6 +614,7 @@ impl Workbench {
                 Intent::MoreTabs
                     | Intent::Documents
                     | Intent::Desktop(Shortcut::About)
+                    | Intent::Restart
                     | Intent::SessionMenu(_)
             ) {
                 self.menu_origin = None;
@@ -759,6 +778,8 @@ impl Workbench {
             OpenLink(page, url) => self.shows_page(page, cx) && web_address(url),
             ReviewReport => self.report_label().is_some(),
             Update | CopyUpdate => view.update_command().is_some(),
+            Restart | RetryRestart => view.restart_waits(),
+            RestartNow => self.may_restart(),
             ReleasePage => view
                 .release()
                 .is_some_and(|r| r.url.starts_with("https://")),
@@ -1189,6 +1210,9 @@ impl Workbench {
                 cx,
             ),
             Update => self.popup = Some(Popup::Update),
+            Restart => self.offer_restart(window, cx),
+            RestartNow => self.restart(window, cx),
+            RetryRestart => self.retry_restart(window, cx),
             CopyUpdate => {
                 if let Some(command) = self.view.update_command() {
                     self.copy_with_feedback(command.to_owned(), Copied::Update, cx);
@@ -1344,7 +1368,10 @@ impl Workbench {
     }
 
     pub fn address(&self) -> Address {
-        let destination = if self.form_open() || self.confirm.is_some() || self.switching.is_some()
+        let destination = if self.form_open()
+            || self.confirm.is_some()
+            || self.switching.is_some()
+            || self.restarting()
         {
             Destination::Blocked
         } else if self.searching() {
@@ -1658,6 +1685,18 @@ impl Workbench {
             return;
         }
         if self.lost_key(e, window, cx) {
+            return;
+        }
+        if self.layer() == Layer::Restarting {
+            // Closing the window does not stop the restart.
+            match shortcut(&e.keystroke, false, cfg!(target_os = "macos")) {
+                Some(key @ (Shortcut::Quit | Shortcut::CloseWindow)) => {
+                    self.invoke(key, window, cx)
+                }
+                _ => (),
+            }
+            window.prevent_default();
+            cx.stop_propagation();
             return;
         }
         if self.confirm.is_none() && self.form_open() {

@@ -865,6 +865,7 @@ impl Workbench {
                     action: match leave {
                         Leave::Quit => strings::DISCARD_QUIT,
                         Leave::Close => strings::DISCARD_CLOSE,
+                        Leave::Swap(id) if self.swap_restarts(*id) => strings::DISCARD_RESTART,
                         Leave::Swap(_) => strings::DISCARD_SWITCH,
                     },
                     safe: strings::KEEP_EDITING,
@@ -1032,6 +1033,7 @@ impl Workbench {
                 )
             }
             Popup::Update => return self.update_panel(cx),
+            Popup::Restart => return self.restart_panel(cx),
             Popup::Info(title, text) => {
                 return Some(
                     ui::scrim()
@@ -1075,6 +1077,13 @@ impl Workbench {
                     && matches!(self.address().destination, Destination::Terminal(_));
                 let mut panel = column();
                 use crate::session::Zoom;
+                if let Some(restart) = self.resolve(Shortcut::Restart, cx) {
+                    let label = strings::restart::MENU;
+                    let item = Control::menu("restart-menu", label, MenuItem::Action);
+                    panel = panel
+                        .child(self.bind_in(Layer::Menu, item, restart, cx))
+                        .child(ui::separator());
+                }
                 for (id, label, cmd) in [
                     ("switch-menu", "Switch session…", Shortcut::Switch),
                     ("settings", "Settings…", Shortcut::Settings),

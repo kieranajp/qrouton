@@ -136,6 +136,7 @@ pub struct Workbench {
     pub(crate) host_key: ui::MenuKey,
     pub(crate) more_key: ui::MenuKey,
     pub(crate) update_key: ui::MenuKey,
+    pub(crate) offer: crate::restart::Offer,
     pub(crate) strip_scroll: ScrollHandle,
     pub(crate) menu_search: Option<(gpui::Entity<ui::Input>, gpui::Subscription)>,
     pub(crate) menu_query: String,
@@ -323,6 +324,7 @@ impl Workbench {
             host_key: Default::default(),
             more_key: Default::default(),
             update_key: Default::default(),
+            offer: crate::restart::Offer::new(cx),
             strip_scroll: Default::default(),
             menu_search: None,
             menu_query: String::new(),
@@ -415,6 +417,12 @@ impl Workbench {
         }
         if matches!(self.popup, Some(Popup::Update)) && next.update_command().is_none() {
             self.popup = None;
+        }
+        if matches!(self.popup, Some(Popup::Restart)) && !next.restart_waits() {
+            self.popup = None;
+        }
+        if self.view.restart_waits() != next.restart_waits() {
+            crate::platform::offer_restart(next.restart_waits(), cx);
         }
         if let Some(Popup::Docs(child)) = &mut self.popup
             && child.as_ref().is_some_and(|child| {
@@ -679,6 +687,7 @@ impl Workbench {
             self.keep_note(note, cx);
         }
         self.watch_loss(cx);
+        self.settle_restart();
         self.start_setup(cx);
         self.report_sync(cx);
         if self.setup.is_none() && connected {
@@ -877,6 +886,7 @@ impl Workbench {
         self.form_open()
             || self.confirm.is_some()
             || self.switching.is_some()
+            || self.restarting()
             || self.popup.is_some()
             || self.navigating
     }
@@ -1095,6 +1105,7 @@ impl Workbench {
         !self.form_open()
             && !self.navigating
             && self.switching.is_none()
+            && !self.restarting()
             && self.view.active == id
             && self.keyboard == Keyboard::None
             && !self.searching()
@@ -1556,6 +1567,7 @@ impl Render for Workbench {
         }))
         .when(covered, |root| root.children(self.frame.edges()))
         .children(self.lost_overlay(cx))
+        .children(self.restart_card(cx))
         .children(self.modal(cx))
         .children(self.popover(cx))
     }

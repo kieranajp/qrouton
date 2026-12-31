@@ -27,6 +27,7 @@ pub mod overview;
 mod pane;
 mod picker;
 pub mod platform;
+mod restart;
 pub mod session;
 mod session_menu;
 pub mod settings;

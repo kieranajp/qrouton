@@ -76,6 +76,21 @@ The daemon looks for a release when the first GPUI window connects, then every
 six hours while one stays open. With no GPUI window open it doesn’t look. A
 build without a release version never does, so a source build shows no key.
 
+### Finish an update
+
+Once a new version is installed, but qrouton still runs the old one, **Restart to
+finish updating** takes the place of that key. It opens a panel that lists every
+session with an agent, a shell or a command in it, and says what will stop. The
+main menu has it too, or the qrouton menu on macOS.
+
+**Restart now** first asks about unsaved answers and settings. Then it runs
+`qrouton possess restart --force` from the `qrouton` beside the window, which goes
+on even if you close the window. A new window opens on the same session, and this
+one closes once that is up. It names any session that did not reopen.
+
+If the new version cannot start, or the daemon refuses, the panel says why and
+the window stays as it was. Other open windows reconnect to the new daemon.
+
 ## Review a bug report
 
 When an agent proposes a bug report for qrouton, **Review bug report** appears
