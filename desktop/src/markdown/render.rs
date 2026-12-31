@@ -69,9 +69,56 @@ pub(crate) struct Marks<'a> {
     pub pointed: bool,
     pub plan: bool,
     pub tight: bool,
+    /// Whether the code block's delimiter shows above this row, and below it.
+    pub joined: (bool, bool),
+}
+
+/// The parts of `range` outside `holes`, which are in order.
+fn outside(range: &Range<usize>, holes: &[Range<usize>]) -> Vec<Range<usize>> {
+    let mut parts = Vec::new();
+    let mut start = range.start;
+    for hole in holes {
+        parts.push(start..hole.start.min(range.end));
+        start = start.max(hole.end);
+    }
+    parts.push(start..range.end);
+    parts.retain(|part| part.start < part.end);
+    parts
 }
 
 impl Cell {
+    /// GPUI merges overlapping colours in no fixed order, so these never overlap a match.
+    fn inks(
+        &self,
+        hits: &[Range<usize>],
+        selected: Option<&Range<usize>>,
+    ) -> Vec<(Range<usize>, HighlightStyle)> {
+        let mut inks = Vec::new();
+        for (range, token) in self.tokens.borrow().iter() {
+            let ink = match token {
+                Token::Comment => CODE_COMMENT,
+                Token::Keyword => CODE_KEYWORD,
+                Token::String => CODE_STRING,
+                Token::Constant => CODE_CONSTANT,
+                Token::Type => CODE_TYPE,
+            };
+            for part in outside(range, hits) {
+                let Some(selected) = selected.filter(|_| *token == Token::Comment) else {
+                    inks.push((part, rgb(ink).into()));
+                    continue;
+                };
+                let both = part.start.max(selected.start)..part.end.min(selected.end);
+                for rest in outside(&part, std::slice::from_ref(selected)) {
+                    inks.push((rest, rgb(ink).into()));
+                }
+                if both.start < both.end {
+                    inks.push((both, rgb(CODE_COMMENT_SELECTED).into()));
+                }
+            }
+        }
+        inks
+    }
+
     fn highlights(
         &self,
         marks: &Marks,
@@ -79,7 +126,17 @@ impl Cell {
     ) -> Vec<(Range<usize>, HighlightStyle)> {
         let mut styles = self.emphasis.clone();
         styles.extend(links);
-        if let Some(selected) = self.project(&marks.selected) {
+        let selected = self.project(&marks.selected);
+        let hits: Vec<_> = marks
+            .hits
+            .iter()
+            .filter_map(|hit| Some((hit, self.project(hit)?)))
+            .collect();
+        if !marks.pointed {
+            let ranges: Vec<_> = hits.iter().map(|(_, range)| range.clone()).collect();
+            styles.extend(self.inks(&ranges, selected.as_ref()));
+        }
+        if let Some(selected) = selected {
             styles.push((
                 selected,
                 HighlightStyle {
@@ -88,24 +145,29 @@ impl Cell {
                 },
             ));
         }
-        let hits = marks.hits.iter().filter_map(|hit| {
+        let hits = hits.into_iter().map(|(hit, range)| {
             let (ink, bg) = if Some(hit) == marks.active {
                 (ON_BLUE, BLUE)
             } else {
                 (BRIGHT, MATCH)
             };
-            Some((
-                self.project(hit)?,
+            (
+                range,
                 HighlightStyle {
                     color: Some(rgb(ink).into()),
                     background_color: Some(rgb(bg).into()),
                     ..Default::default()
                 },
-            ))
+            )
         });
         gpui::combine_highlights(styles, hits).collect()
     }
 }
+
+pub(crate) const WELL_ABOVE: f32 = 12.;
+const WELL_BELOW: f32 = 13.;
+const COPY_RIGHT: f32 = 8.;
+const COPY_WIDTH: f32 = 62.;
 
 struct Column {
     cell: Rc<Cell>,
@@ -240,11 +302,29 @@ pub(crate) fn page_row(
             .text_color(rgb(ON_KEY));
     }
     if block.well {
-        body = CODE
+        let top = block.top && !marks.joined.0;
+        let bottom = block.bottom && !marks.joined.1;
+        let (above, below) = (
+            if top { WELL_ABOVE } else { 0. },
+            if bottom { WELL_BELOW } else { 0. },
+        );
+        let shade = gpui::BoxShadow::new(px(0.), px(2.), rgb(WELL_SHADE).into()).inset();
+        body = CODE_BLOCK
             .apply(mono(body))
+            .debug_selector(|| format!("code-row-{i}"))
             .bg(rgb(WELL))
-            .px(units(12.))
-            .min_h(units(CODE.1));
+            .text_color(rgb(if marks.pointed { BRIGHT } else { TEXT }))
+            .pt(units(above))
+            .pb(units(below))
+            .pl(units(14.))
+            .pr(units(if brief || sheet.interactive {
+                COPY_RIGHT + COPY_WIDTH + 8.
+            } else {
+                14.
+            }))
+            .min_h(units(above + CODE_BLOCK.1 + below))
+            .when(top, |d| d.rounded_t(units(2.)).shadow(vec![shade]))
+            .when(bottom, |d| d.rounded_b(units(2.)));
     }
     if block.table_head {
         body = layout::HEADER
@@ -449,32 +529,25 @@ pub(crate) fn page_row(
         });
     }
     body = body.children(reveal);
-    if block.copy.is_some() {
+    if block.copy.is_some() && sheet.interactive {
         let copied = matches!(sheet.copied, Some(Copied::Code(p,n)) if p == &page && *n == i);
-        body = body
-            .py(units(GAP))
-            .child(
-                div()
-                    .id(format!("code-{page:?}"))
-                    .child(if sheet.interactive {
-                        sheet
-                            .controls
-                            .bind(
-                                Control::feedback(
-                                    format!("copy-code-{i}"),
-                                    "Copy",
-                                    "Copied",
-                                    copied,
-                                )
-                                .size(ui::KeySize::Small),
-                                Intent::CopyCode(page, i),
-                                sheet.connected,
-                            )
-                            .into_any_element()
-                    } else {
-                        div().h(units(KEY_SMALL)).w(units(60.)).into_any_element()
-                    }),
-            );
+        // A document names the key by the line that opens the block. A brief has dropped that line.
+        let opened = i - usize::from(block.fenced && !brief);
+        let key = Control::feedback(format!("copy-code-{opened}"), "Copy", "Copied", copied)
+            .size(ui::KeySize::Small);
+        body = body.child(
+            div()
+                .id(format!("code-{page:?}"))
+                .absolute()
+                // The next row paints over anything lower.
+                .top(units(if marks.joined.0 { -6. } else { 6. }))
+                .right(units(COPY_RIGHT))
+                .child(
+                    sheet
+                        .controls
+                        .bind(key, Intent::CopyCode(page, i), sheet.connected),
+                ),
+        );
     }
     line.child(body).into_any_element()
 }
@@ -651,4 +724,62 @@ impl Element for Measured {
     ) {
         child.paint(window, cx);
     }
+}
+
+// GPUI merges overlapping colours in no fixed order, and a pale ink on a match can't be read.
+#[test]
+fn find_ink_wins_over_syntax_ink() {
+    let source = "```rs\nlet a = 1; // note\n```";
+    let page = parse(source, false);
+    let snippet = ("rs".to_owned(), "let a = 1; // note\n".to_owned());
+    let mut inks = Inks::default();
+    assert_eq!(inks.want([&page[..]].into_iter()), [snippet.clone()]);
+    let lines = syntax::read(&snippet.0, &snippet.1).unwrap();
+    assert!(inks.learn(vec![(snippet, lines)]));
+    inks.paint(&page);
+    let cell = &page[1].cells[0];
+    let at = |text: &str| {
+        let start = source.find(text).unwrap();
+        start..start + text.len()
+    };
+    let ink = |marks: &Marks, text: &str| {
+        let range = cell.project(&at(text)).unwrap();
+        let styles = cell.highlights(marks, Vec::new());
+        for (_, style) in &styles {
+            let plain = HighlightStyle {
+                color: style.color,
+                background_color: style.background_color,
+                ..Default::default()
+            };
+            assert_eq!(*style, plain, "only the colour may change");
+        }
+        let mut found = styles.iter().filter(|(r, _)| r.contains(&range.start));
+        let color = found.next().and_then(|(_, style)| style.color);
+        assert!(found.next().is_none());
+        color
+    };
+    let colour = |ink: u32| Some(rgb(ink).into());
+    let hits = [at("et a"), at("no")];
+    let marks = Marks {
+        hits: &hits,
+        active: Some(&hits[1]),
+        selected: at("note"),
+        ..Default::default()
+    };
+    let found: Vec<_> = hits.iter().map(|hit| cell.project(hit).unwrap()).collect();
+    for (range, _) in cell.inks(&found, None) {
+        let clear = |hit: &Range<usize>| range.end <= hit.start || hit.end <= range.start;
+        assert!(found.iter().all(clear), "{range:?}");
+    }
+    assert_eq!(ink(&marks, "let"), colour(CODE_KEYWORD));
+    assert_eq!(ink(&marks, "et a"), colour(BRIGHT));
+    assert_eq!(ink(&marks, "1"), colour(CODE_CONSTANT));
+    assert_eq!(ink(&marks, "//"), colour(CODE_COMMENT));
+    assert_eq!(ink(&marks, "no"), colour(ON_BLUE));
+    assert_eq!(ink(&marks, "te"), colour(CODE_COMMENT_SELECTED));
+    let pointed = Marks {
+        pointed: true,
+        ..Default::default()
+    };
+    assert_eq!(ink(&pointed, "let"), None);
 }

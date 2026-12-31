@@ -494,6 +494,13 @@ impl Workbench {
             Layer::Confirm => self.confirm.as_ref().and_then(|d| d.origin.clone()),
             _ => window.focused(cx).filter(|handle| handle != &self.focus),
         };
+        // A box ticked from the keyboard keeps it, to tick again or move on from.
+        let ticked = match &intent {
+            Intent::Review(id, _, crate::document::Op::Tick(i, _)) if keyboard => {
+                from.clone().map(|handle| (id.clone(), *i, handle))
+            }
+            _ => None,
+        };
         self.focus.focus(window, cx);
         self.navigating = false;
         if opens_menu {
@@ -502,6 +509,13 @@ impl Workbench {
             self.menu_scroll = Default::default();
         }
         self.run(intent, window, cx);
+        if let Some((id, i, control)) = ticked {
+            self.navigating = true;
+            control.focus(window, cx);
+            self.reader.update(cx, |pane, cx| {
+                pane.change(cx, |ws| ws.keep_ticked(&id, i, control))
+            });
+        }
         self.form_opened_from(from);
         if let Some(dialog) = &mut self.confirm {
             dialog.origin = origin;
@@ -991,21 +1005,37 @@ impl Workbench {
             );
             return;
         }
-        if !matches!(op, Op::Pick(_)) {
+        if !matches!(op, Op::Pick(_) | Op::Tick(..)) {
             self.dismiss(cx);
         }
-        if !matches!(op, Op::Save) {
+        let (index, ticking) = match op {
+            Op::Tick(i, _) => (i, true),
+            _ => (index, false),
+        };
+        // Ticking a closed to-do leaves the open one to move on by itself.
+        let beside = ticking
+            && source.artifact.items.get(index).is_some_and(|item| {
+                let workspace = &self.reader.read(cx).workspace;
+                !workspace.note_visible(&id, &item.key)
+            });
+        if !matches!(op, Op::Save) && !beside {
             self.reader
                 .update(cx, |pane, _| pane.workspace.advance(&id, None));
         }
         self.read_document(&id, cx);
         match op {
-            Op::Pick(_) | Op::Note => {
+            Op::Pick(_) | Op::Tick(..) | Op::Note => {
                 let Some(item) = source.artifact.items.get(index) else {
                     return;
                 };
                 let shown = self.scope(&id, cx).showing(d, item);
-                let Op::Pick(choice) = op else {
+                let choice = match op {
+                    Op::Pick(choice) => Some(choice),
+                    Op::Tick(_, true) => Some("done".into()),
+                    Op::Tick(_, false) => Some("open".into()),
+                    _ => None,
+                };
+                let Some(choice) = choice else {
                     self.writing = true;
                     let field = Input::embedded(&self.focus, Field::note(shown.note));
                     self.transition(
@@ -1027,7 +1057,8 @@ impl Workbench {
                     choice: if cleared { String::new() } else { choice },
                     note: shown.note,
                 };
-                if !value.choice.is_empty() && value.choice != "open" {
+                let reopened = beside && value.choice == "open";
+                if !beside && !value.choice.is_empty() && value.choice != "open" {
                     let next = Some(item.key.clone());
                     self.reader
                         .update(cx, |pane, _| pane.workspace.advance(&id, next));
@@ -1037,6 +1068,10 @@ impl Workbench {
                 edits.commit(&item.key);
                 self.dismiss(cx);
                 self.flush(&id, cx);
+                if reopened {
+                    self.reader
+                        .update(cx, |pane, cx| pane.change(cx, |ws| ws.unfold(&id, index)));
+                }
             }
             Op::CopyDraft(_) | Op::CopyLost(_) | Op::Send(_) => (),
             Op::Discard(k) => {
@@ -1486,20 +1521,41 @@ impl Workbench {
                     self.changed(outcome, cx);
                 }
             }
-            Destination::Terminal(_) if self.input_target().is_some() => {
-                let mode = *self
-                    .view
-                    .current()
-                    .unwrap()
-                    .screen
-                    .lock()
-                    .unwrap()
-                    .term
-                    .mode();
-                self.write(input::paste(text, mode), cx)
+            Destination::Terminal(_) => {
+                if let Some(target) = self.input_target() {
+                    self.paste_into(target, text, cx)
+                }
             }
             _ => (),
         }
+    }
+    fn paste_into(&mut self, target: Target, text: &str, cx: &mut Context<Self>) {
+        let Some(pane) = self.view.panes.iter().find(|pane| pane.target == target) else {
+            return;
+        };
+        let mut screen = pane.screen.lock().unwrap();
+        screen.scroll(Scroll::Bottom);
+        let bytes = input::paste(text, *screen.term.mode());
+        drop(screen);
+        self.dispatch(Action::Write(target, bytes), cx);
+    }
+    /// Pastes the primary selection into one terminal and gives it the keyboard.
+    pub(crate) fn paste_primary(
+        &mut self,
+        target: &Target,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut panes = self.view.panes.iter();
+        if !panes.any(|pane| pane.target == *target && pane.accepts_input()) {
+            return;
+        }
+        let Some(text) = crate::platform::read_primary(cx).filter(|text| !text.is_empty()) else {
+            return;
+        };
+        self.activate(target.clone(), window, cx);
+        // The view names the old terminal as active until the daemon answers.
+        self.paste_into(target.clone(), &text, cx);
     }
     pub(crate) fn can_edit(&self, at: &Address, cmd: EditCommand, cx: &App) -> bool {
         if self.composing() {

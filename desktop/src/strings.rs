@@ -203,6 +203,7 @@ fn a_release_drops_only_a_zero_patch() {
 pub const SAVE_AGAIN: &str = "Save again";
 pub const SAVED: &str = "Saved";
 pub const NOT_SAVED: &str = "Not saved";
+pub const NOT_NEEDED: &str = "Not needed";
 pub const DECIDED: &str = "Decided";
 pub const DISCARD_ANSWERS: &str = "Discard all unsaved answers?";
 pub const DISCARD_ANSWERS_DETAIL: &str = "Includes other sessions’ drafts.";
@@ -220,6 +221,16 @@ pub const KEEP_OPEN: &str = "Keep open";
 pub const CHECKING_CHANGES: &str = "Checking for uncommitted changes…";
 pub const NO_CHANGES: &str = "No uncommitted changes.";
 pub const CHANGES_LOST: &str = "Uncommitted changes will be lost";
+pub const CHANGES_UNKNOWN: &str =
+    "Couldn’t check for uncommitted files. Any that are there will be lost.";
+pub const SESSION_CHANGED: &str = "The session changed. Check again before cleaning up.";
+pub fn changes_found(repositories: &[String]) -> String {
+    let subject = match repositories {
+        [one] => format!("{one} has"),
+        many => format!("{} repositories have", many.len()),
+    };
+    format!("{subject} uncommitted changes, so nothing was deleted. Choose Clean up again.")
+}
 pub const COPY_DRAFT: &str = "Copy it";
 pub const DISCARD_DRAFT: &str = "Discard it";
 pub const REAPPLY: &str = "Reapply";

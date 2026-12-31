@@ -462,7 +462,7 @@ One component for every menu: Documents, more tabs, the session’s name, right-
 
 - **Confirmation:** `raised` fill, 3 px corners. The title asks the question by name, “Clean up Settle ledger rounding?”. The text says what goes and what stays. The safe key is on the right, stronger, and has the focus.
 - **Tasks,** such as New session: a window-like panel with 10 px corners, over a dimmed window. The work behind stays visible, because people check it while filling the form in.
-- A dialog opens at once. If it has to look something up, it says so and keeps the risky key disabled until it knows.
+- A dialog opens at once. If it has to look something up, it says so and keeps the risky key disabled until it knows. If the lookup fails, it warns about what may be lost and enables the key.
 - Long lists inside a dialog fold. Up to about eight files, show them all. Beyond that, show one line per repo with a count, and open it to scroll its files.
 
 ## Slides
@@ -1049,7 +1049,7 @@ Where the current app does something different, follow this table.
 | To-dos | Finished items stay in place. If the agent rewrites the list while you’re typing, your note is kept |
 | Audits | A list, then one finding at a time, with a number index above and no charts. Findings are grouped by impact, or by section in an audit that names its own sections. Planning needs at least one accepted finding |
 | Find | Searches the whole document, including closed sections, other questions and every finding, and opens what holds the match |
-| Clean up | Lists the uncommitted files under their repos. The safe key has the focus, so Enter never deletes. The dialog opens while it is still checking |
+| Clean up | Lists the uncommitted files under their repos. The safe key has the focus, so Enter never deletes. The dialog opens while it is still checking. If the check fails, it says so in butter and allows Clean up. If a second check then finds changes, nothing is deleted |
 | Open-ended sessions | The three stages are replaced by “Open-ended” and a Switch to guided key. Switching opens the repos dialog, where adding repos is optional. The old agent writes a summary first, whoever asked for the switch, and the new one starts from it |
 | Updates | A key above New session, shown only when there is a newer version. On macOS it opens a panel with the Homebrew command. On Linux it opens the release page |
 | Gallery | The same viewer as slides. There is no thumbnail strip, because All does that job. Copy and Show file are keys as well as menu items |

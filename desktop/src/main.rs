@@ -72,11 +72,12 @@ fn main() -> ExitCode {
     let (path, mode, ready, notice, host) = match args.as_slice() {
         [flag] if flag == "--font-licenses" => {
             println!(
-                "{}\n{}\n{}\n{}",
+                "{}\n{}\n{}\n{}\n{}",
                 include_str!("../assets/fonts/Inter-OFL.txt"),
                 strings::TIGHTENED_FONT,
                 include_str!("../assets/fonts/SpaceGrotesk-OFL.txt"),
-                include_str!("../assets/fonts/JetBrainsMono-OFL.txt")
+                include_str!("../assets/fonts/JetBrainsMono-OFL.txt"),
+                qrouton_gpui::syntax_notices()
             );
             return ExitCode::SUCCESS;
         }

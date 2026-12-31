@@ -1155,6 +1155,29 @@ impl Control {
         })
     }
 
+    /// The box that ticks a to-do, beside the row that opens it.
+    pub fn task_box(
+        id: impl Into<ElementId>,
+        title: impl Into<gpui::SharedString>,
+        task: TaskState,
+    ) -> Self {
+        Self::new(id, title, Role::CheckBox).content(|el| {
+            el.size(units(TASK_BOX))
+                .px_0()
+                .aria_toggled(matches!(task, TaskState::Done).into())
+                .when(matches!(task, TaskState::Skipped), |el| {
+                    el.aria_description(strings::NOT_NEEDED)
+                })
+                .child(checkbox(task))
+        })
+    }
+    /// Opens the pull request that a to-do names.
+    pub(crate) fn pull(id: impl Into<ElementId>, pull: &pulls::Reference) -> Self {
+        Self::new(id, pull.label(), Role::Button)
+            .key(Button::Neutral, row().child(pull.caption()), false)
+            .size(KeySize::Small)
+            .value()
+    }
     pub fn follow(selected: bool) -> Self {
         Self::checkbox_row("follow", strings::FOLLOW, selected).content(|d| d.px(units(4.)))
     }
@@ -1710,9 +1733,14 @@ pub fn cleanup_status(check: Option<&Result<Vec<String>, String>>) -> Div {
     let area = column().mt(units(16.)).text_color(rgb(DIM));
     match check {
         None => area.child(strings::CHECKING_CHANGES),
-        Some(Err(message)) => area
-            .text_color(rgb(GOLD))
-            .child(format!("Couldn’t check for changes. {message}")),
+        Some(Err(_)) => area.child(
+            div()
+                .id("changes-unknown")
+                .role(Role::Alert)
+                .aria_label(strings::CHANGES_UNKNOWN)
+                .text_color(rgb(GOLD))
+                .child(strings::CHANGES_UNKNOWN),
+        ),
         Some(Ok(list)) if list.is_empty() => area.child(strings::NO_CHANGES),
         Some(Ok(list)) => area
             .child(

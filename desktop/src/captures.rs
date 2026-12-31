@@ -461,6 +461,14 @@ fn audit() -> String {
     text
 }
 
+const CODE: &str = "# Retry rules\n\nThe worker sends each event again until it lands.\n\n\
+```go\n// Settle rounds once, at the end.\nfunc Settle(amount Money, tries int) (Money, error) {\n\tif tries > 24 {\n\t\treturn nil, errors.New(\"gave up\")\n\t}\n\n\treturn amount.RoundHalfEven(2), nil\n}\n```\n\n\
+The page asks for the same thing:\n\n\
+```ts\nexport interface Retry { id: string; tries: number }\n\nconst wait = async (retry: Retry): Promise<void> => {\n  await sleep(2 ** retry.tries * 1000); // doubles each time, and never waits longer than the merchant asked for\n};\n```\n\n\
+Then try it:\n\n\
+```sh\n# Send one event twice\nfor n in 1 2; do\n  curl -s \"$HOST/events\" --data @event.json | jq '.id'\ndone\n```\n\n\
+```wat-is-this\nif this is (code) { return \"plain\" } // 42\n```\n";
+
 const TODO_PATH: &str = "thoughts/shared/todos/T1-2026-12-24-webhook-retries.md";
 const AUDIT_PATH: &str = "thoughts/shared/audits/A1-2026-12-24-webhook-retries.md";
 const SPEC_PATH: &str = "thoughts/shared/specs/S4-2026-12-18-one-workbench-several-clients.md";
@@ -489,6 +497,54 @@ fn spec_question() {
     window(
         "spec-question",
         || reading("SPEC", "S4", SPEC_PATH, SPEC),
+        |this, window, cx| review(this, Op::At(1), window, cx),
+    );
+}
+
+/// Code in a page, in a spec's decision and in an open research section.
+#[test]
+#[ignore]
+fn code_blocks() {
+    let sizes = [(1440., 1100., 100), (640., 1100., 100), (640., 1100., 150)];
+    let page = || reading("", "", "docs/retries.md", CODE);
+    draw("code", &sizes, None, page, |_, _, _| ());
+    let pointed = || {
+        let mut view = page();
+        let doc = Arc::make_mut(view.documents.get_mut("page").unwrap());
+        (doc.line, doc.to) = (7, 8);
+        view
+    };
+    draw("code-pointed", &sizes[..1], None, pointed, |_, _, _| ());
+    for (name, text) in [("code-found", "return"), ("code-fence-found", "wat")] {
+        draw(name, &sizes[..1], None, page, |this, window, cx| {
+            this.run(Intent::Find("page".into()), window, cx);
+            this.paste_text(&this.address(), text, cx);
+        });
+    }
+    draw("code-selected", &sizes[..1], None, page, |this, _, cx| {
+        this.reader
+            .update(cx, |pane, cx| pane.change(cx, |ws| ws.select_all("page")));
+    });
+    let block = CODE.split("\n\n").skip(2).take(2).collect::<Vec<_>>();
+    let spec = SPEC.replace(
+        "Watching costs",
+        &format!("{}\n\nWatching costs", block.join("\n\n")),
+    );
+    draw(
+        "code-spec",
+        &sizes[..2],
+        None,
+        || reading("SPEC", "S4", SPEC_PATH, &spec),
+        |this, window, cx| review(this, Op::At(2), window, cx),
+    );
+    let research = RESEARCH
+        .replace("same key.", &format!("same key.\n\n{}", block.join("\n\n")))
+        .replace("In `webhooks/send.go`.", &block.join("\n\n"));
+    draw(
+        "code-research",
+        &sizes[..2],
+        None,
+        || reading("RESEARCH", "R1", "retries.md", &research),
         |this, window, cx| review(this, Op::At(1), window, cx),
     );
 }
@@ -548,6 +604,45 @@ fn failed_todo() {
         || reading("TODO", "T1", TODO_PATH, TODO),
         |this, window, cx| review(this, Op::Pick("done".into()), window, cx),
     );
+}
+
+/// A list whose rows name pull requests in each state, and one that nobody has reported.
+fn todo_pulls(finished: bool) -> View {
+    let mut text = TODO
+        .replace("signing change\n", "signing change\n  - Where: harbour/provider-sdk#140\n")
+        .replace("retry change\n", "retry change\n  - Where: harbour/webhooks#61\n")
+        .replace("Watch the error rate\n", "Watch the error rate\n- [ ] Merge the alert\n  - Where: https://github.com/harbour/infra/pull/77\n- [ ] Merge the runbook harbour/handbook#9\n");
+    if finished {
+        text = text
+            .replace("- [ ]", "- [x]")
+            .replace("[x] Merge the alert", "[-] Merge the alert");
+    }
+    let mut view = reading("TODO", "T1", TODO_PATH, &text);
+    let mut items = vec![
+        pull("provider-sdk", 140, "Sign every retry", "merged", ""),
+        pull("webhooks", 61, "Back off between retries", "open", ""),
+        pull("infra", 77, "Alert when a webhook gives up", "draft", ""),
+    ];
+    for pull in &mut items {
+        pull.repo = format!("harbour/{}", pull.repo);
+    }
+    view.chrome.pull_requests = Some(v1::PullRequestList {
+        items,
+        ..Default::default()
+    });
+    view
+}
+
+#[test]
+#[ignore]
+fn todos_with_pull_requests() {
+    window("todo-pulls", || todo_pulls(false), |_, _, _| ());
+    window(
+        "todo-pull-open",
+        || todo_pulls(false),
+        |this, window, cx| review(this, Op::At(4), window, cx),
+    );
+    window("todo-finished", || todo_pulls(true), |_, _, _| ());
 }
 
 /// Types into the note on screen, without leaving it.
@@ -1181,6 +1276,13 @@ fn overview() {
         view
     };
     window("overview-states", states, |_, _, _| ());
+    let three = || {
+        let mut view = states();
+        let pulls = view.chrome.pull_requests.as_mut().unwrap();
+        pulls.items.truncate(3);
+        view
+    };
+    window("overview-pulls", three, |_, _, _| ());
     draw(
         "overview-narrow",
         &[(386., 1100., 100)],
@@ -1310,13 +1412,13 @@ fn clean_up() {
         view
     };
     let many = || (1..=12).map(|n| format!("ledger-service-{n}")).collect();
-    let ask = |repos: Vec<String>| {
+    let ask = |check: Result<Vec<String>, String>| {
         move |this: &mut Workbench, _: &mut Window, cx: &mut Context<Workbench>| {
             this.confirm_action(
                 Decision::Session(Request {
                     slug: "webhook-retries".into(),
                     operation: Operation::Clean,
-                    check: Some(Ok(repos.clone())),
+                    check: Some(check.clone()),
                 }),
                 cx,
             )
@@ -1325,9 +1427,10 @@ fn clean_up() {
     window(
         "clean-up",
         view,
-        ask(vec!["webhooks".into(), "provider-sdk".into()]),
+        ask(Ok(vec!["webhooks".into(), "provider-sdk".into()])),
     );
-    window("clean-up-many", view, ask(many()));
+    window("clean-up-many", view, ask(Ok(many())));
+    window("clean-up-failed", view, ask(Err("offline".into())));
     let wheel = Pointer {
         x: 720.,
         y: 460.,
@@ -1341,7 +1444,7 @@ fn clean_up() {
         &SIZES[1..2],
         Some(wheel),
         view,
-        ask(many()),
+        ask(Ok(many())),
     );
 }
 

@@ -18,6 +18,8 @@ pub(super) struct Reading {
     pub list: bool,
     pub collapsed: bool,
     pub focus: Option<gpui::FocusHandle>,
+    /// The to-do last ticked from the keyboard, whose box keeps the focus.
+    pub ticked: Option<(String, gpui::FocusHandle)>,
     pub reasons: bool,
 }
 
@@ -79,6 +81,8 @@ pub(crate) enum Op {
     Follow,
     List,
     Pick(String),
+    /// Finishes a to-do, or reopens it.
+    Tick(usize, bool),
     Note,
     Save,
     CopyDraft(String),
@@ -132,6 +136,12 @@ impl Reader {
         })
     }
     fn turn(&mut self, index: usize) {
+        if let Some(line) = self.open(index) {
+            self.reveal(line);
+        }
+    }
+    /// Opens a section or item where it is. Returns the line to scroll to, if it should move.
+    fn open(&mut self, index: usize) -> Option<usize> {
         let a = &self.source.artifact;
         self.review.advance = None;
         self.review.focus = None;
@@ -142,7 +152,7 @@ impl Reader {
                 self.review.expanded.insert(index);
             }
             self.scroll.remeasure();
-            return;
+            return None;
         }
         if a.kind == Some(Kind::Spec)
             && !self.review.list
@@ -160,7 +170,7 @@ impl Reader {
             .or_else(|| self.item().map(|i| i.lines.start))
             .unwrap_or_default();
         self.scroll.remeasure();
-        self.reveal(line);
+        Some(line)
     }
     pub(super) fn task_group_line(&self) -> Option<usize> {
         let a = &self.source.artifact;
@@ -317,6 +327,10 @@ impl Reader {
                     && !self.review.list
                     && !self.review.plain
             }
+            Op::Tick(i, _) => {
+                self.structured() == Some(Kind::Todo)
+                    && a.items.get(*i).is_some_and(|item| !conflicted(&item.key))
+            }
             Op::Discard(key) | Op::CopyDraft(key) | Op::Reapply(key) => {
                 conflicted(key)
                     && e.is_some_and(|e| {
@@ -428,6 +442,18 @@ impl Workspace {
     pub fn after_save(&mut self, id: &str) {
         if let Some(r) = self.readers.get_mut(id) {
             r.after_save();
+        }
+    }
+    pub fn keep_ticked(&mut self, id: &str, index: usize, focus: gpui::FocusHandle) {
+        if let Some(r) = self.readers.get_mut(id) {
+            let item = r.source.artifact.items.get(index);
+            r.review.ticked = item.map(|item| (item.key.clone(), focus));
+        }
+    }
+    /// Opens an item where it is, without scrolling to it.
+    pub fn unfold(&mut self, id: &str, index: usize) {
+        if let Some(r) = self.readers.get_mut(id) {
+            r.open(index);
         }
     }
     pub fn turn(&mut self, id: &str, index: usize) {

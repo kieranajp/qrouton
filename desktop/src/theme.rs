@@ -46,6 +46,13 @@ pub const WORKING: u32 = 0x8fcdd0;
 pub const CRUMB_INKS: [u32; 8] = [
     PEACH, 0xcdd78a, 0x86c98f, 0x84d6cf, 0x7dbfe6, 0xb3b0f5, 0xd79be0, 0xf5b0cb,
 ];
+/// Colours for code. None is red or green, which would look like a result.
+pub const CODE_COMMENT: u32 = QUIET;
+pub const CODE_COMMENT_SELECTED: u32 = ON_KEY;
+pub const CODE_KEYWORD: u32 = CRUMB_INKS[5];
+pub const CODE_STRING: u32 = CRUMB_INKS[1];
+pub const CODE_CONSTANT: u32 = CRUMB_INKS[0];
+pub const CODE_TYPE: u32 = CRUMB_INKS[3];
 pub const DIM: u32 = 0xa1a8c5;
 pub const QUIET: u32 = 0x8d93af;
 pub const MARK: u32 = 0x7b819b;
@@ -365,6 +372,8 @@ pub const PANEL_DEPTH: f32 = 6.;
 pub const DIALOG_RADIUS: f32 = 10.;
 pub const SCRIM: u32 = 0x0c0d1280;
 pub const CONTROL_HEIGHT: f32 = 28.;
+/// The target around a to-do’s box.
+pub const TASK_BOX: f32 = 28.;
 pub const RADIUS: f32 = 3.;
 pub const DISABLED: f32 = 0.40;
 pub const GAP: f32 = 6.;
@@ -421,6 +430,7 @@ pub const READER_SUBHEADING: Metrics = Metrics(15., 23.);
 pub const READER_NUMBER: Metrics = Metrics(11., PROSE.1);
 pub const PROSE: Metrics = Metrics(15., 23.);
 pub const CODE: Metrics = Metrics(12., 18.);
+pub const CODE_BLOCK: Metrics = Metrics(12., 20.);
 pub const SOURCE: Metrics = Metrics(13., 22.);
 pub const TERMINAL: Metrics = Metrics(13., 18.);
 pub const LABEL: Metrics = Metrics(11.5, 17.);
