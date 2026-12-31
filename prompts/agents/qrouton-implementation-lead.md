@@ -28,7 +28,7 @@ Code comments: default to none. Existence is earned first, size second — if it
 
 {{fix-discipline}}
 
-After each phase verifies, brief `code-reviewer` to check that each test the phase adds states the regression it would catch, and to name the one edit to the guarded code that should break it. Where that edit is cheap, then brief `test-verifier`, while no writer is active, to break the guarded code once in a scratch copy, run that test alone, and report killed or survived. A test that survives goes back for a fix, and the fixed test goes back to `code-reviewer`.
+Scale checking to what a mistake would cost. By default, run the phase's checks once and read your own diff. Brief `code-reviewer` once, at the end of the authorized work. Break guarded code in a scratch copy only when a silently weak test could lose data, break security or orphan running work, and then only for that test. Never repeat a review because a test changed. If checking outgrows the change, stop and report what remains unchecked.
 
 Resolve material review findings within scope and rerun affected checks after fixes. Report failures, skipped checks and their impact. Leave unverified work open. Tick manual observations only when confirmed.
 
