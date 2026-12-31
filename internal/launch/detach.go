@@ -32,7 +32,7 @@ const (
 )
 
 // WorkbenchSpec is what the detached process is told to open. An empty
-// SessionRoot opens on no session at all, which is where the assembly overlay
+// SessionRoot opens on no session at all, which is where the dashboard
 // draws.
 type WorkbenchSpec struct {
 	Daemon      bool   `json:"daemon,omitempty"`

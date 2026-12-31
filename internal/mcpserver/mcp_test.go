@@ -1052,7 +1052,7 @@ func TestShowDiffOpensADocumentWindowForOneRepoAndForAllRepos(t *testing.T) {
 		t.Fatalf("diff tab reads %q with icon %q, want %q and the document icon", single.Label, single.Icon, want)
 	}
 	if single.Format != workbench.FormatDiff {
-		t.Fatalf("diff window format = %q, want %q; its page would render it as grey text", single.Format, workbench.FormatDiff)
+		t.Fatalf("diff window format = %q, want %q; its window would render it as grey text", single.Format, workbench.FormatDiff)
 	}
 	if got := m.list(ctx); !slices.Equal(got, []string{"diff:app"}) {
 		t.Fatalf("registry = %v, want [diff:app]", got)

@@ -126,7 +126,7 @@ const (
 const (
 	socketNetwork = "unix"
 
-	// An agent's terminal starts at this size when no page has measured it yet.
+	// An agent's terminal starts at this size when no window has measured it yet.
 	unmountedCols = 80
 	unmountedRows = 24
 )
@@ -277,7 +277,7 @@ const (
 )
 
 // DefaultSize is the PTY a session started in the background runs at until a
-// page attaches with its own.
+// window attaches with its own.
 var DefaultSize = Size{Cols: 120, Rows: 40}
 
 const (

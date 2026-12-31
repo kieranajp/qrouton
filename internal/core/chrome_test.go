@@ -231,7 +231,7 @@ func TestAFinishedRefreshDoesNotRequestAnother(t *testing.T) {
 				return
 			}
 		case <-deadline:
-			t.Fatal("the finished refresh's rows never reached the page")
+			t.Fatal("the finished refresh's rows never reached the window")
 		}
 	}
 }
@@ -462,7 +462,7 @@ func TestChromePublishesFieldsAsOneChromeEvent(t *testing.T) {
 }
 
 // The rail row and the Overview tab read one tracker, so a terminal-timed
-// session's activity reaches the page as one answer in two vocabularies.
+// session's activity reaches the window as one answer in two vocabularies.
 func TestRailRowAndAgentTreeAgreeOnOneSessionsActivity(t *testing.T) {
 	clock := &activityClock{at: time.Now()}
 	root := t.TempDir()
@@ -624,7 +624,7 @@ func TestAgentSummaryCarriesABackgroundSessionsHeadline(t *testing.T) {
 	}
 }
 
-func TestWelcomingHidesThePlacementOverlay(t *testing.T) {
+func TestWelcomingHidesThePlacementDialog(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	root := t.TempDir()
 	reg := newSessions()

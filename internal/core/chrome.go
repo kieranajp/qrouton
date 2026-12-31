@@ -13,8 +13,8 @@ import (
 	"github.com/kieranajp/qrouton/internal/status"
 )
 
-// Chrome is the current workbench state exposed to a page that subscribes
-// after the initial update.
+// Chrome is what every window draws around the terminals. It keeps the latest,
+// for a window that subscribes after it was sent.
 type Chrome struct {
 	reg         *Sessions
 	root        string

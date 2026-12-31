@@ -155,7 +155,7 @@ func TestConfirmAndCancelRefuseASessionThisWorkbenchIsNotRunning(t *testing.T) {
 }
 
 // Upgrades name rows against the manifest, not the cached repository list: the
-// picker's held rows are the session's, and the page may be a refresh behind. An
+// picker's held rows are the session's, and the window may be a refresh behind. An
 // id the session does not read is dropped, and a repeated one counts once.
 func TestConfirmTakesUpAHeldReferenceRepoAndIgnoresTheRest(t *testing.T) {
 	root := t.TempDir()
@@ -393,7 +393,7 @@ func TestCancellingAnAddLeavesAPendingEscalationAlone(t *testing.T) {
 	}
 }
 
-// An overlay left open on a replaced request must not answer the one that replaced it.
+// A picker left open on a replaced request must not answer the one that replaced it.
 func TestAPickerConfirmForAGoneRequestIsRefused(t *testing.T) {
 	kernel, shown, _ := pickerCore(t)
 	p := addingPicker(context.Background(), kernel, shown)

@@ -113,7 +113,7 @@ func (f *FirstRun) Save(in *qroutonv1.FirstRunInput) error {
 	}
 
 	if !changed {
-		// Without the touch the overlay stays up until the next chrome tick.
+		// Without the touch the welcome screens stay up until the next chrome tick.
 		f.touch()
 		if f.onWelcomed != nil {
 			f.onWelcomed()

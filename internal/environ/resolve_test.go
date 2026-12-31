@@ -131,7 +131,7 @@ func TestAnAnswerNobodyWantsAnyMoreIsDropped(t *testing.T) {
 	}
 }
 
-// Catches each lookup of a page waiting out the same broken shell, a lookup that
+// Catches each of several lookups waiting out the same broken shell, a lookup that
 // retries it while its caller may hold a lock, and a shell never tried again.
 func TestAFailureIsRetriedOnlyAfterAPause(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

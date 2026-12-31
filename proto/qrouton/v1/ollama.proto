@@ -11,7 +11,7 @@ service OllamaService {
   rpc CancelPull(CancelPullRequest) returns (CancelPullResponse);
 }
 
-// OllamaStatus is what the page draws semantic search from.
+// OllamaStatus is what a window draws semantic search from.
 message OllamaStatus {
   string state = 1;
   string model = 2;

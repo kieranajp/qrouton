@@ -17,9 +17,9 @@ import (
 	"github.com/kieranajp/qrouton/internal/workbench"
 )
 
-// Document is a document window's text, how its page should render it, the
-// session file it came from, if it came from one, and the source lines the page
-// should scroll to and mark. Zero lines leave the page at the top.
+// Document is a document tab's text, how to render it, the session file it came
+// from, if it came from one, and the source lines to scroll to and mark. Zero
+// lines leave it at the top.
 type Document struct {
 	Text          string
 	Hash          string
@@ -108,7 +108,7 @@ func beginDocument(window *agentWindow) {
 	}
 }
 
-// documentFor is a window as its page receives it. It builds and never mutates,
+// documentFor is a document tab as its reader receives it. It builds and never mutates,
 // so the epoch it carries is whatever the caller has already decided on.
 func documentFor(window *agentWindow) Document {
 	first, last, _ := window.opts.Span.Bounds()
@@ -188,10 +188,10 @@ func (d *documents) follow(ctx context.Context) {
 	}
 }
 
-// rescan pushes every open document whose file has changed to its page. A push
-// is not a reload: the same controller keeps reporting against a monotonic
+// rescan pushes every open document whose file has changed. A push is not a
+// load: the same reader keeps reporting its viewport against a monotonic
 // sequence, so the epoch is reused and the sequence left where it is. Bumping
-// either would fence off reports the page is still entitled to send.
+// either would fence off reports the reader is still entitled to send.
 func (d *documents) rescan() {
 	d.publish.Lock()
 	defer d.publish.Unlock()
@@ -234,8 +234,8 @@ func (d *documents) rescan() {
 	}
 }
 
-// content is a document window's text, fetched by its page on load. A load
-// restarts the page's sequence counter, so the epoch moves and the viewport
+// content is a document tab's text, fetched as a reader opens it. That restarts
+// the reader's sequence counter, so the epoch moves and the viewport
 // starts again from nothing measured.
 func (d *documents) content(id string) (Document, error) {
 	var doc Document

@@ -144,7 +144,7 @@ func unknownOperation(op string) error {
 	return fmt.Errorf("unknown workbench operation %q", op)
 }
 
-// refused keeps err's text, which the page reads, and also matches sentinel.
+// refused keeps err's text, which the user reads, and also matches sentinel.
 func refused(sentinel, err error) error { return &refusal{sentinel: sentinel, err: err} }
 
 type refusal struct{ sentinel, err error }
@@ -153,8 +153,8 @@ func (r *refusal) Error() string { return r.err.Error() }
 
 func (r *refusal) Unwrap() []error { return []error{r.sentinel, r.err} }
 
-// draftRefused turns a validation problem into the refusal the page's promise
-// rejects with, so pressing Create on an invalid form says which field.
+// draftRefused turns a validation problem into the refusal the window
+// shows, so pressing Create on an invalid form says which field.
 func draftRefused(p assembly.Problem) error { return refused(ErrDraftRefused, draftProblem(p)) }
 
 // draftProblem is a start's refusal, which keeps the status its HTTP callers know.
@@ -179,7 +179,7 @@ func runnerNotInstalled(id string) error {
 	return fmt.Errorf("%w: browserStart.runner names %q", launch.ErrNoRunnerInstalled, id)
 }
 
-// missingProfile is a profile the page named that config no longer holds.
+// missingProfile is a profile the client named that config no longer holds.
 func missingProfile(runner, id string) error {
 	return refused(ErrProfileMissing, profileUnavailable(runner, id))
 }

@@ -30,8 +30,8 @@ type Fields struct {
 	Mode            string
 	Identity        string
 	Branch          string
-	// Slug and Terminal name the session on screen and the conversation the page
-	// attaches to; the page has no other way to address either.
+	// Slug and Terminal name the session on screen and the conversation a window
+	// attaches to, which it has no other way to address.
 	Slug                string
 	Terminal            string
 	Sessions            []SessionRow
@@ -74,7 +74,7 @@ type Fields struct {
 	TodoDocuments []TodoDocument
 }
 
-// SessionSummary is the manifest's summary as the page reads it. At is RFC 3339,
+// SessionSummary is the manifest's summary as a window reads it. At is RFC 3339,
 // or empty when no summary was written.
 type SessionSummary struct {
 	Text  string
@@ -109,10 +109,8 @@ type PullRequest struct {
 	UpdatedAt     time.Time `json:"updatedAt"`
 }
 
-// EmptyFields is the value every producer starts from. No slice reaching the
-// page may be nil: a nil one marshals as JSON null, and the page's defaults only
-// fill keys the payload omits, so null reaches a .length and takes the window
-// down with it.
+// EmptyFields is the value every producer starts from. Its lists are empty and
+// never nil, since a nil one would compare as a change and be sent again.
 func EmptyFields() Fields {
 	return Fields{
 		Sessions:            []SessionRow{},

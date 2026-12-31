@@ -90,19 +90,19 @@ func TestACoresFirstRunRunsItsPlacementCheck(t *testing.T) {
 	waitFor(t, "the placement popup", kernel.Sessions.Placing)
 }
 
-func TestNothingMisplacedSetsTheFlagWithoutAnOverlay(t *testing.T) {
+func TestNothingMisplacedSetsTheFlagWithoutADialog(t *testing.T) {
 	cfg := &config.Config{Root: t.TempDir(), Welcomed: true}
 	p, reg, _ := newTestPlacement(t, cfg, placement.Report{})
 	p.CheckOnce()
 	if reg.Placing() {
-		t.Fatal("overlay raised with nothing misplaced")
+		t.Fatal("dialog raised with nothing misplaced")
 	}
 	if !checkedOnDisk(t) || !checkedLive(cfg) {
 		t.Fatal("flag not recorded in the file and the live config")
 	}
 }
 
-func TestOnlySkippedSessionsStillRaiseTheOverlay(t *testing.T) {
+func TestOnlySkippedSessionsStillRaiseTheDialog(t *testing.T) {
 	cfg := &config.Config{Root: t.TempDir(), Welcomed: true}
 	skipped := placement.Report{Items: []placement.Item{
 		{Slug: "far", State: placement.StateSkipped, Reason: placement.ReasonCrossDevice},
@@ -111,7 +111,7 @@ func TestOnlySkippedSessionsStillRaiseTheOverlay(t *testing.T) {
 	p, reg, _ := newTestPlacement(t, cfg, skipped)
 	p.CheckOnce()
 	if !reg.Placing() {
-		t.Fatal("overlay not raised for sessions that are misplaced but cannot move")
+		t.Fatal("dialog not raised for sessions that are misplaced but cannot move")
 	}
 	if checkedOnDisk(t) {
 		t.Fatal("flag set before the user answered")
@@ -121,12 +121,12 @@ func TestOnlySkippedSessionsStillRaiseTheOverlay(t *testing.T) {
 	}
 }
 
-func TestAMisplacedSessionRaisesTheOverlayAndLeavesTheFlagUnset(t *testing.T) {
+func TestAMisplacedSessionRaisesTheDialogAndLeavesTheFlagUnset(t *testing.T) {
 	cfg := &config.Config{Root: t.TempDir(), Welcomed: true}
 	p, reg, _ := newTestPlacement(t, cfg, misplacedReport())
 	p.CheckOnce()
 	if !reg.Placing() {
-		t.Fatal("overlay not raised")
+		t.Fatal("dialog not raised")
 	}
 	if checkedOnDisk(t) {
 		t.Fatal("flag set before the user answered")
@@ -189,7 +189,7 @@ func TestMarkingTheCheckKeepsAFolderChangeWaitingForARelaunch(t *testing.T) {
 		t.Fatal("the live routing changed before a relaunch")
 	}
 	if p.Report().RelaunchNote == "" {
-		t.Fatal("the overlay does not mention the pending relaunch")
+		t.Fatal("the dialog does not mention the pending relaunch")
 	}
 }
 

@@ -7,7 +7,7 @@ import (
 	"github.com/kieranajp/qrouton/internal/diagram"
 )
 
-// RenderedDiagram is one d2 fence as the page receives it: the document line
+// RenderedDiagram is one d2 fence as a window receives it: the document line
 // its opening marker sits on, and either the SVG, the reason there is none, or
 // neither while it is still being laid out.
 type RenderedDiagram struct {

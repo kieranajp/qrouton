@@ -163,8 +163,8 @@ func TestReadCopiesLegacyDigest(t *testing.T) {
 	}
 }
 
-// The slug is how the page addresses a session: its rail row, its window
-// surfaces and its documents are all keyed on it.
+// The slug is how a window addresses a session: its rail row, its tabs and its
+// documents are all keyed on it.
 func TestFieldsCarryTheSessionsSlug(t *testing.T) {
 	dir := sessionDir(t, t.TempDir(), session.Manifest{Slug: "extract-billing", Name: "Extract billing"})
 	if got := Read(dir).Slug; got != "extract-billing" {
@@ -566,7 +566,7 @@ func TestArtifactIDIsTheNumberedPrefixTheFilenameStates(t *testing.T) {
 }
 
 // Every producer starts from EmptyFields, so a slice added to Fields and left
-// out of it reaches the page as JSON null.
+// out of it is sent again as a change that is not one.
 func TestEmptyFieldsLeavesNoSliceNil(t *testing.T) {
 	noNilSlice(t, reflect.ValueOf(EmptyFields()), "EmptyFields()")
 	noNilSlice(t, reflect.ValueOf(Read(t.TempDir())), "Read()")

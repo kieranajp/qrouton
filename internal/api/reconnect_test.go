@@ -151,7 +151,7 @@ func TestASignInBetweenStreamsOpensOneSelectedTab(t *testing.T) {
 }
 
 // Catches a view's first zoom jumping to the default scale and on from there,
-// where its page opened at the configured one.
+// where it opened at the configured one.
 func TestAViewsFirstZoomStartsFromTheConfiguredScale(t *testing.T) {
 	t.Parallel()
 	p := viewWorkbench(t, config.Config{UIScale: 150})
@@ -283,7 +283,7 @@ func TestAFocusCheckEndsWithItsContextAndLeavesNothingWaiting(t *testing.T) {
 	})
 }
 
-// Catches the page's own choice of tab hiding every later choice the agent
+// Catches a window's own choice of tab hiding every later choice the agent
 // makes, and a tab closing elsewhere passing for a choice.
 func TestTheNewestTabChoiceWinsWhoeverMadeIt(t *testing.T) {
 	t.Parallel()

@@ -175,7 +175,7 @@ func TestAStartWritesItsContextPrivatelyAndNamesItOnlyWhenSent(t *testing.T) {
 }
 
 // Catches a start that reveals the session, takes the window from the one it
-// showed, or leaves the agent waiting for a page to give it a size.
+// showed, or leaves the agent waiting for a window to give it a size.
 func TestAStartBootsTheAgentHiddenAtTheDefaultSize(t *testing.T) {
 	t.Parallel()
 	f := newStartFixture(t)

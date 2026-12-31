@@ -94,7 +94,7 @@ func TestFirstRunSaveWithAnUnchangedRootPersistsBothAnswersAndDropsTheGate(t *te
 	select {
 	case <-touched:
 	default:
-		t.Fatal("the chrome poller was not woken, so the overlay stays up for a tick")
+		t.Fatal("the chrome poller was not woken, so the welcome screens stay up for a tick")
 	}
 }
 

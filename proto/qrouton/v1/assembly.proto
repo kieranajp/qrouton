@@ -6,7 +6,7 @@ import "qrouton/v1/repositories.proto";
 
 option go_package = "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1;qroutonv1";
 
-// AssemblyService drives the overlay that assembles a new session.
+// AssemblyService drives the draft that assembles a new session.
 service AssemblyService {
   rpc Prefixes(AssemblyServicePrefixesRequest) returns (AssemblyServicePrefixesResponse);
   rpc Runners(AssemblyServiceRunnersRequest) returns (AssemblyServiceRunnersResponse);
@@ -34,7 +34,7 @@ message AssemblyProgress {
   string error = 8;
 }
 
-// DraftInput is the overlay's form. Repos name repositories in the order they
+// DraftInput is the New session form. Repos name repositories in the order they
 // were picked.
 message DraftInput {
   string name = 1;
@@ -54,7 +54,7 @@ message DraftProblem {
   string message = 2;
 }
 
-// Runner is one agent account the overlay offers.
+// Runner is one agent account the New session form offers.
 message Runner {
   string id = 1;
   string label = 2;

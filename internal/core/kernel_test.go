@@ -13,7 +13,7 @@ import (
 	"github.com/kieranajp/qrouton/internal/workbench"
 )
 
-// The page resizes on every reflow, so a resize that stops short of the PTY
+// The window resizes on every reflow, so a resize that stops short of the PTY
 // leaves the runner drawing for a window the user no longer has.
 func TestTermResizeReachesThePTY(t *testing.T) {
 	rec := &recorder{}
@@ -108,7 +108,7 @@ func TestQuittingWaitsOneGraceForEveryStubbornTab(t *testing.T) {
 	}
 }
 
-// A failed supervisor's session stays registered and on screen, so the page
+// A failed supervisor's session stays registered and on screen, so the window
 // keeps drawing the terminal that holds its error.
 func TestAFailedSupervisorKeepsItsTerminalReadable(t *testing.T) {
 	r := newFakeClient()

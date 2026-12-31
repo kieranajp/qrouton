@@ -100,7 +100,7 @@ func dress(drawn d2target.Shape, object *d2graph.Object, measure measurer) []d2t
 
 	case object.IsSequenceDiagramGroup():
 		flat(&drawn, style, groupFill, boxName)
-		// d2 multiplies a group into the page, which only darkens a dark one.
+		// d2 multiplies a group into the background, which only darkens a dark one.
 		drawn.Blend = false
 		// The label has to hide the lifeline that shows through the group.
 		drawn.LabelFill = groupLabelFill

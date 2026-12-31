@@ -13,7 +13,7 @@ import (
 	"github.com/kieranajp/qrouton/internal/workbench"
 )
 
-// recorder collects what the Go side would have pushed at the page.
+// recorder collects what the core would have pushed to a window.
 type recorder struct {
 	mu     sync.Mutex
 	events []string
@@ -79,8 +79,8 @@ func waitFor(t *testing.T, what string, condition func() bool) {
 }
 
 // The PTY carries a real terminal: the child sees a tty and its output reaches
-// the page.
-func TestTermPumpsChildOutputToThePage(t *testing.T) {
+// the window.
+func TestTermPumpsChildOutputToTheWindow(t *testing.T) {
 	t.Parallel()
 	rec := &recorder{}
 	term, state := testTerm(t, rec.emit, t.TempDir(),
@@ -132,7 +132,7 @@ func TestTheConversationRunsInTheSessionRoot(t *testing.T) {
 	}
 }
 
-// A page subscribes per terminal, so a stream announced under a bare name is a
+// A window subscribes per terminal, so a stream announced under a bare name is a
 // stream nobody hears.
 func TestTheConversationsStreamsAreKeyedByTerminal(t *testing.T) {
 	t.Parallel()
@@ -165,7 +165,7 @@ func resolved(t *testing.T, dir string) string {
 	return physical
 }
 
-// The page attaches on load, so a reload must not fork a second agent.
+// A window attaches each time it shows a session, and none may fork a second agent.
 func TestTermAttachStartsOnlyOnce(t *testing.T) {
 	t.Parallel()
 	rec := &recorder{}

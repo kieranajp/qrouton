@@ -36,7 +36,7 @@ const (
 )
 
 // Result is one fence's outcome, carrying the document line it was found on so
-// the page can place it. Exactly one of SVG and Err is set.
+// a document can place it. Exactly one of SVG and Err is set.
 type Result struct {
 	Line int
 	SVG  string
@@ -247,8 +247,7 @@ func compile(ctx context.Context, ruler *textmeasure.Ruler, fence Fence) (*d2tar
 		Pad:            ptr(pad),
 		ThemeID:        ptr(neutralDefaultTheme),
 		ThemeOverrides: overrides(),
-		// Without NoXMLTag the string leads with an <?xml?> prolog and cannot be
-		// inserted inline. OmitVersion keeps output stable across d2 upgrades.
+		// OmitVersion keeps output stable across d2 upgrades.
 		NoXMLTag:    ptr(true),
 		OmitVersion: ptr(true),
 		Scale:       ptr(scale),

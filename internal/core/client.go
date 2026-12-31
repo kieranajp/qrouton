@@ -30,7 +30,7 @@ const (
 	CapabilityOpenText  Capability = "openText"
 	CapabilityCopyImage Capability = "copyImage"
 	CapabilityCopyFile  Capability = "copyFile"
-	// CapabilityChooseDirectory is a picker the page opens on its own client;
+	// CapabilityChooseDirectory is a folder picker that the client opens by itself;
 	// the core only asks whether one exists.
 	CapabilityChooseDirectory Capability = "chooseDirectory"
 	// CapabilityWindow is Focused, Raise and SessionShown: a window a human watches.

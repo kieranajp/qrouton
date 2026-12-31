@@ -213,7 +213,7 @@ func (p *Picker) draft(m session.Manifest, escalation *workbench.PickerRequest, 
 
 // heldRefs keeps the ids naming a reference repository the session holds, once
 // each. They resolve against the manifest rather than the cached repository list,
-// so a page a refresh behind still names the rows the session actually reads.
+// so a window a refresh behind still names the rows the session actually reads.
 func heldRefs(m session.Manifest, ids []string) []session.RepoRef {
 	byID := make(map[string]session.RepoRef, len(m.Repos))
 	for _, r := range m.Repos {

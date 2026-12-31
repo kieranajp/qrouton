@@ -227,8 +227,8 @@ func TestLegacyPlacementIsIgnored(t *testing.T) {
 }
 
 func TestParseWorkbenchSpecRejectsAnIncompleteOne(t *testing.T) {
-	// A workbench with no session is the ordinary case — that window's content is
-	// the assembly overlay — so the socket is the only thing it cannot open without.
+	// A workbench with no session is the ordinary case, so the socket is the only
+	// thing it cannot open without.
 	for _, spec := range []WorkbenchSpec{
 		{SessionRoot: "/sessions/api", Socket: "/tmp/a.sock"},
 		{Socket: "/tmp/a.sock"},

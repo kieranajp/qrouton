@@ -22,7 +22,7 @@ func (p *pickerService) Load(_ context.Context, req *qroutonv1.PickerServiceLoad
 }
 
 // Confirm is the one handler whose caller's context ends its work: an add stops
-// when the page's call does, or when Close cancels the call.
+// when the window's call does, or when Close cancels the call.
 func (p *pickerService) Confirm(ctx context.Context, req *qroutonv1.PickerServiceConfirmRequest) (*qroutonv1.PickerServiceConfirmResponse, error) {
 	p.hub.mu.Lock()
 	client := p.hub.byID[clientID(ctx)]

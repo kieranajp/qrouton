@@ -48,7 +48,7 @@ type terminalContent struct {
 }
 
 // documentContent holds a rendered tab's measurements. viewport is nil for a
-// format the page cannot map back to source lines.
+// format the window cannot map back to source lines.
 type documentContent struct {
 	viewport      *workbench.DocumentViewport
 	viewportEpoch uint64
@@ -482,11 +482,11 @@ func (r *registry) stopAll() {
 	stopping.Wait()
 }
 
-// announce tells every page what one session has open. The payload names that
-// session, and a page draws only the tab strip of the one it is showing.
+// announce tells every client what one session has open. The event names that
+// session, and a window draws only the tab strip of the one it is showing.
 func (r *registry) announce(owner *SessionState) {
 	// A slower announcement must not put an already closed tab back in
-	// the hub's cache. Leave mu free for a page reading its contents.
+	// the hub's cache. Leave mu free for a client reading a tab.
 	r.announceMu.Lock()
 	defer r.announceMu.Unlock()
 	r.events.WindowsOpened(r.surfaces(owner))

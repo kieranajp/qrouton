@@ -84,7 +84,7 @@ func (p *Placement) show(report placement.Report, manual bool) {
 	p.reg.SetPlacing(true)
 }
 
-// Report is what the overlay shows. Its notes are empty when they do not apply.
+// Report is what the dialog shows. Its notes are empty when they do not apply.
 func (p *Placement) Report() *qroutonv1.PlacementView {
 	p.mu.Lock()
 	report := p.report
@@ -112,7 +112,7 @@ func (p *Placement) Move(slugs []string) []placement.Outcome {
 	return p.move(p.cfg, slugs)
 }
 
-// Close dismisses the overlay. After the automatic check it records that check
+// Close dismisses the dialog. After the automatic check it records that check
 // as done, unless an interrupted move is still waiting to be finished.
 func (p *Placement) Close() error {
 	p.op.Lock()

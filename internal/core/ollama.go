@@ -11,7 +11,7 @@ import (
 	"github.com/kieranajp/qrouton/internal/vault"
 )
 
-// OllamaStatus is what the page draws semantic search from. Installed answers
+// OllamaStatus is what a window draws semantic search from. Installed answers
 // only for an unreachable Ollama.
 type OllamaStatus struct {
 	State     string

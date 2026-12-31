@@ -164,7 +164,7 @@ func (h *Hub) enqueueLocked(sub *subscriber, event *qroutonv1.Event) bool {
 	}
 }
 
-// opensAt is the scale a client's page starts from, which its first zoom steps off.
+// opensAt is the scale a client opens at, which its first zoom steps off.
 func (h *Hub) opensAt(client string, scale int) {
 	h.mu.Lock()
 	defer h.mu.Unlock()

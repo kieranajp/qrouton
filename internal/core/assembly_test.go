@@ -56,7 +56,7 @@ func TestRunnersOffersOnlyTheAgentsWithAResolvedPath(t *testing.T) {
 	}
 }
 
-// A repository the page names that the live list no longer holds is dropped, so
+// A repository the draft names that the live list no longer holds is dropped, so
 // a draft whose only editing repo has gone is refused rather than assembled.
 func TestADraftDropsRepositoriesTheListNoLongerHolds(t *testing.T) {
 	t.Parallel()
@@ -82,7 +82,7 @@ func TestADraftDropsRepositoriesTheListNoLongerHolds(t *testing.T) {
 	}
 }
 
-func TestPreviewAndPrefixesReachThePageThroughTheBinding(t *testing.T) {
+func TestPreviewAndPrefixesAnswerTheDraft(t *testing.T) {
 	t.Parallel()
 	a := &Assembly{cfg: &config.Config{}, repos: &Repositories{cfg: &config.Config{}, errs: map[string]error{}}}
 	if got := a.Preview(&qroutonv1.DraftInput{Name: "API Cleanup!", Entropy: "4f3a", Prefix: "fix"}); got != "fix/api-cleanup-4f3a" {
@@ -279,8 +279,8 @@ func TestAssemblyOfferLeavesTheDraftFreeWhileAMatchingSessionBoots(t *testing.T)
 	}
 }
 
-// Create is the whole of assembly from the overlay: the manifest, the worktrees,
-// and a session that boots itself. A webview has no PTY to hand over, so the
+// Create is the whole of assembly from the draft: the manifest, the worktrees,
+// and a session that boots itself. The draft has no PTY to hand over, so the
 // adoption is in process and the supervisor lands on a socket of its own.
 func TestCreateAssemblesTheSessionAndBootsItOnItsOwnSocket(t *testing.T) {
 	t.Parallel()
@@ -341,11 +341,11 @@ func TestCreateAssemblesTheSessionAndBootsItOnItsOwnSocket(t *testing.T) {
 		t.Fatal("a session assembled from nothing was told to resume a conversation")
 	}
 	if boot.runners[dir] != "codex" {
-		t.Fatalf("the session booted the %q agent, not the one the overlay chose", boot.runners[dir])
+		t.Fatalf("the session booted the %q agent, not the one the draft chose", boot.runners[dir])
 	}
 }
 
-// The page names the mode it offers; a misspelt one must not quietly assemble
+// The window names the mode it offers; a misspelt one must not quietly assemble
 // the guided workflow in its place.
 func TestCreateRefusesAModeTheSessionDoesNotHave(t *testing.T) {
 	t.Parallel()
@@ -425,7 +425,7 @@ func TestABootAfterTheFirstStartsTheAgentTheSessionRecords(t *testing.T) {
 		t.Fatal(err)
 	}
 	if m.Runner != "codex" {
-		t.Fatalf("manifest records runner %q, want the one the overlay chose", m.Runner)
+		t.Fatalf("manifest records runner %q, want the one the draft chose", m.Runner)
 	}
 
 	// The rail booting it later names no runner, so the manifest's is what reaches

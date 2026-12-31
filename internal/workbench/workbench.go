@@ -1,6 +1,5 @@
 // Package workbench is the port the agent's window tools are driven through,
 // and the client that reaches the desktop process over its control socket.
-// Nothing here links a webview.
 package workbench
 
 import (
@@ -109,9 +108,8 @@ func UnmeasuredViewport(source string) *DocumentViewport {
 	return &DocumentViewport{Source: source, Intervals: NoIntervals()}
 }
 
-// NoIntervals is the empty interval list. A nil slice marshals as JSON null,
-// which reaches a .length on the page and takes the window down with it, so no
-// viewport crossing the wire may carry one.
+// NoIntervals is the empty interval list, since the agent would read a nil one
+// as null.
 func NoIntervals() []LineInterval { return []LineInterval{} }
 
 // Measured is v with its intervals guaranteed non-nil, and nil left as nil.
