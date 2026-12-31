@@ -495,9 +495,12 @@ impl Workbench {
             _ => window.focused(cx).filter(|handle| handle != &self.focus),
         };
         // A box ticked from the keyboard keeps it, to tick again or move on from.
-        let ticked = from.clone().filter(|_| {
-            keyboard && matches!(intent, Intent::Review(_, _, crate::document::Op::Tick(_)))
-        });
+        let ticked = match &intent {
+            Intent::Review(id, _, crate::document::Op::Tick(i, _)) if keyboard => {
+                from.clone().map(|handle| (id.clone(), *i, handle))
+            }
+            _ => None,
+        };
         self.focus.focus(window, cx);
         self.navigating = false;
         if opens_menu {
@@ -506,9 +509,12 @@ impl Workbench {
             self.menu_scroll = Default::default();
         }
         self.run(intent, window, cx);
-        if let Some(control) = ticked {
+        if let Some((id, i, control)) = ticked {
             self.navigating = true;
             control.focus(window, cx);
+            self.reader.update(cx, |pane, cx| {
+                pane.change(cx, |ws| ws.keep_ticked(&id, i, control))
+            });
         }
         self.form_opened_from(from);
         if let Some(dialog) = &mut self.confirm {
@@ -999,11 +1005,11 @@ impl Workbench {
             );
             return;
         }
-        if !matches!(op, Op::Pick(_) | Op::Tick(_)) {
+        if !matches!(op, Op::Pick(_) | Op::Tick(..)) {
             self.dismiss(cx);
         }
         let (index, ticking) = match op {
-            Op::Tick(i) => (i, true),
+            Op::Tick(i, _) => (i, true),
             _ => (index, false),
         };
         // Ticking a closed to-do leaves the open one to move on by itself.
@@ -1018,15 +1024,15 @@ impl Workbench {
         }
         self.read_document(&id, cx);
         match op {
-            Op::Pick(_) | Op::Tick(_) | Op::Note => {
+            Op::Pick(_) | Op::Tick(..) | Op::Note => {
                 let Some(item) = source.artifact.items.get(index) else {
                     return;
                 };
                 let shown = self.scope(&id, cx).showing(d, item);
                 let choice = match op {
                     Op::Pick(choice) => Some(choice),
-                    Op::Tick(_) if shown.choice == "open" => Some("done".into()),
-                    Op::Tick(_) => Some("open".into()),
+                    Op::Tick(_, true) => Some("done".into()),
+                    Op::Tick(_, false) => Some("open".into()),
                     _ => None,
                 };
                 let Some(choice) = choice else {

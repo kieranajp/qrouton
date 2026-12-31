@@ -77,10 +77,17 @@ impl DocumentPane {
         {
             button = button.track(focus);
         }
-        // Twins look alike, so a press on one must not outlive its version of the file.
+        // A held press ends if the box changes sides. Twins look alike, so theirs ends with any
+        // change to the file.
         let version = if item.twin { doc.hash.as_str() } else { "" };
-        let tick = Control::task_box("tick", item.title.clone(), state)
+        let mut tick = Control::task_box("tick", item.title.clone(), state)
             .content(|el| el.debug_selector(move || format!("tick-{i}")));
+        if let Some((key, focus)) = &r.review.ticked
+            && *key == item.key
+        {
+            tick = tick.track(focus);
+        }
+        let finish = answer.choice == "open";
         let key = pull.filter(|_| open).and_then(|pull| {
             let key = Control::pull("task-pull", &pull);
             Some(self.bind(key, pull.page()?))
@@ -92,9 +99,9 @@ impl DocumentPane {
                 .pl(units(14. - (TASK_BOX - 16.) / 2.))
                 .child(
                     div()
-                        .id(asking(item, &format!("tick {version}")))
+                        .id(asking(item, &format!("tick {finish} {version}")))
                         .flex_none()
-                        .child(self.document_control(id, tick, Op::Tick(n))),
+                        .child(self.document_control(id, tick, Op::Tick(n, finish))),
                 )
                 .child(
                     div()

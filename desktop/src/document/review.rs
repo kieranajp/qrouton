@@ -18,6 +18,8 @@ pub(super) struct Reading {
     pub list: bool,
     pub collapsed: bool,
     pub focus: Option<gpui::FocusHandle>,
+    /// The to-do last ticked from the keyboard, whose box keeps the focus.
+    pub ticked: Option<(String, gpui::FocusHandle)>,
     pub reasons: bool,
 }
 
@@ -79,8 +81,8 @@ pub(crate) enum Op {
     Follow,
     List,
     Pick(String),
-    /// Finishes an open to-do, or reopens a finished one.
-    Tick(usize),
+    /// Finishes a to-do, or reopens it.
+    Tick(usize, bool),
     Note,
     Save,
     CopyDraft(String),
@@ -325,7 +327,7 @@ impl Reader {
                     && !self.review.list
                     && !self.review.plain
             }
-            Op::Tick(i) => {
+            Op::Tick(i, _) => {
                 self.structured() == Some(Kind::Todo)
                     && a.items.get(*i).is_some_and(|item| !conflicted(&item.key))
             }
@@ -440,6 +442,12 @@ impl Workspace {
     pub fn after_save(&mut self, id: &str) {
         if let Some(r) = self.readers.get_mut(id) {
             r.after_save();
+        }
+    }
+    pub fn keep_ticked(&mut self, id: &str, index: usize, focus: gpui::FocusHandle) {
+        if let Some(r) = self.readers.get_mut(id) {
+            let item = r.source.artifact.items.get(index);
+            r.review.ticked = item.map(|item| (item.key.clone(), focus));
         }
     }
     /// Opens an item where it is, without scrolling to it.
