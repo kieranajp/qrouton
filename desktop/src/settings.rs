@@ -1137,6 +1137,16 @@ impl Settings {
         }
     }
 
+    /// Ollama missing, and documents to move, searched for `search`.
+    pub(crate) fn sample_folders(&mut self, search: &str, cx: &mut Context<Self>) {
+        self.search = Some(v1::OllamaStatus {
+            state: "unreachable".into(),
+            ..Default::default()
+        });
+        self.placement
+            .update(cx, |placement, cx| placement.sample_search(search, cx));
+    }
+
     /// Accounts and a folder change, while the main window has a new session half made.
     pub(crate) fn sample_draft(&mut self) {
         let profile = |id: &str, label: &str| v1::ProfileRow {

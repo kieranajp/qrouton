@@ -6,7 +6,10 @@ use crate::{
 };
 use gpui::{App, Context, Entity, Window, div, prelude::*, rgb};
 use qrouton_rpc::v1::{self, placement_service_client::PlacementServiceClient};
-use std::collections::{BTreeMap, HashSet};
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, HashSet},
+};
 
 pub(crate) struct Placement {
     rpc: Rpc,
@@ -20,13 +23,60 @@ pub(crate) struct Placement {
     filter: Entity<Input>,
     error: Option<String>,
     finished: bool,
+    /// How many sessions the last move took to their new folder.
+    moved: usize,
 }
 
-fn reason(item: &v1::PlacementItem) -> &str {
-    if item.state == "pending" {
-        return "A move was interrupted. Restore access to both folders and restart qrouton.";
+const OLD_FOLDERS: &str = "You changed your thoughts folders, and these sessions still keep their documents in the old ones.";
+
+fn known(root: &Option<v1::PlacementRoot>) -> Option<&str> {
+    root.as_ref()
+        .map(|r| r.path.as_str())
+        .filter(|p| !p.is_empty())
+}
+
+fn sessions(n: usize) -> String {
+    format!("{n} {}", if n == 1 { "session" } else { "sessions" })
+}
+
+/// The title and the line below it when a move leaves some sessions where they were.
+fn unmoved(left: usize, moved: usize) -> (String, String) {
+    let whose = if left == 1 { "Its" } else { "Their" };
+    let mut lead = format!("{whose} documents are safe where they were.");
+    match moved {
+        0 => (),
+        1 => lead.push_str(" The other one moved."),
+        n => lead.push_str(&format!(" The other {n} moved.")),
     }
-    match item.reason.as_str() {
+    (format!("{} didn’t move", sessions(left)), lead)
+}
+
+/// The folder that every one of these sessions moves from, and the one it moves to.
+fn only_pair(rows: &[v1::PlacementRow]) -> Option<(&str, &str)> {
+    let pair = |row| {
+        let row: &v1::PlacementRow = row;
+        Some((known(&row.from)?, known(&row.to)?))
+    };
+    let first = pair(rows.first()?)?;
+    rows.iter()
+        .all(|row| pair(row) == Some(first))
+        .then_some(first)
+}
+
+fn reason(item: &v1::PlacementItem) -> Cow<'_, str> {
+    if item.state == "pending" {
+        return "A move was interrupted. Restore access to both folders and restart qrouton."
+            .into();
+    }
+    if item.reason == "conflict"
+        && let Some(to) = known(&item.to)
+    {
+        return format!(
+            "{to} already has a folder with this session’s name. Rename or remove that folder, then move it from Settings."
+        )
+        .into();
+    }
+    let reason = match item.reason.as_str() {
         "agent-running" => "Its agent is running. Stop it, then reopen Settings.",
         "destination-missing" => "Create the destination folder or reconnect the drive.",
         "cross-device" => "The folders are on different disks. Choose folders on the same disk.",
@@ -34,7 +84,8 @@ fn reason(item: &v1::PlacementItem) -> &str {
         "conflict" => "Rename the folder that already has this session’s name at the destination.",
         "outside-roots" => "Add the folder that holds these documents to your thoughts folders.",
         _ => &item.detail,
-    }
+    };
+    reason.into()
 }
 
 fn failed(rows: &[v1::PlacementRow], outcomes: &[v1::PlacementOutcome]) -> Vec<v1::PlacementItem> {
@@ -48,6 +99,7 @@ fn failed(rows: &[v1::PlacementRow], outcomes: &[v1::PlacementOutcome]) -> Vec<v
                 slug: row.slug.clone(),
                 name: row.name.clone(),
                 from: row.from.clone(),
+                to: row.to.clone(),
                 reason: reply.map(|o| o.result.clone()).unwrap_or_default(),
                 detail: reply
                     .map(|o| o.detail.clone())
@@ -87,6 +139,7 @@ impl Placement {
             filter,
             error: None,
             finished: false,
+            moved: 0,
         };
         this.check(cx);
         this
@@ -207,6 +260,7 @@ impl Placement {
                     Ok(outcomes) => {
                         let left = failed(&rows, &outcomes);
                         this.finished = true;
+                        this.moved = rows.len() - left.len();
                         this.selected.clear();
                         this.report = v1::PlacementView {
                             skipped: left,
@@ -235,7 +289,29 @@ impl Placement {
 
 #[cfg(test)]
 impl Placement {
-    pub(super) fn sample(&mut self) {
+    /// The second session is left behind, as its new folder already has one of that name.
+    pub(super) fn sample_left(&mut self) {
+        let row = self.report.misplaced.remove(1);
+        let outcome = v1::PlacementOutcome {
+            slug: row.slug.clone(),
+            result: "conflict".into(),
+            ..Default::default()
+        };
+        self.report = v1::PlacementView {
+            skipped: failed(&[row], &[outcome]),
+            ..Default::default()
+        };
+        (self.finished, self.moved) = (true, 1);
+    }
+
+    pub(crate) fn sample_search(&mut self, search: &str, cx: &mut Context<Self>) {
+        self.sample(20);
+        self.choosing = !search.is_empty();
+        self.filter
+            .update(cx, |field, cx| field.set(search.into(), cx));
+    }
+
+    pub(super) fn sample(&mut self, count: usize) {
         let root = |path: &str| {
             Some(v1::PlacementRoot {
                 id: path.into(),
@@ -243,16 +319,21 @@ impl Placement {
             })
         };
         self.checking = false;
+        self.error = None;
         self.report.misplaced = ["Webhook retries", "Rotate staging keys"]
-            .map(|name| v1::PlacementRow {
-                slug: name.into(),
+            .iter()
+            .cycle()
+            .take(count)
+            .enumerate()
+            .map(|(n, &name)| v1::PlacementRow {
+                slug: format!("{name} {n}"),
                 name: name.into(),
                 from: root("~/qrouton/thoughts"),
                 to: root("~/shared/thoughts"),
                 ..Default::default()
             })
-            .to_vec();
-        self.selected = ["Webhook retries".to_owned()].into();
+            .collect();
+        self.selected = ["Webhook retries 0".to_owned()].into();
     }
 }
 
@@ -265,6 +346,8 @@ impl Render for Placement {
             self.report.misplaced.len()
         };
         let blocked = self.report.skipped.len() + self.report.pending.len();
+        let pair = only_pair(&self.report.misplaced).filter(|_| self.manual);
+        let mut lead = None;
         let title = if self.checking {
             "Checking document folders…".into()
         } else if self.refreshing {
@@ -272,14 +355,23 @@ impl Render for Placement {
         } else if waiting {
             self.report.relaunch_note.clone()
         } else if self.finished && blocked > 0 {
-            "Nothing was lost. These documents stayed where they were.".into()
+            let (title, detail) = unmoved(blocked, self.moved);
+            lead = Some(detail);
+            title
         } else if self.finished {
             "Documents moved.".into()
         } else if count > 0 {
-            format!(
-                "Move documents for {count} {}?",
-                if count == 1 { "session" } else { "sessions" }
-            )
+            let n = sessions(count);
+            if let Some((from, to)) = pair {
+                let whose = if count == 1 { "Its" } else { "Their" };
+                lead = Some(format!("{whose} documents are in {from}."));
+                format!("Move documents from {n} to {to}?")
+            } else if self.manual {
+                format!("Move documents from {n}?")
+            } else {
+                lead = Some(OLD_FOLDERS.into());
+                format!("Move documents for {n}?")
+            }
         } else if blocked > 0 {
             "Some documents can’t move yet.".into()
         } else if self.error.is_some() {
@@ -301,15 +393,30 @@ impl Render for Placement {
         let mut root = column()
             .gap(units(12.))
             .when(!self.manual, |d| {
-                d.max_h_full()
-                    .child(tight(heading(DIALOG_TITLE)).child(title.clone()))
+                d.max_h_full().child(
+                    column()
+                        .flex_none()
+                        .gap(units(GAP))
+                        .child(tight(heading(DIALOG_TITLE)).child(title.clone()))
+                        .children(lead.clone().map(|lead| secondary().child(lead))),
+                )
             })
             .when(self.manual, |d| {
                 d.flex_none()
                     .p(units(14.))
                     .bg(rgb(RAISED))
                     .rounded(units(RADIUS))
-                    .child(row().child(icon(Icon::Doc, DIM)).child(title))
+                    .child(
+                        row()
+                            .items_start()
+                            .child(icon(Icon::Doc, DIM).mt(units(1.)))
+                            .child(
+                                column()
+                                    .flex_1()
+                                    .child(title)
+                                    .children(lead.map(|lead| small().child(lead))),
+                            ),
+                    )
             });
         if let Some(error) = self.error.clone() {
             root = root.child(div().text_color(rgb(DANGER_ON_KEY)).child(error));
@@ -330,34 +437,38 @@ impl Render for Placement {
                     .map(|row| row.slug.clone())
                     .collect::<Vec<_>>();
                 let all = slugs.iter().all(|slug| self.selected.contains(slug));
+                let every = Control::button(
+                    "toggle-all",
+                    if all { "Clear selection" } else { "Select all" },
+                    Button::Neutral,
+                );
+                let found = !slugs.is_empty();
+                let every = every.on_activate(cx.listener(move |this, _, _, cx| {
+                    if this.busy {
+                        return;
+                    }
+                    for slug in &slugs {
+                        if all {
+                            this.selected.remove(slug);
+                        } else {
+                            this.selected.insert(slug.clone());
+                        }
+                    }
+                    cx.notify()
+                }));
                 root = root.child(
-                    row().child(self.filter.clone()).child(
-                        Control::button(
-                            "toggle-all",
-                            if all { "Clear selection" } else { "Select all" },
-                            Button::Neutral,
-                        )
-                        .on_activate(cx.listener(move |this, _, _, cx| {
-                            if this.busy {
-                                return;
-                            }
-                            for slug in &slugs {
-                                if all {
-                                    this.selected.remove(slug);
-                                } else {
-                                    this.selected.insert(slug.clone());
-                                }
-                            }
-                            cx.notify()
-                        })),
-                    ),
+                    row()
+                        .child(self.filter.clone())
+                        .children(found.then_some(every)),
                 );
             }
+            let unmatched = count > 0 && visible.is_empty();
             let mut groups = BTreeMap::new();
             for row in visible {
                 if let Some(to) = &row.to {
+                    let from = known(&row.from).filter(|_| self.manual);
                     groups
-                        .entry((&to.path, &to.id, row.leaving))
+                        .entry((&to.path, &to.id, row.leaving, from))
                         .or_insert_with(Vec::new)
                         .push(row)
                 }
@@ -366,12 +477,19 @@ impl Render for Placement {
                 .id("placements")
                 .max_h(units(400.))
                 .overflow_y_scroll()
-                .gap(units(16.));
-            for ((path, id, leaving), rows) in groups {
+                .gap(units(16.))
+                .when(unmatched, |d| {
+                    d.child(secondary().child("No sessions match"))
+                });
+            for ((path, id, leaving, from), rows) in groups {
+                let name = match from {
+                    Some(from) => format!("Move from {from} to {path}"),
+                    None => format!("Move to {path}"),
+                };
                 let mut group = column()
                     .flex_none()
                     .gap(units(4.))
-                    .child(mono(div()).child(format!("Move to {path}")));
+                    .when(pair.is_none(), |d| d.child(mono(div()).child(name)));
                 if id != "default" {
                     group = group.child(secondary().child(
                         "Everyone who syncs this folder will be able to read these documents.",
@@ -415,16 +533,26 @@ impl Render for Placement {
                 list = list.child(group)
             }
             if blocked > 0 {
-                list = list.child(heading(SESSION).child("Can’t move yet"));
+                let mut groups = BTreeMap::new();
                 for item in self.report.skipped.iter().chain(&self.report.pending) {
-                    list = list.child(
-                        column()
-                            .flex_none()
-                            .p(units(10.))
-                            .bg(rgb(WELL))
-                            .child(item.name.clone())
-                            .child(secondary().child(reason(item).to_owned())),
-                    )
+                    let from = known(&item.from).filter(|_| self.finished);
+                    groups.entry(from).or_insert_with(Vec::new).push(item)
+                }
+                for (from, items) in groups {
+                    let name = match from {
+                        Some(from) => format!("Still in {from}"),
+                        None => "Can’t move yet".into(),
+                    };
+                    list = list
+                        .child(heading(SESSION).flex_none().child(name))
+                        .children(items.into_iter().map(|item| {
+                            column()
+                                .flex_none()
+                                .p(units(10.))
+                                .bg(rgb(WELL))
+                                .child(item.name.clone())
+                                .child(secondary().child(reason(item).into_owned()))
+                        }))
                 }
             }
             root = root.child(list)
@@ -452,7 +580,7 @@ impl Render for Placement {
             let n = self.selected.len();
             let move_button = Control::button(
                 "move-documents",
-                format!("Move {n} {}", if n == 1 { "session" } else { "sessions" }),
+                format!("Move {}", sessions(n)),
                 if self.manual {
                     Button::Neutral
                 } else {
@@ -551,5 +679,81 @@ mod tests {
             ["b", "c"]
         );
         assert!(reason(&left[0]).contains("Rename"));
+    }
+
+    // Catches a dialog that hides that the rest moved, or where the unmoved documents are.
+    #[test]
+    fn a_partial_move_says_what_moved_and_where_the_rest_is() {
+        for (left, moved, title, lead) in [
+            (
+                1,
+                1,
+                "1 session didn’t move",
+                "Its documents are safe where they were. The other one moved.",
+            ),
+            (
+                2,
+                3,
+                "2 sessions didn’t move",
+                "Their documents are safe where they were. The other 3 moved.",
+            ),
+            (
+                2,
+                0,
+                "2 sessions didn’t move",
+                "Their documents are safe where they were.",
+            ),
+        ] {
+            assert_eq!(unmoved(left, moved), (title.into(), lead.into()));
+        }
+        let root = |path: &str| {
+            Some(v1::PlacementRoot {
+                path: path.into(),
+                ..Default::default()
+            })
+        };
+        let row = v1::PlacementRow {
+            slug: "a".into(),
+            from: root("~/old"),
+            to: root("~/new"),
+            ..Default::default()
+        };
+        let clash = v1::PlacementOutcome {
+            slug: "a".into(),
+            result: "conflict".into(),
+            ..Default::default()
+        };
+        let mut left = failed(&[row], &[clash]).remove(0);
+        assert_eq!(known(&left.from), Some("~/old"));
+        assert_eq!(
+            reason(&left),
+            "~/new already has a folder with this session’s name. Rename or remove that folder, then move it from Settings."
+        );
+        left.to = None;
+        assert_eq!(
+            reason(&left),
+            "Rename the folder that already has this session’s name at the destination."
+        );
+    }
+
+    // Catches a title that names one folder while some sessions go to another.
+    #[test]
+    fn only_sessions_that_share_both_folders_name_them_in_the_title() {
+        let root = |path: &str| {
+            Some(v1::PlacementRoot {
+                path: path.into(),
+                ..Default::default()
+            })
+        };
+        let row = |from: &str, to: &str| v1::PlacementRow {
+            from: root(from),
+            to: root(to),
+            ..Default::default()
+        };
+        let same = [row("a", "b"), row("a", "b")];
+        assert_eq!(only_pair(&same), Some(("a", "b")));
+        assert_eq!(only_pair(&[row("a", "b"), row("a", "c")]), None);
+        assert_eq!(only_pair(&[row("a", "b"), row("c", "b")]), None);
+        assert_eq!(only_pair(&[row("", "b")]), None);
     }
 }

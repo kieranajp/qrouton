@@ -522,6 +522,53 @@ fn spec_question() {
     });
 }
 
+/// A patch of every repository, with a path too long for its row.
+#[test]
+#[ignore]
+fn diffs() {
+    let text = format!(
+        "\n=== src/merchant-web/ ===\n{}\n=== src/payments-api/ ===\n{DIFF}",
+        DIFF.replace(
+            "refunds/",
+            "packages/dashboard/src/components/refunds/history/"
+        )
+    );
+    let sizes = [SIZES[1], SIZES[4]];
+    let view = |label: &'static str, text: String| {
+        move || {
+            let mut view = reading("DIFF", "", "", &text);
+            view.surfaces.tabs[1].label = label.into();
+            view
+        }
+    };
+    let one = view("diff:payments-api", DIFF.into());
+    draw("diff-repository", &sizes, None, one, |_, _, _| ());
+    let all = || view("diff", text.clone());
+    draw("diff-repositories", &sizes, None, all(), |_, _, _| ());
+    draw("diff-raw", &sizes[..1], None, all(), |this, window, cx| {
+        let raw = Intent::Patch(
+            "page".into(),
+            "saved".into(),
+            crate::document::Patch::Raw(true),
+        );
+        this.run(raw, window, cx);
+    });
+}
+
+/// A session whose agent has not said what it is doing, at the usual width and tiled.
+#[test]
+#[ignore]
+fn new_session_overview() {
+    let sizes = [SIZES[1], (1036., 874., 100), SIZES[4]];
+    let view = || {
+        let mut view = overview_view();
+        view.chrome.session_summary = None;
+        view.chrome.session_brief = None;
+        view
+    };
+    draw("overview-new", &sizes, None, view, |_, _, _| ());
+}
+
 /// A line the agent points at, and a file that is not Markdown.
 #[test]
 #[ignore]
@@ -1775,7 +1822,10 @@ fn forms() {
         this.sample_picker(repositories(), session(), cx);
     });
     window("move-documents", view, |this, _, cx| {
-        this.setup = Some(cx.new(|cx| Setup::sample_move(rpc.clone(), cx)));
+        this.setup = Some(cx.new(|cx| Setup::sample_move(rpc.clone(), false, cx)));
+    });
+    window("move-documents-left", view, |this, _, cx| {
+        this.setup = Some(cx.new(|cx| Setup::sample_move(rpc.clone(), true, cx)));
     });
 }
 
@@ -1951,6 +2001,33 @@ fn settings_details() {
     }
 }
 
+/// Folders with Ollama missing and documents to move, and a search that finds none of them.
+#[test]
+#[ignore]
+fn settings_folders_to_fix() {
+    let (_runtime, rpc) = offline();
+    for (name, search) in [("folders-fix", ""), ("folders-none", "zebra")] {
+        for (width, scale) in [(920., 100), (640., 100), (920., 150)] {
+            let root = "~/work/a/rather/long/path/to/every/session/that/qrouton/makes";
+            let view = v1::SettingsView {
+                root: if search.is_empty() { "~/qrouton" } else { root }.into(),
+                ..Default::default()
+            };
+            capture(
+                &format!("settings-{name}"),
+                (width, 1100., scale),
+                |window, cx| {
+                    let scale = scale as f32 / 100.;
+                    let owner = gpui::WeakEntity::new_invalid();
+                    Settings::sample(owner, rpc.clone(), 3, scale, view, window, cx)
+                },
+                |settings, _, cx| settings.sample_folders(search, cx),
+                None,
+            );
+        }
+    }
+}
+
 #[test]
 #[ignore]
 fn settings_over_a_draft() {
@@ -2000,6 +2077,16 @@ fn first_run() {
             },
         );
     }
+    window(
+        "first-run-no-agent",
+        || View {
+            rpc: Some(rpc.clone()),
+            ..base()
+        },
+        |this, _, cx| {
+            this.setup = Some(cx.new(|cx| Setup::sample_without_agents(rpc.clone(), cx)));
+        },
+    );
 }
 
 fn away(machine: &Machine, view: View) -> View {

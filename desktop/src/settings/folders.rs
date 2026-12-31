@@ -1,5 +1,6 @@
 use super::*;
 use crate::setup::choose_folder;
+use crate::ui::Tip;
 
 impl Shared {
     pub(super) fn missing(&self, cx: &App) -> bool {
@@ -36,6 +37,8 @@ impl Settings {
         let label = if value.is_empty() { derived } else { value }.to_owned();
         let target = field.clone();
         let root = self.form.as_ref().is_some_and(|f| f.root == target);
+        let short = root && !self.stacked;
+        let full = label.clone();
         let activate = Control::feature(("path", field.entity_id()), label.clone())
             .content(|d| {
                 d.w_full()
@@ -44,7 +47,12 @@ impl Settings {
                     .px_0()
                     .whitespace_normal()
                     .justify_start()
-                    .child(code(label))
+                    .when(short, |d| d.min_w_0().tip(full))
+                    .child(code(label).when(short, |d| {
+                        d.overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis_start()
+                    }))
             })
             .on_activate(cx.listener(move |this, _, w, cx| {
                 if root {
@@ -56,7 +64,10 @@ impl Settings {
                 cx.notify()
             }))
             .reveal(self.scroll());
-        column().min_w_0().flex_1().child(activate)
+        column()
+            .min_w_0()
+            .when(!short, |d| d.flex_1())
+            .child(activate)
     }
     pub(super) fn choose(&self, field: &Entity<Input>, label: &'static str) -> Option<ui::Action> {
         let here = self.rpc.machine.here()?;
@@ -72,7 +83,8 @@ impl Settings {
             self.setting(strings::SESSIONS_FOLDER, root_hint).child(
                 row()
                     .min_w_0()
-                    .when(!self.stacked, |d| d.flex_none().w(units(210.)))
+                    .gap(units(14.))
+                    .when(!self.stacked, |d| d.flex_none().max_w(units(320.)))
                     .child(self.path(&f.root, "", cx))
                     .children(self.choose(&f.root, CHOOSE)),
             ),

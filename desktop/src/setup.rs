@@ -360,6 +360,10 @@ impl Setup {
     }
     fn options(&self, cx: &mut Context<Self>) -> Div {
         let options = column().w_full().gap(units(12.)).mt(units(18.));
+        let check = || {
+            Control::button("runners", strings::CHECK_AGAIN, Button::Neutral)
+                .on_activate(cx.listener(|this, _, _, cx| this.runners(cx)))
+        };
         match self.page {
             2 => {
                 let label = match self.github.as_deref() {
@@ -388,20 +392,31 @@ impl Setup {
             3 => options
                 .child(strings::SESSIONS_FOLDER)
                 .child(folder(self.rpc.machine.here(), &self.root)),
+            4 if self.agents.as_deref() == Some("") => options.child(
+                row()
+                    .w_full()
+                    .items_start()
+                    .gap(units(NAV_GAP))
+                    .debug_selector(|| "no-agents".into())
+                    .child(icon(Icon::Warning, GOLD).mt(units(1.)))
+                    .child(
+                        column()
+                            .flex_1()
+                            .child(strings::NO_AGENTS)
+                            .child(secondary().child(strings::NO_AGENTS_HINT))
+                            .child(row().mt(units(8.)).child(check())),
+                    ),
+            ),
             4 => {
                 let label = match self.agents.as_deref() {
                     None => "Checking coding agents…".to_owned(),
-                    Some("") => "No coding agent found. You can install one later.".to_owned(),
                     Some(names) => format!("Installed · {names}"),
                 };
                 options.child(
                     row()
                         .w_full()
                         .child(div().flex_1().min_w_0().whitespace_normal().child(label))
-                        .child(
-                            Control::button("runners", strings::CHECK_AGAIN, Button::Neutral)
-                                .on_activate(cx.listener(|this, _, _, cx| this.runners(cx))),
-                        ),
+                        .child(check()),
                 )
             }
             5 => options
@@ -560,12 +575,20 @@ impl Setup {
         this
     }
 
-    pub(crate) fn sample_move(rpc: Rpc, cx: &mut Context<Self>) -> Self {
+    pub(crate) fn sample_without_agents(rpc: Rpc, cx: &mut Context<Self>) -> Self {
+        let mut this = Self::sample(rpc, 4, cx);
+        this.agents = Some(String::new());
+        this
+    }
+
+    pub(crate) fn sample_move(rpc: Rpc, moved: bool, cx: &mut Context<Self>) -> Self {
         let this = Self::new(rpc, 0, false, cx);
-        this.placement
-            .as_ref()
-            .unwrap()
-            .update(cx, |placement, _| placement.sample());
+        this.placement.as_ref().unwrap().update(cx, |placement, _| {
+            placement.sample(2);
+            if moved {
+                placement.sample_left()
+            }
+        });
         this
     }
 }

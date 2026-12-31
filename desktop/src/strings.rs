@@ -336,6 +336,9 @@ pub const WHAT: &str = "What are you working on?";
 pub const WHO: &str = "Who runs it, and how?";
 pub const CHOOSE_AGENT: &str = "Choose an agent";
 pub const CREATE: &str = "Create session";
+pub const NO_AGENTS: &str = "No supported coding agent found";
+pub const NO_AGENTS_HINT: &str =
+    "Install Claude Code, Codex, OpenCode or Antigravity, then check again.";
 pub const NO_RUNNERS: &str = "No coding agent found. Install one and reopen New session.";
 pub const GUIDED_DETAIL: &str = "Research, plan, then implement. You can read the plan first.";
 pub const OPEN_DETAIL: &str = "No set workflow. You can switch to guided at any point.";
@@ -895,15 +898,16 @@ pub(crate) mod prefs {
     pub const READY_HINT: &str = "Searches all your thoughts folders.";
     pub const ABSENT: &str = "Ollama isn’t installed";
     pub const ABSENT_HINT: &str = "Search matches exact words until you install and open it.";
+    /// The script also works on a Mac, so it suits another machine of either kind.
     pub const fn ollama_install(here: bool) -> &'static str {
-        if !here {
-            "https://ollama.com/download"
-        } else if cfg!(target_os = "macos") {
+        if here && cfg!(target_os = "macos") {
             "brew install ollama"
         } else {
-            "https://ollama.com/download/linux"
+            "curl -fsSL https://ollama.com/install.sh | sh"
         }
     }
+    pub const OLLAMA_PAGE: &str = "ollama.com/download";
+    pub const OR_DOWNLOAD: &str = "Or download it from";
     pub const STOPPED: &str = "Ollama isn’t running";
     pub const STOPPED_HINT: &str = "Search matches exact words until you open the app or run this.";
     pub const MISSING_MODEL: &str = "Search model isn’t installed";

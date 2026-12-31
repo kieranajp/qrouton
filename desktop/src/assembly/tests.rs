@@ -641,7 +641,7 @@ fn escape_held_to_stop_a_talk_leaves_what_waited_behind_it(cx: &mut TestAppConte
             let rpc = bench.root.read_with(cx, |w, _| w.view.rpc.clone().unwrap());
             let setup = cx.new(|cx| match tour {
                 true => crate::setup::Setup::sample(rpc, 2, cx),
-                false => crate::setup::Setup::sample_move(rpc, cx),
+                false => crate::setup::Setup::sample_move(rpc, false, cx),
             });
             bench.root.update(cx, |w, cx| {
                 w.setup = Some(setup.clone());
@@ -1117,7 +1117,7 @@ fn settings_stays_shut_during_the_welcome_tour(cx: &mut TestAppContext) {
     for tour in [true, false] {
         let setup = cx.new(|cx| match tour {
             true => crate::setup::Setup::sample(rpc.clone(), 2, cx),
-            false => crate::setup::Setup::sample_move(rpc.clone(), cx),
+            false => crate::setup::Setup::sample_move(rpc.clone(), false, cx),
         });
         bench.root.update(cx, |w, cx| {
             w.setup = Some(setup);
