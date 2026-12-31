@@ -1,5 +1,5 @@
 // Package diagram renders the d2 fences of a markdown document to inline SVG,
-// repainted in qrouton's palette and vetted before it reaches a webview.
+// repainted in qrouton's palette.
 package diagram
 
 import "strings"
