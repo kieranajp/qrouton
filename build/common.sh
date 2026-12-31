@@ -57,6 +57,14 @@ install_window_notices() (
 		shift
 	done
 	cd "$root/desktop"
+	# Reading every crate's licence takes minutes of CPU, so an answer is kept for
+	# as long as the crates, the settings and the tool stay the same.
+	key=$({ printf '%s\n' "$@"; cargo about --version; cat Cargo.lock Cargo.toml ../rpc-rs/Cargo.toml about.toml about.hbs; } | git hash-object --stdin)
+	kept="${CARGO_TARGET_DIR:-target}/notices/$key"
+	if [ -s "$kept" ]; then
+		install -m 644 "$kept" "$notices/rust-crates.txt"
+		return
+	fi
 	# cargo-about only warns when it cannot find a copyright notice named in about.toml.
 	if ! warnings=$(cargo about generate --locked --fail "$@" --output-file "$notices/generated" about.hbs 2>&1) ||
 		printf '%s\n' "$warnings" | grep -q 'failed to validate'; then
@@ -67,6 +75,9 @@ install_window_notices() (
 	sed 's/<year> <copyright holders>/the authors listed above/' "$notices/generated" > "$notices/rust-crates.txt"
 	rm "$notices/generated"
 	chmod 644 "$notices/rust-crates.txt"
+	mkdir -p "${kept%/*}"
+	cp "$notices/rust-crates.txt" "$kept.new"
+	mv "$kept.new" "$kept"
 )
 
 # fail reports against checking, which each verify script sets.

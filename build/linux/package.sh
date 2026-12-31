@@ -20,9 +20,6 @@ trap 'rm -rf "$work"' EXIT HUP INT TERM
 staged="$work/debian/qrouton"
 mkdir -p "$staged/usr/bin" "$staged/usr/lib/qrouton" "$staged/usr/share/applications" \
 	"$staged/usr/share/icons/hicolor/scalable/apps"
-# The launcher and the notices take about as long as the window, so they share its wait.
-build_window x86_64-unknown-linux-gnu "$staged/usr/lib/qrouton/qrouton-window" &
-window=$!
 (
 	export GOOS=linux GOARCH=amd64
 	build_qrouton "$staged/usr/bin/qrouton"
@@ -33,7 +30,7 @@ install -m 644 "$root/docs/brand/app-icon.svg" "$staged/usr/share/icons/hicolor/
 notices="$staged/usr/share/doc/qrouton/licenses"
 mkdir -p "$notices"
 install_window_notices "$notices" x86_64-unknown-linux-gnu
-wait "$window"
+build_window x86_64-unknown-linux-gnu "$staged/usr/lib/qrouton/qrouton-window"
 
 mkdir -p "$work/debian"
 maintainer='Kieran Patel <me@kieranajp.co.uk>'

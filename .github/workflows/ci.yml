@@ -240,7 +240,7 @@ jobs:
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
             ${{ github.event_name != 'workflow_dispatch' && 'desktop/target/' || '' }}
-          key: cargo-deb-${{ runner.os }}-${{ hashFiles('desktop/rust-toolchain.toml') }}-${{ hashFiles('desktop/Cargo.lock', 'desktop/Cargo.toml') }}
+          key: cargo-deb-${{ runner.os }}-${{ hashFiles('desktop/rust-toolchain.toml') }}-${{ hashFiles('desktop/Cargo.lock', 'desktop/Cargo.toml', 'rpc-rs/Cargo.toml', 'desktop/about.*') }}
           restore-keys: cargo-deb-${{ runner.os }}-${{ hashFiles('desktop/rust-toolchain.toml') }}-
       # Numbered above every release, so that installing it over one is an upgrade.
       - run: make deb-check VERSION=0.99.0
