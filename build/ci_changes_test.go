@@ -37,7 +37,7 @@ func classifyPaths(t *testing.T, paths ...string) map[string]string {
 func wantJobs(enabled ...string) map[string]string {
 	all := map[string]string{
 		"go":       "false",
-		"window":     "false",
+		"window":   "false",
 		"headless": "false",
 		"service":  "false",
 		"deb":      "false",

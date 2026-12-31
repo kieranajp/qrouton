@@ -6679,7 +6679,7 @@ fn a_start_with_no_display_says_so_to_its_launcher() {
         .unwrap();
     let status = std::process::Command::new(env!("CARGO_BIN_EXE_qrouton-window"))
         .arg(dir.path().join("host.grpc"))
-        .args(["window-7", "--start", ""])
+        .args(["window-7", "--start", "", "--launcher", "/bin/qrouton"])
         .env_remove("WAYLAND_DISPLAY")
         .env("DISPLAY", "")
         .status()
