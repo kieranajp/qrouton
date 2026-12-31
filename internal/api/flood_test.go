@@ -19,7 +19,7 @@ import (
 )
 
 // viewer reads its stream at once into an unbounded queue, and
-// draws that queue on one goroutine, as a page does.
+// draws that queue on one goroutine, as a window does.
 type viewer struct {
 	t         *testing.T
 	id        string
@@ -292,7 +292,7 @@ func TestPacingLetsAStoppedViewerHoldUpNobody(t *testing.T) {
 	}
 }
 
-// Catches an older client, which never acks, losing its stream or its last
+// Catches a client that never acks losing its stream or its last
 // lines to a flood it reads more slowly than the terminal writes.
 func TestPacingKeepsASlowReaderThatNeverAcksOnItsStream(t *testing.T) {
 	t.Parallel()

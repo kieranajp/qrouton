@@ -17,7 +17,7 @@ type agentRun struct {
 	spawns  map[string]*agentSpawn
 	pending []*agentSpawn
 	// calls names the agent each tool call belongs to, including calls the
-	// history has since dropped, so a late hook for one is not counted twice.
+	// history has since dropped, so a late hook for one does not open it again.
 	calls map[string]string
 }
 
@@ -110,13 +110,11 @@ func (a *agentActivity) rootStateLocked() string {
 	return state
 }
 
-// abandonLocked closes the calls an agent's turn ended without. A result that
-// arrives later still lands on its call.
-func abandonLocked(agent *agentRecord, at time.Time) {
+// abandonLocked closes the calls an agent's turn ended without, such as one the
+// user denied, which fires no result.
+func abandonLocked(agent *agentRecord) {
 	for i := range agent.Tools {
-		if call := &agent.Tools[i]; !call.Closed {
-			call.Closed, call.Abandoned, call.End = true, true, at
-		}
+		agent.Tools[i].Closed = true
 	}
 }
 
@@ -131,14 +129,14 @@ func (a *agentActivity) endChildrenLocked(event workbench.AgentEventRequest, at 
 		if key.runID == a.lastRun && !record.Root && record.State == agentLive &&
 			(event.FullyIdle || slices.Contains(event.Killed, record.ID)) {
 			record.State, record.FinishedAt, record.held = agentStateEnded, at, false
-			abandonLocked(record, at)
+			abandonLocked(record)
 		}
 	}
 }
 
 // reopenLocked returns a finished agent to work when one of its hooks was
-// stamped after it finished, whichever order the hooks arrive in. History,
-// tokens and the tool count stay.
+// stamped after it finished, whichever order the hooks arrive in. Its
+// calls and tokens stay.
 func reopenLocked(agent *agentRecord, at time.Time) {
 	if agent.Root || agent.State == agentLive || !at.After(agent.FinishedAt) {
 		return
@@ -260,7 +258,7 @@ func (a *agentActivity) promptLocked(event workbench.AgentEventRequest, at time.
 	}
 	if !a.heardAt.IsZero() {
 		// agy has moved on from any call still open: it was cancelled, or runs in the background.
-		abandonLocked(root, at)
+		abandonLocked(root)
 	}
 	root.promptAt = at
 	root.turnEnded = false
@@ -277,7 +275,7 @@ func (a *agentActivity) stopLocked(event workbench.AgentEventRequest, at time.Ti
 		return false
 	}
 	root.stopAt = at
-	abandonLocked(root, at)
+	abandonLocked(root)
 	root.turnEnded = true
 	root.needs, root.needsTool, root.needsFrom = "", "", ""
 	root.background = map[string]bool{}
@@ -329,15 +327,9 @@ func (a *agentActivity) toolStartLocked(event workbench.AgentEventRequest, at ti
 	if event.ToolUseID != "" {
 		if _, seen := a.run.calls[event.ToolUseID]; seen {
 			answered = true
-			if call := a.callLocked(event.ToolUseID); call != nil && call.Start.IsZero() {
-				call.Start = at
-			}
 		} else {
-			call := agentToolCall{ID: event.ToolUseID, Tool: event.Tool, Target: event.Target, Start: at}
-			if caller.Root && caller.turnEnded && at.Before(caller.stopAt) {
-				call.Closed, call.Abandoned, call.End = true, true, caller.stopAt
-			}
-			a.recordCallLocked(caller, call)
+			a.recordCallLocked(caller, agentToolCall{ID: event.ToolUseID, Tool: event.Tool, Target: event.Target,
+				Closed: caller.Root && caller.turnEnded && at.Before(caller.stopAt)})
 		}
 	}
 	if event.Spawn != nil && event.ToolUseID != "" {
@@ -375,7 +367,7 @@ func (a *agentActivity) toolEndLocked(event workbench.AgentEventRequest, at time
 	a.answeredLocked(caller, event.ToolUseID, at)
 	if event.Interrupt && caller.Root && !at.Before(caller.promptAt) {
 		caller.turnEnded, caller.stopAt = true, at
-		defer abandonLocked(caller, at)
+		defer abandonLocked(caller)
 	}
 	if !failed && event.Target != "" && slices.Contains(agentevent.FileWriteTools, event.Tool) &&
 		!slices.Contains(caller.Files, event.Target) && len(caller.Files) < agentFileLimit {
@@ -384,12 +376,10 @@ func (a *agentActivity) toolEndLocked(event workbench.AgentEventRequest, at time
 	if event.ToolUseID != "" {
 		if _, seen := a.run.calls[event.ToolUseID]; seen {
 			if call := a.callLocked(event.ToolUseID); call != nil {
-				call.End, call.Failed, call.Closed, call.Abandoned = at, failed, true, false
+				call.Closed = true
 			}
 		} else {
-			a.recordCallLocked(caller, agentToolCall{
-				ID: event.ToolUseID, Tool: event.Tool, Target: event.Target, End: at, Failed: failed, Closed: true,
-			})
+			a.recordCallLocked(caller, agentToolCall{ID: event.ToolUseID, Tool: event.Tool, Target: event.Target, Closed: true})
 		}
 	}
 	if failed && event.Spawn != nil {
@@ -416,7 +406,7 @@ func (a *agentActivity) subagentStartLocked(event workbench.AgentEventRequest, a
 	record := a.agentLocked(event.AgentID, event.AgentType, at)
 	reopenLocked(record, at)
 	if !a.heardAt.IsZero() {
-		abandonLocked(record, at)
+		abandonLocked(record)
 	}
 	if at.Before(record.StartedAt) {
 		record.StartedAt = at
@@ -449,7 +439,7 @@ func (a *agentActivity) subagentStopLocked(event workbench.AgentEventRequest, at
 		return true
 	}
 	record.held = false
-	abandonLocked(record, at)
+	abandonLocked(record)
 	if record.State == agentLive {
 		record.State = agentStateDone
 	}
@@ -598,7 +588,6 @@ func (a *agentActivity) recordsByStartLocked() []*agentRecord {
 }
 
 func (a *agentActivity) recordCallLocked(agent *agentRecord, call agentToolCall) {
-	agent.ToolCount++
 	agent.Tools = append(agent.Tools, call)
 	if extra := len(agent.Tools) - agentToolHistory; extra > 0 {
 		agent.Tools = append([]agentToolCall(nil), agent.Tools[extra:]...)
@@ -631,7 +620,6 @@ func outcomeLocked(record *agentRecord, outcome workbench.AgentOutcome, message 
 	if outcome.DurationMs > 0 {
 		record.DurationMs = outcome.DurationMs
 	}
-	record.ToolCount = max(record.ToolCount, outcome.ToolUses)
 	if message != "" && record.LastMessage == "" {
 		record.LastMessage = message
 	}

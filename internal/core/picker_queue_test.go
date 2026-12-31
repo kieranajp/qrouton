@@ -30,7 +30,7 @@ func TestAQueuedPickerOnABackgroundSessionOpensNothing(t *testing.T) {
 	}
 }
 
-// Arrival is what draws it, and the chrome poll is how arrival reaches the page.
+// Arrival is what draws it, and the chrome poll is how arrival reaches the window.
 func TestAPendingPickerReachesTheChromeOfTheSessionItNames(t *testing.T) {
 	t.Parallel()
 	reg, _, background := pickerWorkbench(t)

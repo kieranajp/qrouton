@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// A client's refusal must read as itself to the page and as unavailable to the
+// A client's refusal must read as itself to the user and as unavailable to the
 // core; losing either breaks the one check a caller makes before acting.
 func TestAnUnavailableSentinelKeepsItsTextAndMatchesErrUnavailable(t *testing.T) {
 	t.Parallel()

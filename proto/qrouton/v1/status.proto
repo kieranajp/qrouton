@@ -69,7 +69,8 @@ message GitHubPullRequest {
 message SessionRow {
   string name = 1;
   string slug = 2;
-  string initials = 3;
+  reserved 3;
+  reserved "initials";
   string mode = 4;
   repeated SessionRepo repos = 5;
   string terminal = 6;
@@ -132,7 +133,8 @@ message AgentSummary {
   int32 active = 2;
   string coverage = 3;
   bool running = 4;
-  bool tools = 5;
+  reserved 5;
+  reserved "tools";
   string state = 6;
   string reason = 7;
   string tool = 8;
@@ -174,17 +176,19 @@ message AgentTree {
   string provider = 1;
   string provider_label = 2;
   string coverage = 3;
-  bool tools = 4;
+  reserved 4;
+  reserved "tools";
   repeated AgentNode nodes = 5;
   string profile_label = 6;
 }
 
 message AgentNode {
+  reserved 5, 16, 21;
+  reserved "placed", "tool_count", "tools";
   string id = 1;
   string run = 2;
   string parent = 3;
   bool root = 4;
-  bool placed = 5;
   string type = 6;
   string stage = 7;
   string description = 8;
@@ -195,19 +199,8 @@ message AgentNode {
   string target = 13;
   google.protobuf.Timestamp started = 14;
   google.protobuf.Timestamp finished = 15;
-  int32 tool_count = 16;
   int32 tokens = 17;
   string last_message = 18;
   repeated string files = 19;
   repeated SessionDocument documents = 20;
-  repeated AgentToolEvent tools = 21;
-}
-
-message AgentToolEvent {
-  string tool = 1;
-  string target = 2;
-  google.protobuf.Timestamp start = 3;
-  google.protobuf.Timestamp end = 4;
-  bool failed = 5;
-  bool abandoned = 6;
 }

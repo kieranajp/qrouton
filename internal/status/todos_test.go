@@ -97,7 +97,7 @@ func TestARollupListsOnlyTheNextOpenItem(t *testing.T) {
 	}
 }
 
-// Catches a nil list reaching the page as JSON null for a session with no todos.
+// Catches a nil list, which compares as a change, for a session with no todos.
 func TestASessionWithNoTodosFolderRollsUpEmpty(t *testing.T) {
 	root := t.TempDir()
 	dir := sessionDir(t, root, session.Manifest{Slug: "bare"})

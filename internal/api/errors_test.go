@@ -12,7 +12,7 @@ import (
 )
 
 // Catches a sentinel that loses its identity or its text crossing the wire,
-// which would change what a caller checks for or what the page shows.
+// which would change what a caller checks for or what the window shows.
 func TestEverySentinelInTheTableKeepsItsIdentityAndTextAcrossTheWire(t *testing.T) {
 	for _, row := range wireErrors {
 		sent := fmt.Errorf("while answering: %w", row.sentinel)

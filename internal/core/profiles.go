@@ -62,13 +62,12 @@ func (p *Profiles) View() (*qroutonv1.ProfilesView, error) {
 	}
 	cfg := p.cfg.Snapshot()
 	manifests, scanErr := session.Scan(cfg.Root)
-	view := &qroutonv1.ProfilesView{Runners: []*qroutonv1.ProfileRunner{}, SessionShown: p.sessions.Current() != nil,
+	view := &qroutonv1.ProfilesView{Runners: []*qroutonv1.ProfileRunner{},
 		CanChooseFolder: p.client.Supports(CapabilityChooseDirectory)}
 	for _, r := range runners {
-		group := &qroutonv1.ProfileRunner{Id: r.ID, Label: r.Label, Credentials: launch.CredentialsSet(r.ID, p.environ()),
-			Profiles: []*qroutonv1.ProfileRow{}}
-		if len(group.Credentials) > 0 {
-			group.Warning = fmt.Sprintf(credentialWarningFormat, strings.Join(group.Credentials, credentialJoin), r.Label)
+		group := &qroutonv1.ProfileRunner{Id: r.ID, Label: r.Label, Profiles: []*qroutonv1.ProfileRow{}}
+		if set := launch.CredentialsSet(r.ID, p.environ()); len(set) > 0 {
+			group.Warning = fmt.Sprintf(credentialWarningFormat, strings.Join(set, credentialJoin), r.Label)
 		}
 		for _, profile := range cfg.Profiles[r.ID] {
 			group.Profiles = append(group.Profiles, &qroutonv1.ProfileRow{Id: profile.ID, Label: profile.Label, Dir: profile.Dir,

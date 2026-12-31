@@ -45,13 +45,12 @@ type spawnInput struct {
 }
 
 type spawnResponse struct {
-	Status            string `json:"status"`
-	IsAsync           bool   `json:"isAsync"`
-	AgentID           string `json:"agentId"`
-	TotalTokens       int    `json:"totalTokens"`
-	TotalDurationMs   int64  `json:"totalDurationMs"`
-	TotalToolUseCount int    `json:"totalToolUseCount"`
-	Content           []struct {
+	Status          string `json:"status"`
+	IsAsync         bool   `json:"isAsync"`
+	AgentID         string `json:"agentId"`
+	TotalTokens     int    `json:"totalTokens"`
+	TotalDurationMs int64  `json:"totalDurationMs"`
+	Content         []struct {
 		Type string `json:"type"`
 		Text string `json:"text"`
 	} `json:"content"`
@@ -143,7 +142,7 @@ func reduceSpawn(event *workbench.AgentEventRequest, p claudePayload) {
 	}
 	event.Outcome = &workbench.AgentOutcome{
 		Status: truncate(out.Status, IDLimit), Tokens: out.TotalTokens,
-		DurationMs: out.TotalDurationMs, ToolUses: out.TotalToolUseCount,
+		DurationMs: out.TotalDurationMs,
 	}
 	texts := make([]string, 0, len(out.Content))
 	for _, part := range out.Content {

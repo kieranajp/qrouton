@@ -191,6 +191,17 @@ pub(crate) fn duration(node: &AgentNode, now: SystemTime) -> String {
         .unwrap_or_default()
 }
 
+/// How many tokens an agent used, or nothing until its runner says.
+pub(crate) fn tokens(used: i32) -> String {
+    match used {
+        ..1 => String::new(),
+        1 => "1 token".into(),
+        ..1_000 => format!("{used} tokens"),
+        ..999_500 => format!("{:.0}k tokens", f64::from(used) / 1e3),
+        _ => format!("{:.1}m tokens", f64::from(used) / 1e6),
+    }
+}
+
 /// Whether the agent is working and its time still shows seconds.
 pub(crate) fn counts_seconds(node: &AgentNode, now: SystemTime) -> bool {
     node.state == "working"
@@ -236,6 +247,21 @@ mod tests {
             state: "done".into(),
             started: Some((UNIX_EPOCH + Duration::from_secs(start)).into()),
             ..Default::default()
+        }
+    }
+
+    // Catches a runner that reports no tokens reading as one that used none.
+    #[test]
+    fn tokens_are_short_and_absent_when_unknown() {
+        for (used, want) in [
+            (0, ""),
+            (1, "1 token"),
+            (912, "912 tokens"),
+            (42_191, "42k tokens"),
+            (912_400, "912k tokens"),
+            (999_700, "1.0m tokens"),
+        ] {
+            assert_eq!(tokens(used), want);
         }
     }
 

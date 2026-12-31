@@ -380,7 +380,7 @@ func (s *Settings) AdjustUIScale(action string) (int, error) {
 	return scale, nil
 }
 
-// UIScale is the configured scale, which a page opens at.
+// UIScale is the configured scale, which a window opens at.
 func (s *Settings) UIScale() int {
 	if s.cfg == nil {
 		return config.UIScaleDefault

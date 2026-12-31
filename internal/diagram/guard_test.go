@@ -2,18 +2,13 @@ package diagram
 
 import (
 	"context"
-	"encoding/xml"
-	"errors"
-	"io"
 	"strings"
 	"testing"
 )
 
 const onePixelPNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
 
-// corpus is the d2 the allow-lists were derived from: every feature that puts a
-// new element or attribute in the output. A guard that refuses one of these has
-// broken diagrams nobody wrote to attack it.
+// corpus is every d2 feature that puts a new element or attribute in the output.
 func corpus() map[string]string {
 	return map[string]string{
 		"shapes and an edge": "a -> b: edge\nc\n",
@@ -222,43 +217,7 @@ a -> b
 	}
 }
 
-// d2 escapes labels, tooltips and links, but not the value of class:, so a
-// quote there closes the attribute and the rest of the value is markup. An
-// <img> put through that hole leaves the SVG subtree when the page assigns
-// innerHTML, and its onerror runs.
-func TestAClassValueThatBreaksOutOfItsAttributeIsRefused(t *testing.T) {
-	t.Parallel()
-	cases := map[string]struct {
-		source string
-		want   error
-	}{
-		"an unquoted event handler leaves the output malformed": {
-			source: "x: hello {\n  class: 'a\"><img src=q onerror=alert(1)>'\n}\n",
-			want:   ErrMalformedSVG,
-		},
-		"a balanced payload parses, and is refused by name": {
-			source: "x: hello {\n  class: 'a\"></g><img src=\"q\" onerror=\"alert(1)\"/><g class=\"b'\n}\n",
-			want:   ErrUnknownConstruct,
-		},
-	}
-
-	for name, tc := range cases {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			r := renderer(t, 0)
-			out := r.Render(context.Background(), Fence{Line: 1, Source: tc.source})
-			if !errors.Is(out.Err, tc.want) {
-				t.Fatalf("err = %v, want %v", out.Err, tc.want)
-			}
-			if out.SVG != "" {
-				t.Error("a refused diagram still carries SVG")
-			}
-		})
-	}
-}
-
-// Every feature above must survive the guard: a legitimate diagram refused is
-// worse than the pattern matching this replaced.
+// Catches a guard that refuses a diagram the window can draw.
 func TestTheGuardPassesEveryFeatureD2Draws(t *testing.T) {
 	t.Parallel()
 	for name, source := range corpus() {
@@ -273,98 +232,5 @@ func TestTheGuardPassesEveryFeatureD2Draws(t *testing.T) {
 				t.Fatalf("SVG starts with %q", out.SVG[:min(40, len(out.SVG))])
 			}
 		})
-	}
-}
-
-func TestGuardReadsAnHrefTheWayABrowserWould(t *testing.T) {
-	t.Parallel()
-	cases := map[string]struct {
-		svg  string
-		want error
-	}{
-		"an entity-encoded scheme":     {svg: `<svg><a href="&#106;avascript:alert(1)">x</a></svg>`, want: ErrUnsafeLink},
-		"a scheme split by a tab":      {svg: "<svg><a href=\"java\tscript:alert(1)\">x</a></svg>", want: ErrUnsafeLink},
-		"an uppercase scheme":          {svg: `<svg><a href="FILE:///etc/passwd">x</a></svg>`, want: ErrUnsafeLink},
-		"a single-quoted attribute":    {svg: `<svg><a xlink:href='data:text/html,x'>x</a></svg>`, want: ErrUnsafeLink},
-		"an angle bracket in the href": {svg: `<svg><a href="javascript:void(0)>x">label</a></svg>`, want: ErrUnsafeLink},
-		"a remote image":               {svg: `<svg><image href="//evil.example/x.png" /></svg>`, want: ErrRemoteImage},
-		"a use that leaves the page":   {svg: `<svg><use href="https://evil.example/x.svg#a" /></svg>`, want: ErrUnsafeLink},
-		"an inline image is fine":      {svg: `<svg><image href="data:image/png;base64,AAAA" /></svg>`},
-		"an https link is fine":        {svg: `<svg><a href="https://example.com">x</a></svg>`},
-		"a same-document use is fine":  {svg: `<svg><use href="#shape-1" /></svg>`},
-	}
-
-	for name, tc := range cases {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			if got := guard(tc.svg); !errors.Is(got, tc.want) {
-				t.Fatalf("guard() = %v, want %v", got, tc.want)
-			}
-		})
-	}
-}
-
-func TestGuardRefusesWhatIsNotOnTheLists(t *testing.T) {
-	t.Parallel()
-	cases := map[string]struct {
-		svg  string
-		want error
-	}{
-		"a script element":              {svg: `<svg><SCRIPT>alert(1)</SCRIPT></svg>`, want: ErrEmbeddedScript},
-		"an event handler":              {svg: `<svg><rect ONLOAD = "alert(1)" /></svg>`, want: ErrEmbeddedScript},
-		"a foreignObject":               {svg: `<svg><foreignObject><p>x</p></foreignObject></svg>`, want: ErrEmbeddedMarkup},
-		"an img":                        {svg: `<svg><img src="q" /></svg>`, want: ErrUnknownConstruct},
-		"an iframe":                     {svg: `<svg><iframe src="https://evil.example" /></svg>`, want: ErrUnknownConstruct},
-		"an embed":                      {svg: `<svg><embed src="https://evil.example" /></svg>`, want: ErrUnknownConstruct},
-		"an animation retargeting href": {svg: `<svg><animate attributeName="href" to="javascript:alert(1)" /></svg>`, want: ErrUnknownConstruct},
-		"an attribute nobody emits":     {svg: `<svg><rect ping="https://evil.example" /></svg>`, want: ErrUnknownConstruct},
-		"a document type declaration":   {svg: `<!DOCTYPE svg SYSTEM "x.dtd"><svg />`, want: ErrUnknownConstruct},
-		"an unclosed element":           {svg: `<svg><rect></svg>`, want: ErrMalformedSVG},
-		"an unquoted attribute value":   {svg: `<svg><rect width=4 /></svg>`, want: ErrMalformedSVG},
-		"prose that begins with on":     {svg: `<svg><text>only once = twice</text></svg>`},
-		"a data- attribute is inert":    {svg: `<svg><path data-mml-node="mi" d="M0,0" /></svg>`},
-		"a stylesheet in CDATA":         {svg: `<svg><style><![CDATA[.shape{fill:red}]]></style></svg>`},
-	}
-
-	for name, tc := range cases {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			if got := guard(tc.svg); !errors.Is(got, tc.want) {
-				t.Fatalf("guard() = %v, want %v", got, tc.want)
-			}
-		})
-	}
-}
-
-// If author text ever reached the stylesheet, an unescaped class value would be
-// a CSS injection as well as a markup one.
-func TestNoAuthorTextReachesTheStyleBlock(t *testing.T) {
-	t.Parallel()
-	const planted = "dredgeme"
-	svg := rendered(t, renderer(t, 0), "y: {class: "+planted+"}\n")
-	if !strings.Contains(svg, planted) {
-		t.Fatal("the class name never reached the output, so this proves nothing")
-	}
-
-	decoder := xml.NewDecoder(strings.NewReader(svg))
-	styling := false
-	for {
-		token, err := decoder.Token()
-		if errors.Is(err, io.EOF) {
-			return
-		}
-		if err != nil {
-			t.Fatalf("decode: %v", err)
-		}
-		switch token := token.(type) {
-		case xml.StartElement:
-			styling = token.Name.Local == "style"
-		case xml.EndElement:
-			styling = false
-		case xml.CharData:
-			if styling && strings.Contains(string(token), planted) {
-				t.Fatal("a class name reached the stylesheet")
-			}
-		}
 	}
 }

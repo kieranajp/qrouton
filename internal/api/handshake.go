@@ -277,18 +277,6 @@ func (i identified) NewStream(ctx context.Context, desc *grpc.StreamDesc, method
 	return i.conn.NewStream(metadata.AppendToOutgoingContext(ctx, ClientHeader, i.id()), desc, method, opts...)
 }
 
-func (w *workbenchService) CurrentSession(ctx context.Context, _ *qroutonv1.WorkbenchServiceCurrentSessionRequest) (*qroutonv1.WorkbenchServiceCurrentSessionResponse, error) {
-	resp := &qroutonv1.WorkbenchServiceCurrentSessionResponse{}
-	shown := w.core.Sessions.Current()
-	if slug, view := w.hub.target(ctx); view {
-		shown = w.core.Sessions.BySlug(slug)
-	}
-	if shown != nil {
-		resp.Root = []byte(shown.Root())
-	}
-	return resp, nil
-}
-
 func (w *workbenchService) CheckPlacement(context.Context, *qroutonv1.WorkbenchServiceCheckPlacementRequest) (*qroutonv1.WorkbenchServiceCheckPlacementResponse, error) {
 	w.core.Placement.CheckInBackground()
 	return &qroutonv1.WorkbenchServiceCheckPlacementResponse{}, nil

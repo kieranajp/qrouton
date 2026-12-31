@@ -40,8 +40,6 @@ const (
 	crustSuffix  = " crust"
 	nameSuffix   = " name"
 	detailSuffix = " detail"
-
-	passThroughClass = "qrouton-pass-through"
 )
 
 // d2 has no field for a class header's fill or for its dark code colours. The
@@ -49,7 +47,6 @@ const (
 const styleRule = `<style type="text/css">` +
 	`.d2-svg .class_header[fill="` + boxDetail + `"]{fill:` + raisedFill + `}` +
 	`.d2-svg .light-code{display:none}.d2-svg .dark-code{display:block}` +
-	`.d2-svg .` + passThroughClass + `{pointer-events:none}` +
 	`</style>`
 
 func addStyleRule(svg string) (string, error) {
@@ -103,7 +100,7 @@ func dress(drawn d2target.Shape, object *d2graph.Object, measure measurer) []d2t
 
 	case object.IsSequenceDiagramGroup():
 		flat(&drawn, style, groupFill, boxName)
-		// d2 multiplies a group into the page, which only darkens a dark one.
+		// d2 multiplies a group into the background, which only darkens a dark one.
 		drawn.Blend = false
 		// The label has to hide the lifeline that shows through the group.
 		drawn.LabelFill = groupLabelFill
@@ -316,9 +313,6 @@ func lift(drawn *d2target.Shape, object *d2graph.Object, detail string, measure 
 	name.Opacity, name.ZIndex, name.Level = drawn.Opacity, drawn.ZIndex, drawn.Level
 	name.LabelPosition = label.InsideMiddleCenter.String()
 	name.Text = drawn.Text
-	if drawn.Link != "" || drawn.Tooltip != "" {
-		name.Classes = []string{passThroughClass}
-	}
 
 	under := *name
 	under.ID = drawn.ID + detailSuffix

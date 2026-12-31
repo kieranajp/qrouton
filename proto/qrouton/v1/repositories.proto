@@ -2,8 +2,6 @@ syntax = "proto3";
 
 package qrouton.v1;
 
-import "google/protobuf/timestamp.proto";
-
 option go_package = "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1;qroutonv1";
 
 // RepositoryService answers the repositories the configured owners hold, and
@@ -19,9 +17,9 @@ service RepositoryService {
 message Repository {
   string name = 1;
   string org = 2;
-  string ssh_url = 3 [json_name = "ssh_url"];
-  string default_branch = 4 [json_name = "default_branch"];
-  google.protobuf.Timestamp pushed_at = 5 [json_name = "pushed_at"];
+  reserved 3, 5;
+  reserved "ssh_url", "pushed_at";
+  string default_branch = 4;
 }
 
 // RepositoryRefresh is one owner's place in a repository refresh.
@@ -40,19 +38,18 @@ message RepoPick {
   string base = 3;
 }
 
-// RepoSelection is a pick resolved against the cached list. Its keys are the
-// untagged Go field names the page has always read.
+// RepoSelection is a pick resolved against the cached list.
 message RepoSelection {
-  Repository repo = 1 [json_name = "Repo"];
-  string role = 2 [json_name = "Role"];
-  string base = 3 [json_name = "Base"];
+  Repository repo = 1;
+  string role = 2;
+  string base = 3;
 }
 
 // BranchList is a repository's branches, the default first. A failed listing
 // holds the default alone and says why in error.
 message BranchList {
   repeated string branches = 1;
-  string default_branch = 2 [json_name = "default"];
+  string default_branch = 2;
   string error = 3;
 }
 

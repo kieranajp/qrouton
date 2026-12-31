@@ -6,7 +6,6 @@ import "slices"
 
 // Catppuccin Macchiato, from https://github.com/catppuccin/catppuccin.
 const (
-	Base  = "#24273a"
 	Blue  = "#8aadf4"
 	Green = "#a6da95"
 	Peach = "#f5a97f"

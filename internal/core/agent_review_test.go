@@ -82,7 +82,7 @@ func TestAgentStateAResumedChildWorksAgain(t *testing.T) {
 	tracker.apply(at(2*time.Second, agentevent.HookPreToolUse, "resume-1"))
 	c := stateOf(t, tracker, id)
 	if c.State != agentStateWorking || c.Tool != "Bash" || !c.FinishedAt.IsZero() || c.Outcome != "" ||
-		c.Tokens != finished.Tokens || c.ToolCount <= finished.ToolCount {
+		c.Tokens != finished.Tokens {
 		t.Fatalf("resumed child = %+v (finished as %+v)", c, finished)
 	}
 	if live := tracker.snapshot().LiveTypes; len(live) != 1 || live[0] != "spike-a" {
@@ -229,24 +229,6 @@ func TestAgentStateALeadWaitingOnBackgroundChildrenIsNotDone(t *testing.T) {
 	}
 }
 
-// Thinking means between tool calls, which only a runner reporting its tool
-// calls can tell; the page reads that from the tree and the row summary.
-func TestTheTreeAndSummarySayWhetherTheRunnerReportsTools(t *testing.T) {
-	t.Parallel()
-	for provider, want := range map[string]bool{
-		agentProviderClaude: true, agentProviderCodex: false, agentProviderOpenCode: false, agentProviderAgy: false,
-	} {
-		tracker := newAgentActivity(time.Now)
-		tracker.begin(provider, 1)
-		if got := agentTree(tracker.snapshot(), "", "").Tools; got != want {
-			t.Errorf("%s tree tools = %v, want %v", provider, got, want)
-		}
-		if got := agentSummary(tracker.snapshot()).Tools; got != want {
-			t.Errorf("%s summary tools = %v, want %v", provider, got, want)
-		}
-	}
-}
-
 // The Overview names each lead's stage, and the workflow documents it wrote
 // inside the session, which it opens from the lead's row.
 func TestTheTreeNamesALeadsStageAndTheDocumentsItWrote(t *testing.T) {
@@ -315,10 +297,5 @@ func TestAgentStateATurnEndAbandonsACallThatNeverReturned(t *testing.T) {
 	root := stateOf(t, tracker, agentRootID)
 	if root.Tool != "" {
 		t.Fatalf("a late result reopened a call: %+v", root.Tool)
-	}
-	for _, call := range root.Tools {
-		if call.ID == "denied" && (call.Abandoned || !call.Closed) {
-			t.Fatalf("the late result was not recorded: %+v", call)
-		}
 	}
 }

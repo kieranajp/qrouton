@@ -35,7 +35,6 @@ func TaskNotifications(prompt string) []workbench.TaskNotification {
 		}
 		usage := tag(block, tagUsage, false)
 		n.Outcome.Tokens = int(number(usage, tagSubagentTokens, tagTotalTokens))
-		n.Outcome.ToolUses = int(number(usage, tagToolUses))
 		n.Outcome.DurationMs = number(usage, tagDurationMs)
 		if n.TaskID != "" && len(out) < ListLimit {
 			out = append(out, n)

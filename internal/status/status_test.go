@@ -163,8 +163,8 @@ func TestReadCopiesLegacyDigest(t *testing.T) {
 	}
 }
 
-// The slug is how the page addresses a session: its rail row, its window
-// surfaces and its documents are all keyed on it.
+// The slug is how a window addresses a session: its rail row, its tabs and its
+// documents are all keyed on it.
 func TestFieldsCarryTheSessionsSlug(t *testing.T) {
 	dir := sessionDir(t, t.TempDir(), session.Manifest{Slug: "extract-billing", Name: "Extract billing"})
 	if got := Read(dir).Slug; got != "extract-billing" {
@@ -172,24 +172,6 @@ func TestFieldsCarryTheSessionsSlug(t *testing.T) {
 	}
 	if got := Read(t.TempDir()).Slug; got != "" {
 		t.Fatalf("a directory with no manifest answered with slug %q", got)
-	}
-}
-
-// The page reads both off the chrome payload: without them it can name no
-// session and attach to no conversation.
-func TestTheSlugAndTerminalReachTheWire(t *testing.T) {
-	b, err := json.Marshal(Fields{Slug: "extract-billing", Terminal: "term-1"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var keyed map[string]any
-	if err := json.Unmarshal(b, &keyed); err != nil {
-		t.Fatal(err)
-	}
-	for key, want := range map[string]string{"slug": "extract-billing", "terminal": "term-1"} {
-		if keyed[key] != want {
-			t.Fatalf("%q marshalled as %v, want %q", key, keyed[key], want)
-		}
 	}
 }
 
@@ -316,13 +298,13 @@ func TestSessionsListsEverySessionUnderTheRoot(t *testing.T) {
 			t.Fatalf("row %#v claims a conversation; a file scan cannot know that", row)
 		}
 	}
-	if got := byslug["extract-billing"]; got.Name != "Extract billing" || got.Initials != "eb" || got.Mode != "RPI" {
+	if got := byslug["extract-billing"]; got.Name != "Extract billing" || got.Mode != "RPI" {
 		t.Fatalf("billing row = %#v", got)
 	}
 	if got := byslug["extract-billing"].Repos; len(got) != 1 || got[0].Name != "lifesum/api" {
 		t.Fatalf("billing row repositories = %#v, want the one its manifest names", got)
 	}
-	if got := byslug["flaky-suite"]; got.Name != "Flaky suite" || got.Initials != "fs" || got.Mode != "ASSISTANT" {
+	if got := byslug["flaky-suite"]; got.Name != "Flaky suite" || got.Mode != "ASSISTANT" {
 		t.Fatalf("flaky row = %#v", got)
 	}
 }
@@ -409,17 +391,6 @@ func TestSessionRowsWithoutRepositoriesCarryAnEmptyList(t *testing.T) {
 	}
 	if rows[0].Repos == nil {
 		t.Fatal("a session with no repositories carries a nil repository list")
-	}
-	b, err := json.Marshal(rows[0])
-	if err != nil {
-		t.Fatal(err)
-	}
-	var keyed map[string]json.RawMessage
-	if err := json.Unmarshal(b, &keyed); err != nil {
-		t.Fatal(err)
-	}
-	if got := string(keyed["repos"]); got != "[]" {
-		t.Fatalf("repos marshalled as %s, want []", got)
 	}
 }
 
@@ -520,20 +491,6 @@ func TestSessionsPutTheMostRecentlyShownFirst(t *testing.T) {
 	}
 }
 
-func TestInitialsSurviveShortAndPunctuatedNames(t *testing.T) {
-	for name, want := range map[string]string{
-		"Extract billing service": "eb",
-		"webhook":                 "we",
-		"a":                       "a",
-		"":                        "",
-		"lifesum-4f3a":            "l4",
-	} {
-		if got := initials(name); got != want {
-			t.Errorf("initials(%q) = %q, want %q", name, got, want)
-		}
-	}
-}
-
 func TestReposMeasuresEditingRepositoriesAndSkipsReferences(t *testing.T) {
 	root := t.TempDir()
 	m := session.Manifest{Slug: "webhook", Name: "webhook", Mode: session.ModeRPI,
@@ -590,35 +547,6 @@ func TestReposReportsNothingWithoutABaseBranch(t *testing.T) {
 	}
 }
 
-// A nil slice marshals as null, which the page's defaults do not defend against
-// — it reaches a .length, throws, and unwinds the render before the fields
-// registered after it ever run.
-func TestEmptySlicesMarshalAsArraysNotNull(t *testing.T) {
-	root := t.TempDir()
-	dir := sessionDir(t, root, session.Manifest{Slug: "bare", Mode: session.ModeAssistant})
-
-	fields := Read(dir)
-	fields.Repos = Repos(t.Context(), dir)
-
-	b, err := json.Marshal(fields)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var keyed map[string]json.RawMessage
-	if err := json.Unmarshal(b, &keyed); err != nil {
-		t.Fatal(err)
-	}
-	for _, key := range []string{"sessions", "documents", "repositoryDocuments", "repos", "todos"} {
-		if string(keyed[key]) == "null" {
-			t.Errorf("%q marshalled as null", key)
-		}
-	}
-	// The failure paths are the ones that reach for a bare nil.
-	if got := Repos(t.Context(), t.TempDir()); got == nil {
-		t.Error("Repos returned nil for a directory with no manifest")
-	}
-}
-
 func TestArtifactIDIsTheNumberedPrefixTheFilenameStates(t *testing.T) {
 	for path, want := range map[string]string{
 		"thoughts/shared/plans/P002-2026-08-29-pane-smoke-test.md": "P002",
@@ -638,7 +566,7 @@ func TestArtifactIDIsTheNumberedPrefixTheFilenameStates(t *testing.T) {
 }
 
 // Every producer starts from EmptyFields, so a slice added to Fields and left
-// out of it reaches the page as JSON null.
+// out of it is sent again as a change that is not one.
 func TestEmptyFieldsLeavesNoSliceNil(t *testing.T) {
 	noNilSlice(t, reflect.ValueOf(EmptyFields()), "EmptyFields()")
 	noNilSlice(t, reflect.ValueOf(Read(t.TempDir())), "Read()")

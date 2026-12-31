@@ -324,9 +324,6 @@ func TestSignInNeedsAShownSession(t *testing.T) {
 	if _, err := profiles.SignIn("claude", "work"); !errors.Is(err, ErrNoSessionShown) {
 		t.Fatalf("SignIn with no session on screen = %v, want %v", err, ErrNoSessionShown)
 	}
-	if view, _ := profiles.View(); view.SessionShown {
-		t.Fatal("the view says a session is shown when none is")
-	}
 
 	sessionDir(t, cfg.Root, "octopus")
 	if err := profiles.sessions.Show("octopus"); err != nil {
@@ -383,10 +380,10 @@ func TestViewWarnsOfACredentialInTheEnvironment(t *testing.T) {
 		t.Fatal(err)
 	}
 	claude, codex := view.Runners[0], view.Runners[1]
-	if !slices.Equal(claude.Credentials, []string{"ANTHROPIC_API_KEY"}) || !strings.Contains(claude.Warning, "ANTHROPIC_API_KEY") {
+	if !strings.Contains(claude.Warning, "ANTHROPIC_API_KEY") {
 		t.Fatalf("claude = %+v, want a warning naming ANTHROPIC_API_KEY", claude)
 	}
-	if len(codex.Credentials) != 0 || codex.Warning != "" {
+	if codex.Warning != "" {
 		t.Fatalf("codex = %+v, want no warning", codex)
 	}
 }

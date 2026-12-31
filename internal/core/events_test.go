@@ -63,7 +63,7 @@ func startTerm(term *Term, id string, cols, rows int) error {
 	return term.Drive(id, Size{Cols: cols, Rows: rows})
 }
 
-// attachTab is a page attaching to a tab at its size. The replay lands in r
+// attachTab is a window attaching to a tab at its size. The replay lands in r
 // under the tab's data event, as the old replay did.
 func attachTab(w *Windows, r *fakeClient, id string, cols, rows int) error {
 	deliver := func(out Output) bool {

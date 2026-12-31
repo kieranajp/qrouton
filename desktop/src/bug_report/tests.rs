@@ -22,7 +22,6 @@ pub(crate) fn preview(status: &str, message: &str, body: &str) -> v1::BugReportP
         title: "Reload leaves a closed tab on screen".into(),
         body: body.into(),
         destination: "kieranajp/qrouton".into(),
-        review_label: "Review bug report".into(),
         create_label: "Create issue".into(),
         cancel_label: "Cancel".into(),
         close_label: "Close".into(),

@@ -48,7 +48,7 @@ type terminalContent struct {
 }
 
 // documentContent holds a rendered tab's measurements. viewport is nil for a
-// format the page cannot map back to source lines.
+// format the window cannot map back to source lines.
 type documentContent struct {
 	viewport      *workbench.DocumentViewport
 	viewportEpoch uint64
@@ -482,43 +482,44 @@ func (r *registry) stopAll() {
 	stopping.Wait()
 }
 
-// announce tells every page what one session has open. The payload names that
-// session, and a page draws only the tab strip of the one it is showing.
+// announce tells every client what one session has open. The event names that
+// session, and a window draws only the tab strip of the one it is showing.
 func (r *registry) announce(owner *SessionState) {
 	// A slower announcement must not put an already closed tab back in
-	// the hub's cache. Leave mu free for a page reading its contents.
+	// the hub's cache. Leave mu free for a client reading a tab.
 	r.announceMu.Lock()
 	defer r.announceMu.Unlock()
 	r.events.WindowsOpened(r.surfaces(owner))
 }
 
-type drawnWindow struct {
-	ID          string                   `json:"id"`
-	Label       string                   `json:"label"`
-	Badge       string                   `json:"badge,omitempty"`
-	Icon        workbench.WindowIcon     `json:"icon,omitempty"`
-	Kind        string                   `json:"kind"`
-	Status      string                   `json:"status,omitempty"`
-	Pinned      bool                     `json:"pinned,omitempty"`
-	ExitCode    *int32                   `json:"exitCode,omitempty"`
-	Stopped     bool                     `json:"stopped"`
-	CommandName string                   `json:"commandName"`
-	Source      string                   `json:"source"`
-	Format      workbench.DocumentFormat `json:"format"`
-	Deck        bool                     `json:"deck"`
+// DrawnWindow is one open tab as a window draws it.
+type DrawnWindow struct {
+	ID          string
+	Label       string
+	Badge       string
+	Icon        workbench.WindowIcon
+	Kind        string
+	Status      string
+	Pinned      bool
+	ExitCode    *int32
+	Stopped     bool
+	CommandName string
+	Source      string
+	Format      workbench.DocumentFormat
+	Deck        bool
 
 	// Artifact colours the badge. Kind is the window's own, terminal or
 	// document, which says nothing about which artifact a document holds.
-	Artifact string `json:"artifact,omitempty"`
+	Artifact string
 }
 
 // Surfaces names one session's open tabs in tab order.
 type Surfaces struct {
-	Session  string        `json:"session"`
-	Selected string        `json:"selected"`
-	Tabs     []drawnWindow `json:"tabs"`
+	Session  string
+	Selected string
+	Tabs     []DrawnWindow
 	// Choice orders deliberate selections, so a client can tell a new one from its own.
-	Choice uint64 `json:"-"`
+	Choice uint64
 }
 
 func (r *registry) surfacesBySlug(slug string) Surfaces {
@@ -529,9 +530,9 @@ func (r *registry) surfaces(owner *SessionState) Surfaces {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	live := r.ordered(owner)
-	out := Surfaces{Session: owner.Slug(), Selected: r.selected[owner].id, Choice: r.selected[owner].choice, Tabs: []drawnWindow{}}
+	out := Surfaces{Session: owner.Slug(), Selected: r.selected[owner].id, Choice: r.selected[owner].choice, Tabs: []DrawnWindow{}}
 	for _, window := range live {
-		drawn := drawnWindow{
+		drawn := DrawnWindow{
 			ID: fmt.Sprintf(windowIDFormat, window.seq), Label: window.opts.Label,
 			Badge: window.opts.Badge, Icon: window.opts.Icon, Kind: string(window.opts.Kind), Status: tabStatus(window),
 			Pinned: pinned(window),

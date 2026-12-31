@@ -328,7 +328,7 @@ func TestPacingCreditsAClientThatNeverAcksAsItIsSent(t *testing.T) {
 	}
 }
 
-// Catches a reload whose new page inherits the old one's debt, a late ack that
+// Catches a reload whose new window inherits the old one's debt, a late ack that
 // frees more than the new feed has in flight, and a takeover that resets either.
 func TestPacingStartsAfreshOnEachAttachAndSurvivesATakeover(t *testing.T) {
 	h, r, d := paced(t)
@@ -339,7 +339,7 @@ func TestPacingStartsAfreshOnEachAttachAndSurvivesATakeover(t *testing.T) {
 	r.attach(d.sub, true)
 	f := d.sub.attached[reelID]
 	if f == old || old.ask.Stop() || f.behind || f.unacked != core.WindowScrollback {
-		t.Fatalf("the new page starts with %d in flight, behind %v", f.unacked, f.behind)
+		t.Fatalf("the new window starts with %d in flight, behind %v", f.unacked, f.behind)
 	}
 	ackTo(t, h, d.sub.client, late)
 	if f.unacked != core.WindowScrollback {
@@ -413,7 +413,7 @@ func TestPacingAnswersAcksThatNameNothingCurrent(t *testing.T) {
 		t.Fatalf("ack past what was sent = %v", err)
 	}
 	if err := ack("previous", 0); err != ErrLifetime {
-		t.Fatalf("ack from another daemon's page = %v", err)
+		t.Fatalf("ack from another daemon's window = %v", err)
 	}
 	if _, err := s.Detach(ctx, &qroutonv1.DetachRequest{TerminalId: tab, Lifetime: life}); err != nil {
 		t.Fatal(err)
@@ -461,7 +461,7 @@ func TestPacingAsksAgainWhenCatchingUpReachesTheEventLimit(t *testing.T) {
 }
 
 // Catches a stall only the five-second ask would end, for writes of any size
-// and a page that draws at any moment. No time passes, so no such ask comes.
+// and a window that draws at any moment. No time passes, so no such ask comes.
 func TestPacingNeverNeedsTheFiveSecondAsk(t *testing.T) {
 	t.Parallel()
 	for _, largest := range []int{16, 600, 1200, 32 << 10} {

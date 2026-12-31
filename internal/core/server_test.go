@@ -534,7 +534,7 @@ func TestDispatchRefusesEachOperationWithItsOwnSentinel(t *testing.T) {
 	}
 }
 
-func TestOpOpenRunsATerminalsCommandWithoutAMountedPage(t *testing.T) {
+func TestOpOpenRunsATerminalsCommandWithNoWindowAttached(t *testing.T) {
 	t.Parallel()
 	windows, _ := testWindows(t)
 	dir := t.TempDir()

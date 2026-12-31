@@ -12,7 +12,7 @@ import (
 )
 
 // Catches a replay and the live output after it overlapping or leaving a gap
-// when pages attach while the stream is being published to.
+// when windows attach while the stream is being published to.
 func TestAttachDuringAFloodReplaysUpToExactlyWhereLiveOutputResumes(t *testing.T) {
 	t.Parallel()
 	const ringLimit = 4096
@@ -90,7 +90,7 @@ func TestAttachDuringAFloodReplaysUpToExactlyWhereLiveOutputResumes(t *testing.T
 	}
 }
 
-// flooded is one kind of terminal flooding output, attachable the way a page is.
+// flooded is one kind of terminal flooding output, attachable the way a window is.
 type flooded struct {
 	attach func(size *Size, from *uint64, deliver Deliver) error
 	live   func() []Output
@@ -229,7 +229,7 @@ func TestAttachToAFloodingTerminalOfEitherKindContinuesWithoutGapOrDuplicate(t *
 }
 
 // Catches a resume from bytes a tab has dropped, or from beyond what it has
-// written, being served as though it continued the page's stream.
+// written, being served as though it continued the window's stream.
 func TestAttachFromAnOffsetTheTabNoLongerHoldsReplaysItsWholeRingWithReset(t *testing.T) {
 	t.Parallel()
 	w, _ := testWindows(t)
@@ -322,7 +322,7 @@ func TestAttachWithoutASizeLeavesThePTYAsItWas(t *testing.T) {
 	})
 }
 
-// Catches a reloaded page drawing a blank conversation because a second attach
+// Catches a second window drawing a blank conversation because a second attach
 // delivered nothing the agent had already said.
 func TestASecondAttachOnALiveConversationReplaysItsEarlierOutput(t *testing.T) {
 	t.Parallel()
@@ -360,7 +360,7 @@ func TestASecondAttachOnALiveConversationReplaysItsEarlierOutput(t *testing.T) {
 	}
 }
 
-// Catches a reloaded page finding a dead conversation still marked running,
+// Catches a second window finding a dead conversation still marked running,
 // which it would wait on for output that never comes.
 func TestAReplayOfAFinishedConversationCarriesItsExitCode(t *testing.T) {
 	t.Parallel()

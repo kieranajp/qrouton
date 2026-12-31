@@ -11,9 +11,6 @@ service WorkbenchService {
   // every other call. Subscribe within the grace period and reuse that id to
   // reconnect. A new stream replaces the old one. After expiry, repeat Hello.
   rpc Hello(HelloRequest) returns (HelloResponse);
-  // CurrentSession names the root of the session on screen, or none. A window from
-  // release 0.21.0 calls it as it opens, and exits if the call fails.
-  rpc CurrentSession(WorkbenchServiceCurrentSessionRequest) returns (WorkbenchServiceCurrentSessionResponse);
   // CheckPlacement looks for misplaced thoughts folders in the background.
   rpc CheckPlacement(WorkbenchServiceCheckPlacementRequest) returns (WorkbenchServiceCheckPlacementResponse);
 }
@@ -37,12 +34,6 @@ message HelloResponse {
   uint32 grace_seconds = 5;
   // Live desktop streams, excluding disconnected clients in grace.
   uint32 window_count = 6;
-}
-
-message WorkbenchServiceCurrentSessionRequest {}
-
-message WorkbenchServiceCurrentSessionResponse {
-  bytes root = 1;
 }
 
 message WorkbenchServiceCheckPlacementRequest {}

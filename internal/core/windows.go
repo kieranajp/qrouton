@@ -10,7 +10,7 @@ import (
 	"github.com/kieranajp/qrouton/internal/workbench"
 )
 
-// Windows is the service the agent's window tools and the session's page both
+// Windows is the service the agent's window tools and the user's windows both
 // reach a tab through: the registry of open tabs, plus the document poll, the
 // terminal processes and the diagram worker, each owning what only it touches.
 type Windows struct {
@@ -39,7 +39,7 @@ func newWindows(events Events, sessions *Sessions) *Windows {
 }
 
 // OpenShell opens another terminal in the session's right pane and returns its
-// id, so the page can select the tab the user just asked for.
+// id, so the window can select the tab the user just asked for.
 func (w *Windows) OpenShell(slug string) (string, error) {
 	owner := w.sessions.BySlug(slug)
 	if owner == nil {
@@ -141,7 +141,7 @@ func (w *Windows) rendered(id string) bool {
 	return rendered
 }
 
-// focusLine points a rendered document at a line and pushes it, so its page
+// focusLine points a rendered document at a line and pushes it, so its reader
 // scrolls there. An editor tab has no line to move to.
 func (w *Windows) focusLine(id string, line int) error {
 	w.documents.publish.Lock()
@@ -249,7 +249,7 @@ func (w *Windows) Write(id string, data []byte) error { return w.terminals.write
 
 func (w *Windows) Resize(id string, cols, rows int) error { return w.terminals.resize(id, cols, rows) }
 
-// Content is a document window's text, fetched by its page on load.
+// Content is a document tab's text, fetched as a reader opens it.
 func (w *Windows) Content(id string) (Document, error) { return w.documents.content(id) }
 
 // RenderDiagrams names every d2 fence in a document window, carrying the SVG of
@@ -284,7 +284,7 @@ func (w *Windows) Close(id string) error {
 	return nil
 }
 
-// Surfaces answers a session's page on load: the event only fires on a change,
+// Surfaces answers a window as it shows a session: the event only fires on a change,
 // and the Overview tab opens before anything is subscribed.
 func (w *Windows) Surfaces(slug string) Surfaces { return w.surfacesBySlug(slug) }
 

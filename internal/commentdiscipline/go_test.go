@@ -175,7 +175,7 @@ func testPolicy() Policy {
 		SchemaVersion:    1,
 		MaxCommentRun:    4,
 		NarrationPhrases: []string{"turns out", "we used to"},
-		PathExtensions:   []string{"go", "js", "svelte", "css", "md"},
+		PathExtensions:   []string{"go", "md"},
 	}
 }
 

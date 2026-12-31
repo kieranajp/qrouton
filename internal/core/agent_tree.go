@@ -44,28 +44,21 @@ func agentTree(snapshot agentActivitySnapshot, fallback, root string) status.Age
 	}
 	tree := status.AgentTree{
 		Provider: provider, ProviderLabel: launch.RunnerLabel(provider),
-		Coverage: coverageNote(provider, caps), Tools: caps.Tools,
-		Nodes: []status.AgentNode{},
+		Coverage: coverageNote(provider, caps),
+		Nodes:    []status.AgentNode{},
 	}
 	for _, record := range snapshot.Records {
 		node := status.AgentNode{
 			ID: record.ID, Run: record.RunID, Parent: record.ParentID, Root: record.Root,
-			Placed: record.ParentKnown, Type: record.Type, Stage: status.StageOf(record.Type),
+			Type: record.Type, Stage: status.StageOf(record.Type),
 			Description: record.Description, TaskName: record.TaskName,
 			State: record.State, Reason: record.Reason, Tool: record.Tool, Target: record.Target,
 			Started: record.StartedAt, Finished: record.FinishedAt,
-			ToolCount: record.ToolCount, Tokens: record.Tokens, LastMessage: record.LastMessage,
+			Tokens: record.Tokens, LastMessage: record.LastMessage,
 			Files: append([]string{}, record.Files...), Documents: writtenDocuments(root, record.Files),
-			Tools: make([]status.AgentToolEvent, 0, len(record.Tools)),
 		}
 		if node.Root {
 			node.Parent = ""
-		}
-		for _, call := range record.Tools {
-			node.Tools = append(node.Tools, status.AgentToolEvent{
-				Tool: call.Tool, Target: call.Target, Start: call.Start, End: call.End, Failed: call.Failed,
-				Abandoned: call.Abandoned,
-			})
 		}
 		tree.Nodes = append(tree.Nodes, node)
 	}

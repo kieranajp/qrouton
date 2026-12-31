@@ -336,8 +336,8 @@ func TestUpgradeReposMaterialisesAPrunedCheckoutStraightOntoTheBranch(t *testing
 }
 
 // A take-up reports the same two steps an addition does: the fetch is real, and so
-// is the branch. Nothing draws them yet, and an overlay that grows a progress rail
-// must not have to special-case one of the two ways a repo becomes editable.
+// is the branch. A window must not have to special-case one of the two ways a repo
+// becomes editable.
 func TestUpgradeReposReportsItsFetchAndItsWorktree(t *testing.T) {
 	t.Parallel()
 	cfg, dir, _ := referenceSession(t, "watched")

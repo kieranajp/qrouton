@@ -73,12 +73,8 @@ func TestFirstRunSaveWithAnUnchangedRootPersistsBothAnswersAndDropsTheGate(t *te
 	stubs := &firstRunStubs{}
 	f := newFirstRun(cfg, func() { touched <- struct{}{} }, stubs.relaunch, stubs.quit, nil)
 
-	result, err := f.Save(&qroutonv1.FirstRunInput{Orgs: []string{" acme ", "acme", "", "second-org"}, Root: root})
-	if err != nil {
+	if err := f.Save(&qroutonv1.FirstRunInput{Orgs: []string{" acme ", "acme", "", "second-org"}, Root: root}); err != nil {
 		t.Fatal(err)
-	}
-	if result.Relaunching {
-		t.Fatal("an unchanged root relaunched the workbench")
 	}
 	if stubs.relaunches != 0 || stubs.quits != 0 {
 		t.Fatalf("relaunched %d times and quit %d times for an unchanged root", stubs.relaunches, stubs.quits)
@@ -98,7 +94,7 @@ func TestFirstRunSaveWithAnUnchangedRootPersistsBothAnswersAndDropsTheGate(t *te
 	select {
 	case <-touched:
 	default:
-		t.Fatal("the chrome poller was not woken, so the overlay stays up for a tick")
+		t.Fatal("the chrome poller was not woken, so the welcome screens stay up for a tick")
 	}
 }
 
@@ -111,7 +107,7 @@ func TestFirstRunSaveStoresTheRootWithoutSurroundingSpace(t *testing.T) {
 	stubs := &firstRunStubs{}
 	f := newFirstRun(cfg, func() {}, stubs.relaunch, stubs.quit, nil)
 
-	if _, err := f.Save(&qroutonv1.FirstRunInput{Orgs: []string{"acme"}, Root: "  " + root + "  "}); err != nil {
+	if err := f.Save(&qroutonv1.FirstRunInput{Orgs: []string{"acme"}, Root: "  " + root + "  "}); err != nil {
 		t.Fatal(err)
 	}
 	if saved := savedConfig(t); saved.Root != root {
@@ -131,12 +127,8 @@ func TestFirstRunSaveWithAChangedRootRelaunchesThenQuits(t *testing.T) {
 	f := newFirstRun(cfg, func() {}, stubs.relaunch, stubs.quit, nil)
 
 	next := filepath.Join(t.TempDir(), "elsewhere")
-	result, err := f.Save(&qroutonv1.FirstRunInput{Orgs: []string{"acme"}, Root: next})
-	if err != nil {
+	if err := f.Save(&qroutonv1.FirstRunInput{Orgs: []string{"acme"}, Root: next}); err != nil {
 		t.Fatal(err)
-	}
-	if !result.Relaunching {
-		t.Fatal("a changed root did not report the relaunch")
 	}
 	if want := []string{"relaunch", "quit"}; !reflect.DeepEqual(stubs.order, want) {
 		t.Fatalf("ran %v, want %v", stubs.order, want)
@@ -156,7 +148,7 @@ func TestFirstRunConfigLoadsAndRoutesSessionsToTheDerivedDefaultRoot(t *testing.
 	stubs := &firstRunStubs{}
 	f := newFirstRun(&config.Config{Root: t.TempDir()}, func() {}, stubs.relaunch, stubs.quit, nil)
 	next := filepath.Join(t.TempDir(), "elsewhere")
-	if _, err := f.Save(&qroutonv1.FirstRunInput{Orgs: []string{"acme"}, Root: next}); err != nil {
+	if err := f.Save(&qroutonv1.FirstRunInput{Orgs: []string{"acme"}, Root: next}); err != nil {
 		t.Fatal(err)
 	}
 	if raw, _ := os.ReadFile(config.Path()); strings.Contains(string(raw), "thoughts") {
@@ -198,7 +190,7 @@ func TestChangedRootHoldsTheConfigWriterUntilTheSuccessorIsReady(t *testing.T) {
 		return nil
 	}, func() {}, nil)
 	go func() {
-		_, err := f.Save(&qroutonv1.FirstRunInput{Orgs: []string{"first"}, Root: newRoot})
+		err := f.Save(&qroutonv1.FirstRunInput{Orgs: []string{"first"}, Root: newRoot})
 		firstDone <- err
 	}()
 	<-relaunchEntered
@@ -248,7 +240,7 @@ func TestFirstRunSaveKeepsTheGateUpWhenTheRelaunchFails(t *testing.T) {
 	stubs := &firstRunStubs{fail: errors.New("workbench never answered")}
 	f := newFirstRun(cfg, func() {}, stubs.relaunch, stubs.quit, nil)
 
-	_, err := f.Save(&qroutonv1.FirstRunInput{Orgs: []string{"acme"}, Root: filepath.Join(t.TempDir(), "elsewhere")})
+	err := f.Save(&qroutonv1.FirstRunInput{Orgs: []string{"acme"}, Root: filepath.Join(t.TempDir(), "elsewhere")})
 	if err == nil {
 		t.Fatal("Save reported success for a relaunch that failed")
 	}
@@ -287,7 +279,7 @@ func TestFirstRunSaveRefusesAnUnusableRootAndTouchesNothing(t *testing.T) {
 		{Orgs: owned, Root: "   "},
 		{Orgs: owned, Root: filepath.Join(blocked, "sub")},
 	} {
-		if _, err := f.Save(in); err == nil {
+		if err := f.Save(in); err == nil {
 			t.Fatalf("Save accepted %q as a sessions root", in.Root)
 		}
 	}
@@ -310,7 +302,7 @@ func TestFirstRunSaveRefusesBlankOwnerEntriesAndTouchesNothing(t *testing.T) {
 
 	root := filepath.Join(t.TempDir(), "sessions")
 	for _, orgs := range [][]string{{"", "   "}} {
-		_, err := f.Save(&qroutonv1.FirstRunInput{Orgs: orgs, Root: root})
+		err := f.Save(&qroutonv1.FirstRunInput{Orgs: orgs, Root: root})
 		if !errors.Is(err, ErrNoOwners) {
 			t.Fatalf("Save(%q) error = %v, want ErrNoOwners", orgs, err)
 		}
@@ -432,7 +424,7 @@ func TestFirstRunStoresTheThoughtsFolderOnlyWhenItDiffersFromTheDerivedOne(t *te
 	for _, answer := range []string{"", "  ", filepath.Join(root, "thoughts"), filepath.Join(root, "thoughts") + "/"} {
 		t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 		f := newFirstRun(&config.Config{Root: root}, func() {}, nil, nil, nil)
-		if _, err := f.Save(&qroutonv1.FirstRunInput{Orgs: []string{"acme"}, Root: root, Thoughts: answer}); err != nil {
+		if err := f.Save(&qroutonv1.FirstRunInput{Orgs: []string{"acme"}, Root: root, Thoughts: answer}); err != nil {
 			t.Fatal(err)
 		}
 		if raw, _ := os.ReadFile(config.Path()); strings.Contains(string(raw), "thoughts") {
@@ -444,7 +436,7 @@ func TestFirstRunStoresTheThoughtsFolderOnlyWhenItDiffersFromTheDerivedOne(t *te
 	cfg := &config.Config{Root: root}
 	var reconfigured []config.ThoughtsRoot
 	f := newFirstRun(cfg, func() {}, nil, nil, func(c *config.Config) error { reconfigured = c.ThoughtsRoots(); return nil })
-	if _, err := f.Save(&qroutonv1.FirstRunInput{Orgs: []string{"acme"}, Root: root, Thoughts: " ~/Vault "}); err != nil {
+	if err := f.Save(&qroutonv1.FirstRunInput{Orgs: []string{"acme"}, Root: root, Thoughts: " ~/Vault "}); err != nil {
 		t.Fatal(err)
 	}
 	if saved := savedConfig(t); saved.Thoughts.Default != "~/Vault" {
@@ -466,7 +458,7 @@ func TestFirstRunRefusesAThoughtsFolderHoldingTheRootAndWritesNothing(t *testing
 	cfg := &config.Config{Root: root}
 	f := newFirstRun(cfg, func() {}, nil, nil, nil)
 
-	_, err := f.Save(&qroutonv1.FirstRunInput{Orgs: []string{"acme"}, Root: root, Thoughts: parent})
+	err := f.Save(&qroutonv1.FirstRunInput{Orgs: []string{"acme"}, Root: root, Thoughts: parent})
 	if !errors.Is(err, config.ErrThoughtsHoldsRoot) || !strings.HasPrefix(err.Error(), "thoughts: ") {
 		t.Fatalf("Save = %v, want a thoughts field refusal", err)
 	}
@@ -482,12 +474,8 @@ func TestFirstRunSaveUnderOverridesWritesTheFileAsTypedAndKeepsTheOverridesLive(
 	_, cfg, override := overriddenSettings(t)
 	f := newFirstRun(cfg, func() {}, nil, nil, nil)
 
-	result, err := f.Save(&qroutonv1.FirstRunInput{Orgs: []string{"acme", "typed-org"}, Root: "~/work"})
-	if err != nil {
+	if err := f.Save(&qroutonv1.FirstRunInput{Orgs: []string{"acme", "typed-org"}, Root: "~/work"}); err != nil {
 		t.Fatal(err)
-	}
-	if result.Relaunching {
-		t.Fatal("an unchanged root relaunched under QROUTON_ROOT")
 	}
 	onDisk := savedConfig(t)
 	if onDisk.Root != "~/work" || onDisk.Thoughts.Roots[0].Path != "~/shared" || !onDisk.Welcomed {
@@ -522,7 +510,7 @@ func TestFirstRunSaveUnderOverridesRefusesAThoughtsFolderHoldingTheOverrideRoot(
 	before := cfg.Snapshot()
 	f := newFirstRun(cfg, func() {}, nil, nil, nil)
 
-	_, err = f.Save(&qroutonv1.FirstRunInput{Orgs: []string{"acme"}, Root: fileRoot, Thoughts: vault})
+	err = f.Save(&qroutonv1.FirstRunInput{Orgs: []string{"acme"}, Root: fileRoot, Thoughts: vault})
 	if !errors.Is(err, config.ErrThoughtsHoldsRoot) || !strings.HasPrefix(err.Error(), "thoughts: ") {
 		t.Fatalf("Save = %v, want a thoughts field refusal", err)
 	}
@@ -560,8 +548,8 @@ func TestFirstRunThatMovesTheThoughtsFolderReindexesSoASessionSearchesTheNewOne(
 		t.Fatal(err)
 	}
 	f := newFirstRun(cfg, func() {}, nil, nil, ReconfigureVault(set))
-	if res, err := f.Save(&qroutonv1.FirstRunInput{Orgs: []string{"acme"}, Root: root, Thoughts: moved}); err != nil || res.Relaunching {
-		t.Fatalf("Save = %+v, %v", res, err)
+	if err := f.Save(&qroutonv1.FirstRunInput{Orgs: []string{"acme"}, Root: root, Thoughts: moved}); err != nil {
+		t.Fatal(err)
 	}
 
 	sessionDir := t.TempDir()
@@ -666,7 +654,7 @@ func TestSetupAndSettingsCanSaveWithoutGitHubOwners(t *testing.T) {
 	t.Setenv("QROUTON_ROOT", "")
 	cfg := &config.Config{Root: t.TempDir()}
 	f := newFirstRun(cfg, func() {}, nil, nil, nil)
-	if _, err := f.Save(&qroutonv1.FirstRunInput{Root: cfg.Root}); err != nil {
+	if err := f.Save(&qroutonv1.FirstRunInput{Root: cfg.Root}); err != nil {
 		t.Fatal(err)
 	}
 	s := testSettings(t, cfg, nil, nil, nil)

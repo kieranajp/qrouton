@@ -8,19 +8,15 @@ import (
 	"github.com/kieranajp/qrouton/internal/session"
 )
 
-// The events the overlay listens to. Their domain originals carry an error and
-// no tags, so neither is emittable as written: an error marshals to {} and an
-// untagged field reaches the page under its Go name.
-
 // RefreshEvent is one owner's place in a repository refresh. Every event carries
 // the generation it belongs to, because events broadcast process-wide and a
 // superseded refresh's events are still in flight.
 type RefreshEvent struct {
-	Generation int           `json:"generation"`
-	Owner      string        `json:"owner"`
-	State      string        `json:"state"`
-	Repos      []github.Repo `json:"repos,omitempty"`
-	Error      string        `json:"error,omitempty"`
+	Generation int
+	Owner      string
+	State      string
+	Repos      []github.Repo
+	Error      string
 }
 
 func newRefreshEvent(generation int, msg github.RefreshMsg) RefreshEvent {
@@ -34,16 +30,16 @@ func newRefreshEvent(generation int, msg github.RefreshMsg) RefreshEvent {
 }
 
 // ProgressEvent is one step of one session's assembly, named by the slug it
-// belongs to so a page ignores another session's.
+// belongs to so a window ignores another session's.
 type ProgressEvent struct {
-	Session string `json:"session"`
-	Step    string `json:"step"`
-	Status  string `json:"status"`
-	Repo    string `json:"repo,omitempty"`
-	Role    string `json:"role,omitempty"`
-	Phase   string `json:"phase,omitempty"`
-	Percent int    `json:"percent"`
-	Error   string `json:"error,omitempty"`
+	Session string
+	Step    string
+	Status  string
+	Repo    string
+	Role    string
+	Phase   string
+	Percent int
+	Error   string
 }
 
 func newProgressEvent(slug string, p session.Progress) ProgressEvent {

@@ -28,7 +28,7 @@ import (
 
 type SessionState struct {
 	// terminal addresses the conversation PTY rather than the session, because
-	// the page attaches its stream before the supervisor is running.
+	// a window can attach to it before the supervisor is running.
 	terminal     string
 	agents       *agentActivity
 	provider     string
@@ -122,7 +122,7 @@ func (s *SessionState) PendingPicker() *workbench.PickerRequest {
 }
 
 // ClearPickerIf clears the pending request only if it is the one id names, so
-// an answer never takes a request that arrived after its overlay opened.
+// an answer never takes a request that arrived after its picker opened.
 func (s *SessionState) ClearPickerIf(id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -148,8 +148,8 @@ func (s *SessionState) Root() string {
 }
 
 // alive is whether the session still has a supervisor behind it. A session
-// between add and the page's first start has no PTY yet and counts as alive:
-// the page needs its terminal id to make that call.
+// between add and a window's first start has no PTY yet and counts as alive:
+// the window needs its terminal id to make that call.
 func (s *SessionState) alive() bool {
 	if s == nil {
 		return false
@@ -208,7 +208,7 @@ func (s *SessionState) exitCode() (*int, error) {
 }
 
 // startIdle starts the supervisor at size unless one already runs, and never
-// resizes a PTY a page may have sized first.
+// resizes a PTY a window may have sized first.
 func (s *SessionState) startIdle(events Events, exited func(*SessionState, int), size Size) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -274,7 +274,7 @@ func (s *SessionState) recordExit(code int) {
 	RecordAgentExit(s.Root(), s.provider, code, last)
 }
 
-// terminalReplies matches writes xterm.js makes on its own: focus and mouse
+// terminalReplies matches what a terminal writes on its own: focus and mouse
 // reports, and answers to the runner's status, attribute, window and colour queries.
 var terminalReplies = regexp.MustCompile(`^(?:\x1b\[[IO]|\x1b\[<\d+;\d+;\d+[Mm]|\x1b\[M...|\x1b\[\??\d+;\d+R|\x1b\[\d*n|\x1b\[[?>][\d;]*c|\x1b\[\??[\d;]*\$y|\x1b\[[\d;]*t|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1bP[^\x1b]*\x1b\\)+$`)
 
@@ -374,7 +374,7 @@ type Sessions struct {
 	// retiring refuses new processes while a successor daemon comes up.
 	retiring  atomic.Bool
 	reopening reopening
-	// touched wakes the chrome poller, so a switch reaches the page at once
+	// touched wakes the chrome poller, so a switch reaches the window at once
 	// rather than on the next tick.
 	touched chan struct{}
 
@@ -788,7 +788,7 @@ func (s *Sessions) Reveal(client FileClient, slug string) error {
 }
 
 // RevealPath shows one directory inside a session in the file manager. The path
-// is the page's, so it is refused unless it resolves inside the session it names.
+// is the client's, so it is refused unless it resolves inside the session it names.
 func (s *Sessions) RevealPath(client FileClient, slug, path string) error {
 	root := s.boot.root(slug)
 	if root == "" {
@@ -801,7 +801,7 @@ func (s *Sessions) RevealPath(client FileClient, slug, path string) error {
 }
 
 // CopyAsset puts one of a gallery's assets on the clipboard: an image as a
-// picture, a video as a file. The page's path is refused unless it resolves
+// picture, a video as a file. The client's path is refused unless it resolves
 // inside the session, and the resolved target decides the kind.
 func (s *Sessions) CopyAsset(client FileClient, slug, path string) error {
 	root := s.boot.root(slug)
@@ -859,8 +859,8 @@ func (s *Sessions) Cleanup(slug string) error {
 	return nil
 }
 
-// start brings up a session about to be shown, and only one: a terminal under
-// display:none has no layout box, so its PTY would size from the page's defaults.
+// start brings up a session about to be shown, and only one, because a window
+// gives a size only to the terminal it draws.
 func (s *Sessions) start(root, runnerID, profileID string, resume bool) (*SessionState, error) {
 	if s.retiring.Load() {
 		return nil, ErrShuttingDown
@@ -910,8 +910,8 @@ func (s *Sessions) start(root, runnerID, profileID string, resume bool) (*Sessio
 	return state, nil
 }
 
-// Adopt puts a freshly assembled session on screen. The overlay has no PTY to
-// hand over, so the session boots itself here with nothing to resume.
+// Adopt puts a freshly assembled session on screen. The New session draft has no PTY
+// to hand over, so the session boots itself here with nothing to resume.
 func (s *Sessions) Adopt(root, runnerID, profileID string) error {
 	return s.adopt(root, runnerID, profileID, false, nil)
 }
@@ -1205,7 +1205,7 @@ func (s *Sessions) changed(set *map[string]struct{}, root string) {
 }
 
 // QueuePicker records an agent escalation on the session it names and raises
-// nothing. The overlay opens when the user next arrives there, so a request they
+// nothing. The picker opens when the user next arrives there, so a request they
 // never arrive at expires unseen rather than taking the screen.
 func (s *Sessions) QueuePicker(req workbench.PickerRequest) error {
 	slug := slugFor(req.SessionRoot)

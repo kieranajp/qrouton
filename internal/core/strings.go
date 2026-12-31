@@ -126,7 +126,7 @@ const (
 const (
 	socketNetwork = "unix"
 
-	// An agent's terminal starts at this size when no page has measured it yet.
+	// An agent's terminal starts at this size when no window has measured it yet.
 	unmountedCols = 80
 	unmountedRows = 24
 )
@@ -218,7 +218,6 @@ const (
 )
 
 const (
-	placementLeavingNote  = "Moving a session out of a shared folder stops sharing it. Your sync tool will usually delete the folder on your teammates' machines, but versioned copies may remain."
 	placementRelaunchNote = "A saved change to your folders is waiting for a relaunch, so this check uses the routing sessions are created with today."
 
 	noOwnersError = "add at least one organisation or username to search"
@@ -277,7 +276,7 @@ const (
 )
 
 // DefaultSize is the PTY a session started in the background runs at until a
-// page attaches with its own.
+// window attaches with its own.
 var DefaultSize = Size{Cols: 120, Rows: 40}
 
 const (

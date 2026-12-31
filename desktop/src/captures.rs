@@ -1728,7 +1728,6 @@ fn repositories() -> Vec<v1::Repository> {
         name: name.into(),
         org: "harbour".into(),
         default_branch: "main".into(),
-        pushed_at: ago(180),
         ..Default::default()
     })
     .to_vec()

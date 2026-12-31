@@ -67,7 +67,7 @@ const (
 	viewportMeasurementUnavailable = "Viewport: measurement unavailable."
 
 	viewportUnavailableUnselected = "Viewport: unavailable because the document tab is not selected."
-	viewportUnavailableSelected   = "Viewport: selected, but browser geometry is unavailable."
+	viewportUnavailableSelected   = "Viewport: selected, but the window has not measured it."
 	viewportMeasuredEmpty         = "Viewport: selected and measured; no source-mapped blocks are visible."
 	viewportMeasuredFormat        = "Viewport: selected and measured; visible source blocks: %s."
 	viewportRangeJoiner           = ", "

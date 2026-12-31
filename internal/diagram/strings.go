@@ -12,24 +12,12 @@ const (
 	tabStop = 4
 )
 
-// Names and schemes the guard reads out of the rendered SVG.
+// What the guard looks for in the rendered SVG.
 const (
-	dataScheme     = "data:"
-	httpScheme     = "http:"
-	httpsScheme    = "https:"
-	fragmentPrefix = "#"
-
-	anchorElement        = "a"
+	foreignObjectElement = "foreignObject"
 	imageElement         = "image"
-	useElement           = "use"
-	scriptElement        = "script"
-	foreignObjectElement = "foreignobject"
-	directive            = "a document type declaration"
-
-	hrefAttribute = "href"
-	eventPrefix   = "on"
-	dataPrefix    = "data-"
-	xmlnsSpace    = "xmlns"
+	hrefAttribute        = "href"
+	dataScheme           = "data:"
 )
 
 // The names d2 keeps the bundled families under, and the files behind them.
@@ -59,17 +47,12 @@ const (
 const svgClose = "</svg>"
 
 // Why a diagram was refused. Each names the construct rather than the rule, so
-// the line the page prints beside the code says what to change.
+// the line printed beside the code says what to change.
 const (
-	embeddedScriptError   = "diagram contains a script or an event handler"
-	embeddedMarkupError   = "diagram embeds HTML; |md| blocks are not rendered"
-	remoteImageError      = "diagram fetches a remote image; icons must be inline"
-	unsafeLinkError       = "diagram links to something other than http or https"
-	malformedError        = "diagram output is not well-formed XML"
-	unknownConstructError = "diagram contains markup qrouton does not render"
-	unknownElementError   = "diagram contains an element qrouton does not render: "
-	unknownAttributeError = "diagram carries an attribute qrouton does not allow: "
-	timedOutError         = "diagram took too long to lay out"
-	panickedError         = "diagram could not be drawn"
-	noRulerError          = "text measurement is unavailable"
+	embeddedMarkupError = "diagram embeds HTML; |md| blocks are not rendered"
+	remoteImageError    = "diagram fetches a remote image; icons must be inline"
+	malformedError      = "diagram output is not well-formed XML"
+	timedOutError       = "diagram took too long to lay out"
+	panickedError       = "diagram could not be drawn"
+	noRulerError        = "text measurement is unavailable"
 )

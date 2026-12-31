@@ -2,13 +2,6 @@
 // one interface through which it reaches the machine the human sits at.
 package core
 
-// Client is the core's only way to touch a window or run a local tool. A call
-// the client cannot make returns an error matching ErrUnavailable.
-type Client interface {
-	WorkbenchClient
-	FileClient
-}
-
 // WorkbenchClient receives calls the host initiates.
 type WorkbenchClient interface {
 	Focused() bool
@@ -19,7 +12,8 @@ type WorkbenchClient interface {
 	Chime(sessionRoot string)
 }
 
-// FileClient belongs to the caller of one operation on a local file.
+// FileClient belongs to the caller of one operation on a local file. A call it
+// cannot make returns an error matching ErrUnavailable.
 type FileClient interface {
 	Supports(Capability) bool
 	Reveal(path string) error
@@ -36,7 +30,7 @@ const (
 	CapabilityOpenText  Capability = "openText"
 	CapabilityCopyImage Capability = "copyImage"
 	CapabilityCopyFile  Capability = "copyFile"
-	// CapabilityChooseDirectory is a picker the page opens on its own client;
+	// CapabilityChooseDirectory is a folder picker that the client opens by itself;
 	// the core only asks whether one exists.
 	CapabilityChooseDirectory Capability = "chooseDirectory"
 	// CapabilityWindow is Focused, Raise and SessionShown: a window a human watches.
