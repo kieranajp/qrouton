@@ -145,7 +145,7 @@ pass ticket
 
 begin new
 as_root rm -rf /usr/share/fonts
-[ -z "$(user fc-list)" ] || fail 'no-font: a font is still installed'
+[ -z "$(user find /usr /home -name '*.[ot]t[fc]' 2>/dev/null)" ] || fail 'no-font: a font is still installed'
 opens no-font qrouton
 pass no-font
 
