@@ -21,7 +21,7 @@ Give the lead:
 - user decisions not already captured in the artifact;
 - the requirement to update durable progress and return a compact result.
 
-Have the lead resume from durable progress, coordinate writers, verify and review each authorized increment, commit verified changes and record results. Return material conflicts with binding decisions to the user. When authorized for one phase only, the lead stops there. The orchestrator presents its outcome and waits for explicit authorization before starting another.
+Have the lead resume from durable progress, coordinate writers, verify each authorized increment, commit verified changes and record results. Review comes once, at the end of the plan or bounded task. Return material conflicts with binding decisions to the user. When authorized for one phase only, the lead stops there. The orchestrator presents its outcome and waits for explicit authorization before starting another.
 
 Require this of the lead's return:
 
