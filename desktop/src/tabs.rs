@@ -748,7 +748,8 @@ impl Workbench {
             .named(format!("Close {}", name.full))
             .content(|d| {
                 d.absolute()
-                    .occlude()
+                    // Covering the row would end its hover, which is what shows this key.
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .right(units(5.))
                     .top(units(4.))
                     .size(units(22.))
