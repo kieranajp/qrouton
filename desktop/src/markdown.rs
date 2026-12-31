@@ -148,6 +148,35 @@ impl Block {
         }
     }
 
+    /// The row without the colon after its first word, which gets a style of its own.
+    pub fn lead(&self, start: usize, word: &str, style: HighlightStyle) -> Option<Self> {
+        let rest = self.cells.first()?.suffix(start + word.len() + 1)?;
+        let mut cell = Cell::default();
+        let lead = cell.push(word, start..start + word.len());
+        let shift = |range: Range<usize>| range.start + lead.end..range.end + lead.end;
+        cell.text.push_str(&rest.text);
+        cell.map.extend(rest.map.into_iter().map(|s| Segment {
+            source: s.source,
+            visible: shift(s.visible),
+        }));
+        cell.code = rest.code.into_iter().map(shift).collect();
+        cell.links = rest
+            .links
+            .into_iter()
+            .map(|(r, url)| (shift(r), url))
+            .collect();
+        cell.emphasis = rest
+            .emphasis
+            .into_iter()
+            .map(|(r, s)| (shift(r), s))
+            .collect();
+        cell.emphasis.insert(0, (lead, style));
+        Some(Self {
+            cells: vec![Rc::new(cell)],
+            ..Default::default()
+        })
+    }
+
     pub fn strong_start(&self) -> Option<&str> {
         let c = self.cells.first()?;
         let (r, style) = c.emphasis.first()?;

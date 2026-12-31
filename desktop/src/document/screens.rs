@@ -1,5 +1,8 @@
 use super::*;
-use crate::artifacts::{Kind, Section};
+use crate::{
+    artifacts::{Kind, Section},
+    ui::Stage,
+};
 
 impl Section {
     pub(super) fn summary(&self) -> bool {
@@ -21,8 +24,9 @@ impl Reader {
             .then(|| self.source.artifact.screens.get(self.review.index).copied())
             .flatten()
     }
-    pub(super) fn chapter(&self, page: Screen) -> (String, String, String, Option<u32>) {
+    pub(super) fn chapter(&self, page: Screen) -> (String, String, String, Stage) {
         let a = &self.source.artifact;
+        let agent = self.progress().map(|n| a.screens[n]);
         match page {
             Screen::Section(i) => {
                 let s = &a.sections[i];
@@ -31,10 +35,16 @@ impl Reader {
                         label.clone(),
                         s.caption(),
                         strings::checks(s.met, s.total),
-                        (s.total > 0 && s.total == s.met).then_some(GREEN),
+                        if agent == Some(page) {
+                            Stage::Agent
+                        } else if s.total > 0 && s.total == s.met {
+                            Stage::Met
+                        } else {
+                            Stage::Open
+                        },
                     )
                 } else {
-                    (String::new(), s.title.clone(), String::new(), Some(EDGE))
+                    (String::new(), s.title.clone(), String::new(), Stage::Other)
                 }
             }
             Screen::Question(i) => {
@@ -47,7 +57,11 @@ impl Reader {
                     } else {
                         "Open".into()
                     },
-                    q.answered().then_some(BLUE),
+                    if q.answered() {
+                        Stage::Answered
+                    } else {
+                        Stage::Open
+                    },
                 )
             }
             Screen::Decision(i) => {
@@ -56,7 +70,7 @@ impl Reader {
                     d.key.clone(),
                     d.title.clone(),
                     strings::DECIDED.into(),
-                    Some(GREEN),
+                    Stage::Met,
                 )
             }
         }
@@ -152,6 +166,7 @@ impl DocumentPane {
         {
             return None;
         }
+        let (heading, detail) = strings::lost_answers(edits.orphans(&self.shown.instance, d, a));
         let mut actions = row();
         for (name, label, op) in [
             ("copy-draft", strings::COPY, Op::CopyDraft(key.clone())),
@@ -165,10 +180,13 @@ impl DocumentPane {
         }
         Some(
             ui::notice("review-conflict")
+                .aria_label(heading.clone())
+                .aria_description(detail.clone())
                 .my(units(14.))
                 .gap(units(8.))
                 .p(units(14.))
-                .child(section(strings::ORPHAN_ANSWER).text_color(rgb(GOLD)))
+                .child(section(heading).text_color(rgb(GOLD)))
+                .child(PROSE.apply(div()).text_color(rgb(TEXT)).child(detail))
                 .child(
                     secondary()
                         .text_color(rgb(BRIGHT))
@@ -236,7 +254,7 @@ impl DocumentPane {
         let r = &self.workspace.readers[id];
         let a = &r.source.artifact;
         let page = a.screens[n];
-        let (key, title, status, color) = r.chapter(page);
+        let (key, title, status, stage) = r.chapter(page);
         let mut frame = column().w_full().px(units((margin - 14.).max(0.)));
         let head = |d: Div| d.mx(units(14.)).mt(units(26.)).mb(units(8.));
         if n == 0 {
@@ -291,7 +309,7 @@ impl DocumentPane {
                 if s.total > 0 {
                     caption = format!("{}/{}", s.met, s.total);
                 }
-                progress = Some(color.is_some());
+                progress = Some(stage);
             }
             Screen::Decision(j) => {
                 if j == 0 {
@@ -320,12 +338,14 @@ impl DocumentPane {
             caption,
             progress,
         );
+        // The agent's phase is raised, so no rule touches it.
+        let raised = r.progress().is_some_and(|at| n == at || n == at + 1);
         frame
             .child(
                 div()
                     .mx(units(14.))
                     .h(units(1.))
-                    .bg(rgb(0xffffff).opacity(0.07)),
+                    .when(!raised, |d| d.bg(rgb(0xffffff).opacity(0.07))),
             )
             .child(
                 div()
@@ -431,7 +451,7 @@ impl DocumentPane {
             return None;
         }
         if i == range.start && !matches!(page, Screen::Question(_)) {
-            let (key, title, status, color) = r.chapter(page);
+            let (key, title, status, stage) = r.chapter(page);
             let phase = matches!(page, Screen::Section(_)) && !key.is_empty();
             let name = if phase {
                 format!(
@@ -443,7 +463,7 @@ impl DocumentPane {
             };
             let [place, title] = r.found(i, &[&name, &title])?.try_into().ok()?;
             if !status.is_empty() {
-                let status = if phase && color.is_some() {
+                let status = if phase && stage == Stage::Met {
                     "Met".into()
                 } else {
                     status
@@ -456,16 +476,7 @@ impl DocumentPane {
                                 .child(place),
                         )
                         .child(div().flex_1())
-                        .when(phase, |d| {
-                            d.child(
-                                div()
-                                    .size(units(8.))
-                                    .when_some(color, |d, c| d.bg(rgb(c)))
-                                    .when(color.is_none(), |d| {
-                                        d.border_1().border_color(rgb(QUIET))
-                                    }),
-                            )
-                        })
+                        .when(phase, |d| d.child(ui::stage_square(stage)))
                         .child(secondary().child(status)),
                 );
             }
@@ -565,8 +576,9 @@ pub fn chapter(
     caption: String,
     detail: String,
     status: String,
-    progress: Option<bool>,
+    progress: Option<Stage>,
 ) -> Control {
+    let agent = progress == Some(Stage::Agent);
     Control::feature(id, name).content(|d| {
         d.w_full()
             .h_auto()
@@ -576,27 +588,49 @@ pub fn chapter(
             .whitespace_normal()
             .gap(units(12.))
             .justify_start()
+            .when(agent, |d| d.bg(rgb(RAISED)).rounded(units(RADIUS)))
             .when(!label.is_empty(), |d| {
                 d.child(mono(secondary()).min_w(units(24.)).child(label))
             })
             .child(
                 column()
                     .flex_1()
-                    .child(PROSE.apply(div()).child(caption))
+                    .child(PROSE.apply(div()).child(caption).when(agent, |d| {
+                        d.font_weight(FontWeight::SEMIBOLD).text_color(rgb(BRIGHT))
+                    }))
                     .when(!detail.is_empty(), |d| {
                         d.child(secondary().line_height(units(19.)).child(detail))
                     }),
             )
-            .children(progress.map(|met| {
-                div()
-                    .size(units(8.))
-                    .flex_none()
-                    .when(met, |d| d.bg(rgb(GREEN)))
-                    .when(!met, |d| d.border_1().border_color(rgb(QUIET)))
-            }))
+            .children(progress.map(ui::stage_square))
             .when(!status.is_empty(), |d| {
                 d.child(secondary().flex_none().child(status))
             })
             .child(icon(Icon::Right, QUIET))
     })
+}
+
+/// Catches an unstarted phase, an open question or a plain section that looks finished.
+#[test]
+fn an_unstarted_phase_is_not_drawn_as_met() {
+    let plan = "# P\n## Phase 1 — A\n### Verify\n- [x] a\n## Phase 2 — B\n### Verify\n- [ ] b\n\
+                ## Phase 3 — C\n### Verify\n- [ ] c\n## Phase 4 — D\n## Notes\nx\n";
+    let spec = "# S\n## Open questions\n### Q1 — A?\nAnswer: B\n### Q2 — B?\nAnswer:\n\
+                ## Decisions\n### Q3 — C?\nChosen: D\n";
+    let stages = |kind: &str, text: &str| {
+        let doc = Document {
+            text: text.into(),
+            format: "markdown".into(),
+            kind: Some(kind.into()),
+            ..Default::default()
+        };
+        let reader = Reader::new(doc.into());
+        let screens = reader.source.artifact.screens.iter();
+        screens
+            .map(|&page| reader.chapter(page).3)
+            .collect::<Vec<_>>()
+    };
+    use Stage::*;
+    assert!(stages("PLAN", plan) == [Met, Agent, Open, Open, Other]);
+    assert!(stages("SPEC", spec) == [Answered, Open, Met]);
 }

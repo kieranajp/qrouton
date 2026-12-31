@@ -4513,7 +4513,25 @@ fn spec_round_trip_restores_question_and_settled_decisions_cannot_send(cx: &mut 
     click(cx, "next-question");
     accessible(&tree(cx), "Status", "Open");
     click(cx, "marker-3");
-    accessible(&tree(cx), "Paragraph", "Chosen: Repeat");
+    for query in ["Repeat", "chosen", "hosen: Rep", "rejected", "rejected: n"] {
+        search(cx, query);
+        let found = tree(cx);
+        let count = accessible(&found, "Status", "Find matches")["value"].clone();
+        assert_eq!(count, "1 of 1", "{query}");
+        let raw = query.contains(':');
+        let row = if query.contains("rej") {
+            "Rejected"
+        } else {
+            "Chosen"
+        };
+        assert_eq!(
+            found.to_string().contains(&format!("{row}: ")),
+            raw,
+            "{query}"
+        );
+        press(cx, "escape");
+    }
+    accessible(&tree(cx), "Paragraph", "Repeat");
     assert!(cx.debug_bounds("review-note").is_none());
     click(cx, "back-question");
     accessible(&tree(cx), "Status", "Open");
@@ -4538,7 +4556,7 @@ fn spec_round_trip_restores_question_and_settled_decisions_cannot_send(cx: &mut 
     tree(cx);
     assert!(cx.debug_bounds("send-review").is_none());
     click(cx, "chapter-0");
-    accessible(&tree(cx), "Paragraph", "Rejected: Never");
+    accessible(&tree(cx), "Paragraph", "Rejected Never");
 }
 
 #[gpui::test]

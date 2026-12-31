@@ -204,6 +204,40 @@ pub struct Tab {
     pub icon: TabIcon,
 }
 
+/// How far a part of a document has got.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Stage {
+    /// Nothing to do in it.
+    Other,
+    Open,
+    /// The phase the agent is on.
+    Agent,
+    Met,
+    Answered,
+}
+
+impl Stage {
+    pub fn ink(self) -> Option<u32> {
+        match self {
+            Self::Other => None,
+            Self::Open => Some(MARK),
+            Self::Agent => Some(WORKING),
+            Self::Met => Some(GREEN),
+            Self::Answered => Some(BLUE),
+        }
+    }
+}
+
+/// The square beside a phase, hollow until it is reached.
+pub fn stage_square(stage: Stage) -> Div {
+    let ink = stage.ink().filter(|_| stage != Stage::Open);
+    div()
+        .flex_none()
+        .size(units(8.))
+        .when_some(ink, |d, ink| d.bg(rgb(ink)))
+        .when(ink.is_none(), |d| d.border_1().border_color(rgb(QUIET)))
+}
+
 #[derive(Clone, Copy)]
 pub enum TaskState {
     Open,
@@ -1174,7 +1208,7 @@ impl Control {
         id: impl Into<ElementId>,
         name: String,
         selected: bool,
-        color: Option<u32>,
+        stage: Stage,
         dense: bool,
     ) -> Self {
         let width = if dense { 16. } else { 19. };
@@ -1190,8 +1224,10 @@ impl Control {
                     div()
                         .w(units(width - 4.))
                         .h(units(7.))
-                        .when_some(color, |d, c| d.bg(rgb(c)))
-                        .when(color.is_none(), |d| d.border_1().border_color(rgb(QUIET))),
+                        .when_some(stage.ink(), |d, c| d.bg(rgb(c)))
+                        .when(stage == Stage::Other, |d| {
+                            d.border_1().border_color(rgb(QUIET))
+                        }),
                 )
                 .child(
                     div()

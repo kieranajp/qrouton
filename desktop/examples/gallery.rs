@@ -424,7 +424,7 @@ impl Render for Gallery {
                         .into(),
                     String::new(),
                     "2/3".into(),
-                    Some(false),
+                    Some(ui::Stage::Agent),
                 ),
                 "Phase",
             ))
@@ -432,11 +432,11 @@ impl Render for Gallery {
                 row()
                     .child(activate(Control::follow(false), "Follow"))
                     .child(activate(
-                        Control::marker("position", "Phase 3b".into(), true, None, false),
+                        Control::marker("position", "Phase 3b".into(), true, ui::Stage::Agent, false),
                         "Phase",
                     ))
                     .child(
-                        Control::marker("complete", "All met".into(), false, None, false)
+                        Control::marker("complete", "All met".into(), false, ui::Stage::Met, false)
                             .disabled(),
                     ),
             )

@@ -27,8 +27,8 @@ use crate::{
     },
 };
 use gpui::{
-    Context, Div, EventEmitter, FontWeight, ListAlignment, ListOffset, ListState, MouseButton,
-    Role, div, list, prelude::*, px, rgb,
+    Context, Div, EventEmitter, FontWeight, HighlightStyle, ListAlignment, ListOffset, ListState,
+    MouseButton, Role, div, list, prelude::*, px, rgb,
 };
 use qrouton_rpc::v1::Document;
 pub(crate) use review::{Op, Scope};
@@ -144,9 +144,7 @@ impl Source {
             .map(|d| {
                 if let Some(i) = d.chosen {
                     decision_count += 1;
-                    return blocks[i].cells.first().map_or_else(String::new, |cell| {
-                        cell.text.trim_start_matches("Chosen:").trim().to_owned()
-                    });
+                    return short_answer(&blocks[i..]);
                 }
                 if !d.key.is_empty() {
                     decision_count += 1;
@@ -183,6 +181,87 @@ impl Source {
         }
     }
 }
+
+/// The first sentence of the paragraph that these rows start with, as a list shows it.
+fn short_answer(rows: &[Block]) -> String {
+    let (mut text, mut code) = (String::new(), Vec::new());
+    for row in rows.iter().take_while(|row| row.prose()) {
+        let cell = &row.cells[0];
+        if cell.text.starts_with(REJECTED) {
+            break;
+        }
+        if !text.is_empty() {
+            text.push(' ');
+        }
+        let start = text.len();
+        code.extend(cell.code.iter().map(|r| r.start + start..r.end + start));
+        text.push_str(&cell.text);
+    }
+    let end = text.match_indices(['.', '!', '?']).find_map(|(at, stop)| {
+        let word = text[..at].rsplit(char::is_whitespace).next()?;
+        // An option's letter ends in a stop too, as does “e.g.”.
+        let short = word.chars().count() < 2 || matches!(word, "e.g" | "i.e" | "vs");
+        let next = &text[at + stop.len()..];
+        let ends = next.is_empty() || next.starts_with(char::is_whitespace);
+        let goes_on = next.trim_start().starts_with(char::is_lowercase);
+        let ends = ends && !short && !goes_on && !code.iter().any(|r| r.contains(&at));
+        ends.then_some(at + usize::from(stop != "."))
+    });
+    let text = &text[..end.unwrap_or(text.len())];
+    text.trim_start_matches(CHOSEN).trim().to_owned()
+}
+
+// Catches a decision cut short inside a file name, or one that fills the list.
+#[test]
+fn a_short_answer_is_the_first_sentence() {
+    for (text, expected) in [
+        ("Chosen: B, one driver. Others watch.", "B, one driver"),
+        ("Chosen: B. One driver. Others watch.", "B. One driver"),
+        (
+            "Chosen: Edit main.go first. Then stop.",
+            "Edit main.go first",
+        ),
+        ("Chosen: Edit main.go. Then stop.", "Edit main.go"),
+        ("Chosen: Use `a. B` here. Then stop.", "Use a. B here"),
+        ("Chosen: Keep it, e.g. Redis. Fine.", "Keep it, e.g. Redis"),
+        ("Chosen: Why not? It works.", "Why not?"),
+        (
+            "Chosen: One driver\nfor each. Others watch.",
+            "One driver for each",
+        ),
+        ("Chosen: Repeat\nRejected: Never. Ever.", "Repeat"),
+    ] {
+        assert_eq!(short_answer(&crate::markdown::parse(text, false)), expected);
+    }
+}
+
+/// A row of a decision with its label drawn apart from the words after it. Nothing if that
+/// would leave out a match.
+fn decision_row(reader: &Reader, i: usize) -> Option<(Option<ui::Found>, Block)> {
+    let source = &reader.source;
+    let span = &source.lines[i].span;
+    let text = &source.doc.text;
+    let hits = reader.hits(i);
+    let shows = |hits: &[Range<usize>], block: &Block| hits.iter().all(|h| block.shows(h, text));
+    if let Some(value) = text[span.clone()].strip_prefix(CHOSEN) {
+        let start = span.end - value.trim_start().len();
+        let (label, rest) = hits.split_at(hits.partition_point(|hit| hit.start < start));
+        let label = reader.colour(label, &["Chosen"])?.swap_remove(0);
+        let block = source.blocks[i].prose_from(start);
+        return shows(rest, &block).then_some((Some(label), block));
+    }
+    let style = HighlightStyle {
+        color: Some(rgb(ON_KEY).into()),
+        font_weight: Some(FontWeight::SEMIBOLD),
+        ..Default::default()
+    };
+    let word = REJECTED.trim_end_matches(':');
+    let block = source.blocks[i].lead(span.start, word, style)?;
+    shows(hits, &block).then_some((None, block))
+}
+
+const CHOSEN: &str = "Chosen:";
+const REJECTED: &str = "Rejected:";
 
 /// The first paragraph among these lines.
 fn paragraph(blocks: &[Block], mut lines: Range<usize>) -> Range<usize> {
@@ -1316,6 +1395,17 @@ impl DocumentPane {
             }
             &literal
         };
+        let deciding = match reader
+            .screen()
+            .filter(|_| selected && !marked && reader.structured().is_some())
+        {
+            Some(Screen::Decision(n)) => Some(source.artifact.decisions[n].chosen == Some(i)),
+            _ => None,
+        };
+        let relabelled = deciding
+            .filter(|&chosen| chosen || full.starts_with(REJECTED))
+            .and_then(|_| decision_row(reader, i));
+        let block = relabelled.as_ref().map_or(block, |(_, block)| block);
         let shown = |i: usize| {
             parsed.is_some_and(|b| b.well)
                 && source.blocks.get(i).is_some_and(|b| b.fence)
@@ -1378,17 +1468,10 @@ impl DocumentPane {
                     row = row.pl(units(margin + 22.));
                 }
             }
-            if let Some(Screen::Decision(n)) = reader.screen() {
-                if source.artifact.decisions[n].chosen == Some(i) {
-                    row = row
-                        .px(units(margin.min(14.)))
-                        .rounded(units(RADIUS))
-                        .py(units(12.))
-                        .bg(rgb(SELECTION))
-                        .text_color(rgb(BRIGHT));
-                } else if full.starts_with("Rejected:") {
-                    row = row.text_color(rgb(DIM));
-                }
+            if deciding == Some(true) {
+                row = row.px_0().text_color(rgb(BRIGHT));
+            } else if deciding.is_some() && full.starts_with(REJECTED) {
+                row = row.text_color(rgb(DIM));
             }
         } else if selected
             && !marked
@@ -1597,14 +1680,24 @@ impl DocumentPane {
                     )
                     .into_any_element();
             }
-            if let Some(Screen::Decision(n)) = reader.screen()
-                && source.artifact.decisions[n].chosen == Some(i)
-            {
+            if deciding == Some(true) {
+                let label = relabelled.and_then(|(label, _)| label);
+                let block =
+                    column()
+                        .w_full()
+                        .px(units(margin.min(14.)))
+                        .py(units(12.))
+                        .rounded(units(RADIUS))
+                        .bg(rgb(SELECTION))
+                        .children(label.map(|label| {
+                            BODY.apply(div()).text_color(rgb(ACCENT_TEXT)).child(label)
+                        }))
+                        .child(content);
                 return column()
                     .w_full()
                     .px(units((margin - 14.).max(0.)))
                     .pt(units(16.))
-                    .child(content)
+                    .child(block)
                     .into_any_element();
             }
         }

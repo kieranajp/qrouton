@@ -420,7 +420,10 @@ You leave a build running on the laptop in one session, check another on the pho
 ## Open questions\n\n\
 ### Q1 — Who can type into a terminal?\n\n- A. Everyone at once\n- B. One driver for each terminal (recommended: you can take over when you need to)\n\nAnswer: B\n\n\
 ### Q2 — Whose viewport should the agent hear about?\n\n- A. The client that is driving\n- B. The last client that moved (recommended: it is the one you are looking at)\n\nAnswer:\n\n\
-## Decisions\n\n### What the clients share\n\nA session owns its tabs. A client chooses what to look at.\n\nWatching costs only the output you ask for.\n";
+## Decisions\n\n### What the clients share\n\nA session owns its tabs. A client chooses what to look at.\n\nWatching costs only the output you ask for.\n\n\
+### Q3 — Who can copy from a terminal?\n\nChosen: B. Copy goes to the client that asked, through `terminal.Copy`. Every other client keeps its own clipboard, so nothing changes under your hands.\n\n\
+Rejected: A. Copy to every client. It would [overwrite a clipboard](https://example.com/clipboard) nobody was looking at.\n\n\
+Rejected: C. Ask each time.\n";
 
 const RESEARCH: &str = "# How do retries work today?\n\n## Summary\n\nThe provider deduplicates requests with the same key.\n\n\
 ## Where are retries sent?\n\nIn `webhooks/send.go`.\n\n## What happens after a restart?\n\nThe queue is read again.\n\n## Open questions\n\n- Does the sandbox deduplicate?\n";
@@ -505,6 +508,17 @@ fn spec_question() {
         || reading("SPEC", "S4", SPEC_PATH, SPEC),
         |this, window, cx| review(this, Op::At(1), window, cx),
     );
+    let sizes = [SIZES[1], SIZES[4]];
+    let spec = || reading("SPEC", "S4", SPEC_PATH, SPEC);
+    draw("spec-decision", &sizes, None, spec, |this, window, cx| {
+        review(this, Op::At(3), window, cx)
+    });
+    draw("spec-lost", &sizes, None, spec, |this, window, cx| {
+        review(this, Op::At(1), window, cx);
+        write_note(this, "On each client, not on the daemon", window, cx);
+        review(this, Op::Pick("A".into()), window, cx);
+        rewrite(this, "Whose viewport should", "Which viewport does", cx);
+    });
 }
 
 /// Code in a page, in a spec's decision and in an open research section.

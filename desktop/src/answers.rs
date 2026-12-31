@@ -272,6 +272,16 @@ impl Answers {
             .find(|(key, _)| self.conflicted(instance, doc, artifact, key))
     }
 
+    /// How many answers have no question left to go with.
+    pub(crate) fn orphans(&self, instance: &str, doc: &Document, artifact: &Artifact) -> usize {
+        let gone = |key: &str, draft: &Draft| {
+            !self.saving(key)
+                && self.conflicted(instance, doc, artifact, key)
+                && artifact.item(key).is_none_or(|i| i.title != draft.title)
+        };
+        self.drafts.iter().filter(|(k, d)| gone(k, d)).count()
+    }
+
     /// The conflict to settle first: one of `keys` if it is in conflict, or else any.
     pub(crate) fn conflict(
         &self,

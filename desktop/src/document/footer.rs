@@ -86,13 +86,13 @@ impl DocumentPane {
             if kind == Kind::Plan && a.sections.iter().any(|s| s.phase.is_some()) {
                 let mut progress = group();
                 if let Some(n) = r.progress() {
-                    let (label, _, _, _) = r.chapter(a.screens[n]);
+                    let (label, ..) = r.chapter(a.screens[n]);
                     progress = progress
-                        .child(div().size(units(8.)).border_1().border_color(rgb(QUIET)))
+                        .child(ui::stage_square(ui::Stage::Agent))
                         .child(
                             note()
                                 .text_color(rgb(TEXT))
-                                .child(format!("First unmet · Phase {label}")),
+                                .child(strings::agent_phase(&label)),
                         )
                         .child(div().flex_1())
                         .child(
@@ -293,11 +293,11 @@ impl DocumentPane {
                 .aria_label(format!("{} of {count}", position + 1));
 
             for n in 0..count {
-                let (name, color, op, gap) = if n == 0 {
-                    ("Overview".to_owned(), None, Op::List, false)
+                let (name, stage, op, gap) = if n == 0 {
+                    ("Overview".to_owned(), ui::Stage::Other, Op::List, false)
                 } else {
                     let p = a.screens[n - 1];
-                    let (key, title, state, color) = r.chapter(p);
+                    let (key, title, state, stage) = r.chapter(p);
                     let gap = n == 1
                         || match p {
                             Screen::Section(i) => {
@@ -309,7 +309,7 @@ impl DocumentPane {
                         };
                     (
                         format!("{key} {title} {state}").trim().to_owned(),
-                        color,
+                        stage,
                         Op::At(n - 1),
                         gap,
                     )
@@ -330,7 +330,7 @@ impl DocumentPane {
                                     },
                                     name,
                                     n == position,
-                                    color,
+                                    stage,
                                     dense,
                                 ),
                                 op,

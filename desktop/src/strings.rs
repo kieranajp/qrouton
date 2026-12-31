@@ -252,7 +252,21 @@ pub const ITEM_REMOVED: &str = "This item was removed.";
 pub const LOST_FINDING: &str = "A finding you decided was removed";
 pub const LOST_NOTE: &str = "A finding with a note was removed";
 pub const TASK_GONE: &str = "The agent changed or removed an item while you were editing it";
-pub const ORPHAN_ANSWER: &str = "An answer lost its question";
+/// A heading for the answers whose questions are gone, and what became of them.
+pub fn lost_answers(count: usize) -> (String, String) {
+    let (heading, questions) = match count {
+        1 => ("1 answer has lost its question".into(), "it"),
+        many => (format!("{many} answers have lost their questions"), "them"),
+    };
+    let detail = format!(
+        "The agent renamed or removed {questions} while you were answering. \
+         Your words are kept until you discard them."
+    );
+    (heading, detail)
+}
+pub fn agent_phase(phase: &str) -> String {
+    format!("Agent is on phase {phase}")
+}
 pub const OPEN_IN_EDITOR: &str = "Open in your editor";
 pub const NOTHING_TO_FIX: &str = "Nothing to fix";
 pub const SHOW_DETAILS: &str = "Why it was flagged";
