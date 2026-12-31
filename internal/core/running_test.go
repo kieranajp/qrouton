@@ -38,7 +38,7 @@ func TestRunningListsWhatARestartWouldStopInEachSession(t *testing.T) {
 	open("/bin/cat", "", true)
 	open("/bin/cat", "make watch", false)
 	open("/bin/cat", "", false)
-	ended := open("/bin/true", "go test", false)
+	ended := open("/bin/echo", "go test", false)
 	waitFor(t, "the finished command", func() bool {
 		done := false
 		_ = c.Windows.with(ended, func(w *agentWindow) error {
