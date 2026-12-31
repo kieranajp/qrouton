@@ -2378,7 +2378,7 @@ read -r end"#,
             assert_eq!(mice.reports().len(), 2, "{button:?} let go outside");
         }
 
-        // A Mac reports Ctrl+click as a right press whose drags and release can name the left button.
+        // A Mac calls the left button right while Ctrl is held.
         mice.cx.simulate_mouse_down(at, Right, none);
         mice.cx.simulate_mouse_move(to, Some(Left), none);
         assert_eq!(mice.reports(), ["provider <2;3;2M", "provider <34;7;4M"]);
@@ -2389,7 +2389,9 @@ read -r end"#,
         assert_eq!(mice.reports() == released, !cfg!(target_os = "macos"));
         assert!(crate::grid::ends(Right, Left, true));
         assert!(!crate::grid::ends(Right, Left, false));
-        assert!(!crate::grid::ends(Left, Right, true));
+        assert!(crate::grid::ends(Left, Right, true));
+        assert!(!crate::grid::ends(Left, Right, false));
+        assert!(!crate::grid::ends(Middle, Left, true));
     }
 
     #[cfg(target_os = "linux")]
@@ -2513,8 +2515,19 @@ read -r end"#,
             (3, false, "red green"),
             (1, false, "before"),
         ] {
+            // The press can bring a new grant before the button comes up.
+            let regrant = |mice: &mut Mice| {
+                mice.sender.send_modify(|view| {
+                    let target = &mut Arc::make_mut(view).panes[0].target;
+                    target.generation += 1;
+                    target.revision += 1;
+                });
+                mice.cx.run_until_parked();
+                mice.cx.update(|window, cx| window.draw(cx).clear(cx));
+            };
             set_primary(&mut mice, "before");
             press(&mut mice, clicks);
+            regrant(&mut mice);
             if drag {
                 mice.cx.simulate_mouse_move(to, Some(Left), none);
             }

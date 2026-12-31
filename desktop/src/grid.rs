@@ -201,10 +201,11 @@ enum Owner {
     Program(MouseButton),
 }
 
-/// Whether a button coming up ends a press. A Mac reports Ctrl+click as a right press, but its
-/// release as left if Ctrl is let go first.
+/// Whether a button coming up ends a press. A Mac calls the left button right while Ctrl is
+/// held, so pressing or letting go of Ctrl changes its name halfway.
 pub(crate) fn ends(held: MouseButton, up: MouseButton, mac: bool) -> bool {
-    held == up || mac && (held, up) == (MouseButton::Right, MouseButton::Left)
+    let one_button = |button| matches!(button, MouseButton::Left | MouseButton::Right);
+    held == up || mac && one_button(held) && one_button(up)
 }
 
 /// Sends a press to the program in one terminal, and remembers the button until it comes up.
@@ -288,7 +289,7 @@ impl Grids {
                 }) {
                     if grid.read(cx).target != p.target {
                         grid.update(cx, |g, _| {
-                            g.selection.take();
+                            g.keep_selecting(&p.target);
                             g.wheel.take();
                             g.reported.take();
                             g.target.clone_from(&p.target);
@@ -383,6 +384,25 @@ pub(crate) struct Grid {
     wheel: Rc<Cell<((u64, bool), f32)>>,
     reported: Rc<Cell<Option<(usize, usize)>>>,
     selection: Rc<std::cell::RefCell<Option<Selection>>>,
+}
+
+impl Grid {
+    /// The first press in a terminal can bring this window a new grant. A selection outlives that,
+    /// but a press the program holds does not, and nor does a click that would ask for control.
+    fn keep_selecting(&self, target: &Target) {
+        let mut selection = self.selection.borrow_mut();
+        match selection.as_mut() {
+            Some(Selection {
+                target: held,
+                owner: Owner::Local { click },
+                ..
+            }) => {
+                held.clone_from(target);
+                *click = None;
+            }
+            _ => *selection = None,
+        }
+    }
 }
 
 impl Render for Grid {
