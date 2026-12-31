@@ -310,13 +310,13 @@ impl Form {
     }
 
     /// Takes what is saved now as the value the user has seen, and keeps what is typed.
-    pub(super) fn accept(&mut self, target: &Target) {
+    pub(super) fn accept(&mut self, target: &Target, cx: &mut App) {
         let view = &self.base;
         match target {
             Target::Editor => self.seen.editor = view.editor.clone(),
             Target::Root => self.seen.root = view.root.clone(),
             Target::Thoughts => self.seen.thoughts = default_root(view).into(),
-            Target::Json => self.commands.raw_seen = view.launch.clone(),
+            Target::Json => self.commands.accept_raw(&view.launch, cx),
             Target::Command(id) => self.commands.accept(id, &view.launch),
             Target::Shared(_) => {
                 let rows = self.shared.iter_mut();
@@ -465,6 +465,29 @@ impl Commands {
     fn accept(&mut self, id: &str, launch: &str) {
         let stored = parse(launch).unwrap_or_default();
         self.see(id, stored.get(id));
+    }
+
+    /// Brings into the box what another window saved for runners the user left alone. Missing
+    /// ones would otherwise be saved as removed.
+    fn accept_raw(&mut self, launch: &str, cx: &mut App) {
+        let (Ok(typed), Ok(stored)) = (parse(self.raw.read(cx).text()), parse(launch)) else {
+            return;
+        };
+        let seen = parse(&self.raw_seen).unwrap_or_default();
+        let mut merged = typed.clone();
+        for id in seen.keys().chain(stored.keys()) {
+            if typed.get(id) == seen.get(id) {
+                match stored.get(id) {
+                    Some(args) => _ = merged.insert(id.clone(), args.clone()),
+                    None => _ = merged.remove(id),
+                }
+            }
+        }
+        if merged != typed {
+            self.raw
+                .update(cx, |field, cx| field.set(json(&merged), cx));
+        }
+        self.raw_seen = launch.into();
     }
 
     pub(super) fn landed(&mut self, target: &Target, new: &Overrides) {

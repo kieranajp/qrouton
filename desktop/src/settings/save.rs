@@ -600,7 +600,7 @@ impl Settings {
             (Target::NewOwner, _) => self.add_owner(cx),
             _ => {
                 if matches!(trouble.kind, Kind::Changed) {
-                    form.accept(target);
+                    form.accept(target, cx);
                 }
                 self.commit(target, true, cx);
             }
@@ -618,7 +618,7 @@ impl Settings {
         let Some(form) = &mut self.form else { return };
         if matches!(self.troubles.iter().find(|t| t.target == *target), Some(t) if matches!(t.kind, Kind::Changed))
         {
-            form.accept(target);
+            form.accept(target, cx);
         }
         let saved = form.saved_text(field);
         field.update(cx, |field, cx| field.set(saved, cx));

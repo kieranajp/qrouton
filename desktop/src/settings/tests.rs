@@ -694,6 +694,26 @@ fn the_json_box_keeps_what_another_window_changed(cx: &mut TestAppContext) {
     assert_eq!(rig.troubles(), 0);
 }
 
+// Catches Save again removing a command that the message never mentioned.
+#[gpui::test]
+fn saving_the_json_box_again_replaces_only_the_command_that_clashed(cx: &mut TestAppContext) {
+    let mut rig = rig(Page::Agents, cx);
+    rig.click("advanced-launch");
+    let raw = rig.field(|f| &f.commands.raw);
+    rig.daemon.elsewhere(|view| {
+        view.launch = r#"{"claude":["theirs"],"codex":["theirs"]}"#.into();
+    });
+    rig.write(&raw, r#"{"claude":["mine"]}"#);
+    rig.go(Page::General);
+    rig.go(Page::Agents);
+    assert_eq!(rig.troubles(), 1);
+    rig.click("save-again");
+    let launch = agents::parse(&rig.daemon.view().launch).unwrap();
+    assert_eq!(launch["claude"], ["mine"]);
+    assert_eq!(launch["codex"], ["theirs"]);
+    assert_eq!(rig.troubles(), 0);
+}
+
 // Catches Restart offered while something would refuse it, and wrong counts.
 #[test]
 fn a_restart_waits_for_everything_that_runs() {
