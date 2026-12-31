@@ -21,21 +21,48 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-// stall stops the page taking events, as a page too busy to keep up does, so
-// the translator stops reading its stream. The returned func lets it go.
-func stall(t *testing.T, r *fakeRenderer) func() {
+// stall waits until the translator is inside the renderer so it cannot
+// resubscribe before the test releases it.
+func stall(t *testing.T, a *adapterWorkbench) func() {
 	t.Helper()
+	paused, resume := make(chan struct{}), make(chan struct{})
+	r := a.r
 	r.mu.Lock()
-	release := sync.OnceFunc(r.mu.Unlock)
+	draws := r.draws
+	r.draws = func(event string, payload any) {
+		if event == assemblyRequestedEvent && payload == "stall" {
+			close(paused)
+			<-resume
+			return
+		}
+		draws(event, payload)
+	}
+	r.mu.Unlock()
+	release := sync.OnceFunc(func() {
+		r.mu.Lock()
+		r.draws = draws
+		r.mu.Unlock()
+		close(resume)
+	})
 	t.Cleanup(release)
+	hubOf(a.kernel).AssemblyRequested("stall", nil)
+	select {
+	case <-paused:
+	case <-time.After(waitCeiling):
+		t.Fatal("the translator never reached the renderer")
+	}
 	return release
 }
 
-// overflow ends a stalled translator's stream by filling its queue.
+// One event larger than the hub's 32 MiB queue breaks the stream regardless
+// of how many smaller events gRPC buffers. Share the string across entries.
 func overflow(a *adapterWorkbench) {
-	for range 8 * 4096 {
-		hubOf(a.kernel).AssemblyRequested("flood", nil)
+	block := strings.Repeat("x", 32<<10)
+	orgs := make([]string, 1024)
+	for i := range orgs {
+		orgs[i] = block
 	}
+	hubOf(a.kernel).OrgsChanged(orgs)
 }
 
 // painted waits for the page's latest data event under name to hold want, as a
@@ -73,7 +100,7 @@ func TestAFloodedTabReplaysItsRingAfterTheResubscribe(t *testing.T) {
 	if err := windows.Start(id, 80, 24); err != nil {
 		t.Fatal(err)
 	}
-	release := stall(t, a.r)
+	release := stall(t, a)
 	if err := windows.Write(id, encoded("go\n")); err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +129,7 @@ func TestATabThatExitsInAStreamBreakEndsAfterTheResubscribe(t *testing.T) {
 	if err := windows.Start(id, 80, 24); err != nil {
 		t.Fatal(err)
 	}
-	release := stall(t, a.r)
+	release := stall(t, a)
 	overflow(a)
 	if err := a.kernel.Windows.Write(id, []byte("go\n")); err != nil {
 		t.Fatal(err)
@@ -150,7 +177,7 @@ func TestATermStartInAStreamBreakPaintsAfterTheResubscribe(t *testing.T) {
 		t.Fatal(err)
 	}
 	painted(t, a, ptyDataEvent+id, "scrollback-marker", false)
-	release := stall(t, a.r)
+	release := stall(t, a)
 	overflow(a)
 	if err := term.Start(id, 100, 30); err != nil {
 		t.Fatalf("a Start during a stream break = %v, want nil", err)
@@ -191,7 +218,7 @@ func TestAReattachDoesNotUndoAResizeMadeBeforeItsReplay(t *testing.T) {
 	if err := term.Start(id, 80, 24); err != nil {
 		t.Fatal(err)
 	}
-	release := stall(t, a.r)
+	release := stall(t, a)
 	overflow(a)
 	if err := term.Start(id, 100, 30); err != nil {
 		t.Fatal(err)
@@ -255,7 +282,7 @@ func TestAReattachLeavesATabThePageNeverMountedFirst(t *testing.T) {
 	painted(t, a, ptyDataEvent+conversation, "reattached", false)
 	tab := a.terminal(t, `printf 'agent-tab\n'; exec cat`)
 	held(t, a, tab, "agent-tab")
-	release := stall(t, a.r)
+	release := stall(t, a)
 	overflow(a)
 	release()
 	painted(t, a, ptyDataEvent+conversation, "reattached", true)
@@ -277,7 +304,7 @@ func TestAMountInAStreamBreakStaysFirstAfterTheResubscribe(t *testing.T) {
 	windows := &Windows{windows: a.in.windows, terminals: a.in.terminals}
 	tab := a.terminal(t, `printf 'agent-tab\n'; exec cat`)
 	held(t, a, tab, "agent-tab")
-	release := stall(t, a.r)
+	release := stall(t, a)
 	overflow(a)
 	if err := windows.Start(tab, 80, 24); err != nil {
 		t.Fatal(err)
