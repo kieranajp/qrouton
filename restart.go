@@ -44,7 +44,7 @@ func possessRestart(c *cli.Context) error {
 	var next, log string
 	err := workbench.WithLaunchLockContext(c.Context, func() (err error) {
 		report.RestartAnswer, err = askRestart(c.Context, c.Bool(forceFlag))
-		if report.Result == workbench.RestartDone {
+		if report.Result == workbench.RestartDone || report.Result == workbench.RestartNothing {
 			next = discoverProcess().Socket
 			log = daemonLog(next)
 		}
@@ -53,8 +53,9 @@ func possessRestart(c *cli.Context) error {
 	if err != nil {
 		return err
 	}
-	if report.Result == workbench.RestartDone {
-		// Without the lock, which a window looking for the new daemon needs.
+	if next != "" {
+		// Without the lock, which a window looking for the new daemon needs. A restart
+		// that another one overtook has the same sessions to wait for.
 		var known bool
 		report.Unopened, known = awaitReopened(c.Context, next)
 		report.Unconfirmed = !known

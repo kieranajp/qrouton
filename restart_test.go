@@ -250,10 +250,14 @@ func TestRestartStopsNothingUnlessTheNewDaemonPublishes(t *testing.T) {
 	up.starts(t, socket, "later")
 }
 
-// Catches two restarts at once stopping the agents twice.
+// Catches two restarts at once stopping the agents twice, and the second one
+// answering while the first one's sessions still cannot be opened.
 func TestRestartsAtOnceHandOverOnce(t *testing.T) {
 	up := newUpgrade(t)
-	up.starts(t, up.start(t), "octopus")
+	up.starts(t, up.start(t), "broken", "octopus")
+	if err := os.Rename(filepath.Join(up.root, "broken", "qrouton.json"), filepath.Join(up.root, "broken", "gone")); err != nil {
+		t.Fatal(err)
+	}
 	up.installRelease(t, "2.0.0")
 	own, err := os.Executable()
 	if err != nil {
@@ -269,14 +273,17 @@ func TestRestartsAtOnceHandOverOnce(t *testing.T) {
 				t.Errorf("restart printed %q, %v", out, err)
 			}
 			results[i] = report.Result
+			if len(report.Unopened) != 1 {
+				t.Errorf("the restart that ended in %q waited for %q", report.Result, report.Unopened)
+			}
 		})
 	}
 	asking.Wait()
 	if got := strings.Join(results, " "); got != workbench.RestartDone+" "+workbench.RestartNothing && got != workbench.RestartNothing+" "+workbench.RestartDone {
 		t.Fatalf("two restarts at once = %s", got)
 	}
-	eventually(t, "the agent to come back", func() bool { return len(up.ran(t)) >= 2 })
-	if runs := up.ran(t); len(runs) != 2 || gone(runs[1].pid) {
+	eventually(t, "the agent to come back", func() bool { return len(up.ran(t)) >= 3 })
+	if runs := up.ran(t); len(runs) != 3 || gone(runs[2].pid) {
 		t.Fatalf("the agent started %d times", len(runs))
 	}
 }
