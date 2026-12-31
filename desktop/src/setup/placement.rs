@@ -72,7 +72,7 @@ fn reason(item: &v1::PlacementItem) -> Cow<'_, str> {
         return "A move was interrupted. Restore access to both folders and restart qrouton."
             .into();
     }
-    if item.reason == "conflict"
+    if item.both_exist
         && let Some(to) = known(&item.to)
     {
         return format!(
@@ -85,15 +85,18 @@ fn reason(item: &v1::PlacementItem) -> Cow<'_, str> {
         "destination-missing" => "Create the destination folder or reconnect the drive.",
         "cross-device" => "The folders are on different disks. Choose folders on the same disk.",
         "link-broken" | "no-thoughts-link" => "Repair the link to this session’s thoughts folder.",
-        "conflict" => "Rename the folder that already has this session’s name at the destination.",
+        "conflict" if item.both_exist => {
+            "Rename the folder that already has this session’s name at the destination."
+        }
+        "conflict" => "Check both folders before you rename either. One may hold the only copy.",
         "outside-roots" => "Add the folder that holds these documents to your thoughts folders.",
         _ => &item.detail,
     };
     reason.into()
 }
 
-/// The sessions that a move left behind. Only a clash proves that the documents are still in
-/// the old folder, since a move can fail after it has taken them.
+/// The sessions that a move left behind. Only a daemon that found both folders proves
+/// that the documents are still in the old one, since a move can fail after it has taken them.
 fn failed(rows: &[v1::PlacementRow], outcomes: &[v1::PlacementOutcome]) -> Vec<v1::PlacementItem> {
     rows.iter()
         .filter_map(|row| {
@@ -107,8 +110,9 @@ fn failed(rows: &[v1::PlacementRow], outcomes: &[v1::PlacementOutcome]) -> Vec<v
                 from: row
                     .from
                     .clone()
-                    .filter(|_| reply.is_some_and(|o| o.result == "conflict")),
+                    .filter(|_| reply.is_some_and(|o| o.both_exist)),
                 to: row.to.clone(),
+                both_exist: reply.is_some_and(|o| o.both_exist),
                 reason: reply.map(|o| o.result.clone()).unwrap_or_default(),
                 detail: reply
                     .map(|o| o.detail.clone())
@@ -304,6 +308,7 @@ impl Placement {
         let outcome = v1::PlacementOutcome {
             slug: row.slug.clone(),
             result: "conflict".into(),
+            both_exist: true,
             ..Default::default()
         };
         self.report = v1::PlacementView {
@@ -681,6 +686,7 @@ mod tests {
             [("a", "moved"), ("b", "conflict")].map(|(slug, result)| v1::PlacementOutcome {
                 slug: slug.into(),
                 result: result.into(),
+                both_exist: result == "conflict",
                 ..Default::default()
             });
         let left = failed(&rows, &outcomes);
@@ -738,9 +744,21 @@ mod tests {
         let clash = v1::PlacementOutcome {
             slug: "a".into(),
             result: "conflict".into(),
+            both_exist: true,
             ..Default::default()
         };
+        // An older daemon says conflict without confirming the old folder.
+        let mut legacy = clash.clone();
+        legacy.both_exist = false;
+        let doubt = failed(&[row.clone()], &[legacy]);
+        assert_eq!(known(&doubt[0].from), None);
+        assert_eq!(unmoved(&doubt, 0).1, "");
+        assert_eq!(
+            reason(&doubt[0]),
+            "Check both folders before you rename either. One may hold the only copy."
+        );
         let mut unsure = clash.clone();
+        unsure.both_exist = false;
         (unsure.result, unsure.detail) = ("failed".into(), "relink: denied".into());
         let lost = failed(&[row.clone()], &[unsure]);
         assert_eq!(known(&lost[0].from), None);

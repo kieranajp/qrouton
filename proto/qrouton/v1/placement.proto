@@ -25,6 +25,9 @@ message PlacementItem {
   string detail = 5;
   PlacementRoot from = 6;
   PlacementRoot to = 7;
+  // both_exist confirms that a conflict found the old and the new folder. An older
+  // daemon also says conflict when only the new one is left.
+  bool both_exist = 8;
 }
 
 // PlacementRow is a PlacementItem with leaving: a session moving out of a
@@ -52,6 +55,8 @@ message PlacementOutcome {
   string slug = 1;
   string result = 2;
   string detail = 3;
+  // both_exist is as in PlacementItem.
+  bool both_exist = 4;
 }
 
 message PlacementServiceCheckRequest {}

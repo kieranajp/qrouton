@@ -20,6 +20,7 @@
   ],
   "pending": [
     {
+      "bothExist": true,
       "detail": "pending.detail",
       "from": {
         "id": "pending.from.id",
@@ -38,6 +39,7 @@
   "relaunchNote": "relaunchNote",
   "skipped": [
     {
+      "bothExist": true,
       "detail": "skipped.detail",
       "from": {
         "id": "skipped.from.id",

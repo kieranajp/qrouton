@@ -329,8 +329,12 @@ func TestAnExistingDestinationIsAConflict(t *testing.T) {
 	dir := f.legacy("taken", "acme")
 	mustMkdir(t, filepath.Join(f.work, "taken"))
 	before := f.snapshot()
-	expectItem(t, f.scan(), "taken", StateSkipped)
-	expectOutcome(t, f.move("taken"), "taken", ResultConflict)
+	if item := expectItem(t, f.scan(), "taken", StateSkipped); !item.BothExist {
+		t.Fatal("the report does not confirm both folders")
+	}
+	if o := expectOutcome(t, f.move("taken"), "taken", ResultConflict); !o.BothExist {
+		t.Fatal("the outcome does not confirm both folders")
+	}
 	if after := f.snapshot(); !reflect.DeepEqual(before, after) {
 		t.Fatal("a conflict changed the tree")
 	}
@@ -512,7 +516,7 @@ func TestAnUnmarkedDestinationIsNeverAdopted(t *testing.T) {
 			mustWrite(t, filepath.Join(f.work, "borrowed", moveMarker), mark)
 		}
 		before := f.snapshot()
-		if item := expectItem(t, f.scan(), "borrowed", StateSkipped); item.Reason != ReasonLinkBroken {
+		if item := expectItem(t, f.scan(), "borrowed", StateSkipped); item.Reason != ReasonLinkBroken || item.BothExist {
 			t.Fatalf("marker %q: reason %s", mark, item.Reason)
 		}
 		if after := f.snapshot(); !reflect.DeepEqual(before, after) {

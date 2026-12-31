@@ -30,5 +30,5 @@ func (p *placementService) Close(context.Context, *qroutonv1.PlacementServiceClo
 }
 
 func placementOutcome(o placement.Outcome) *qroutonv1.PlacementOutcome {
-	return &qroutonv1.PlacementOutcome{Slug: o.Slug, Result: string(o.Result), Detail: o.Detail}
+	return &qroutonv1.PlacementOutcome{Slug: o.Slug, Result: string(o.Result), Detail: o.Detail, BothExist: o.BothExist}
 }
