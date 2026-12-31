@@ -15,24 +15,24 @@ import (
 // TodoItem is one open item of a session's todo documents. Path is
 // session-relative and Line one-based, so a click opens the pane at the item.
 type TodoItem struct {
-	Text string `json:"text"`
-	Path string `json:"path"`
-	Line int    `json:"line"`
+	Text string
+	Path string
+	Line int
 }
 
 // TodoDocument is one todo document of a session. Path is session-relative and
 // Open counts its open items.
 type TodoDocument struct {
-	Path  string `json:"path"`
-	Title string `json:"title"`
-	Open  int    `json:"open"`
+	Path  string
+	Title string
+	Open  int
 }
 
 // TodoRollup is what a session row says about its open todos. Items holds the
 // next open item.
 type TodoRollup struct {
-	Open  int        `json:"open"`
-	Items []TodoItem `json:"items"`
+	Open  int
+	Items []TodoItem
 }
 
 // TodosIn is a session's open todo items in document order, reading its todo

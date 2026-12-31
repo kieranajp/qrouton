@@ -22,8 +22,8 @@ const (
 
 // Problem is one reason a draft cannot be assembled yet, carrying its own copy.
 type Problem struct {
-	Field   Field  `json:"field"`
-	Message string `json:"message"`
+	Field   Field
+	Message string
 
 	taken bool
 }

@@ -175,24 +175,6 @@ func TestFieldsCarryTheSessionsSlug(t *testing.T) {
 	}
 }
 
-// The page reads both off the chrome payload: without them it can name no
-// session and attach to no conversation.
-func TestTheSlugAndTerminalReachTheWire(t *testing.T) {
-	b, err := json.Marshal(Fields{Slug: "extract-billing", Terminal: "term-1"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var keyed map[string]any
-	if err := json.Unmarshal(b, &keyed); err != nil {
-		t.Fatal(err)
-	}
-	for key, want := range map[string]string{"slug": "extract-billing", "terminal": "term-1"} {
-		if keyed[key] != want {
-			t.Fatalf("%q marshalled as %v, want %q", key, keyed[key], want)
-		}
-	}
-}
-
 func TestDocumentsAreClassifiedByArtifactTaxonomyThenFilenamePrefix(t *testing.T) {
 	root := t.TempDir()
 	dir := sessionDir(t, root, session.Manifest{Slug: "webhook"})
@@ -410,17 +392,6 @@ func TestSessionRowsWithoutRepositoriesCarryAnEmptyList(t *testing.T) {
 	if rows[0].Repos == nil {
 		t.Fatal("a session with no repositories carries a nil repository list")
 	}
-	b, err := json.Marshal(rows[0])
-	if err != nil {
-		t.Fatal(err)
-	}
-	var keyed map[string]json.RawMessage
-	if err := json.Unmarshal(b, &keyed); err != nil {
-		t.Fatal(err)
-	}
-	if got := string(keyed["repos"]); got != "[]" {
-		t.Fatalf("repos marshalled as %s, want []", got)
-	}
 }
 
 func TestSessionRowsCarryWhenTheyWereLastShown(t *testing.T) {
@@ -573,35 +544,6 @@ func TestReposReportsNothingWithoutABaseBranch(t *testing.T) {
 	stats := Repos(t.Context(), dir)
 	if len(stats) != 1 || stats[0].Measured {
 		t.Fatalf("stats = %#v, want an unmeasured repository", stats)
-	}
-}
-
-// A nil slice marshals as null, which the page's defaults do not defend against
-// — it reaches a .length, throws, and unwinds the render before the fields
-// registered after it ever run.
-func TestEmptySlicesMarshalAsArraysNotNull(t *testing.T) {
-	root := t.TempDir()
-	dir := sessionDir(t, root, session.Manifest{Slug: "bare", Mode: session.ModeAssistant})
-
-	fields := Read(dir)
-	fields.Repos = Repos(t.Context(), dir)
-
-	b, err := json.Marshal(fields)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var keyed map[string]json.RawMessage
-	if err := json.Unmarshal(b, &keyed); err != nil {
-		t.Fatal(err)
-	}
-	for _, key := range []string{"sessions", "documents", "repositoryDocuments", "repos", "todos"} {
-		if string(keyed[key]) == "null" {
-			t.Errorf("%q marshalled as null", key)
-		}
-	}
-	// The failure paths are the ones that reach for a bare nil.
-	if got := Repos(t.Context(), t.TempDir()); got == nil {
-		t.Error("Repos returned nil for a directory with no manifest")
 	}
 }
 

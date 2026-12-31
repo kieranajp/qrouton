@@ -49,24 +49,24 @@ const (
 )
 
 type Root struct {
-	ID   string `json:"id"`
-	Path string `json:"path"`
+	ID   string
+	Path string
 }
 
 type Item struct {
-	Slug   string `json:"slug"`
-	Name   string `json:"name"`
-	State  State  `json:"state"`
-	Reason Reason `json:"reason,omitempty"`
-	Detail string `json:"detail,omitempty"`
-	From   Root   `json:"from"`
-	To     Root   `json:"to"`
+	Slug   string
+	Name   string
+	State  State
+	Reason Reason
+	Detail string
+	From   Root
+	To     Root
 	// BothExist confirms that a conflict found the old and the new folder.
-	BothExist bool `json:"bothExist,omitempty"`
+	BothExist bool
 }
 
 type Report struct {
-	Items []Item `json:"items"`
+	Items []Item
 }
 
 // Misplaced lists the sessions a move would fix.
@@ -92,11 +92,11 @@ func (r Report) with(state State) []Item {
 }
 
 type Outcome struct {
-	Slug   string `json:"slug"`
-	Result Result `json:"result"`
-	Detail string `json:"detail,omitempty"`
+	Slug   string
+	Result Result
+	Detail string
 	// BothExist is as in Item.
-	BothExist bool `json:"bothExist,omitempty"`
+	BothExist bool
 }
 
 type placer struct {

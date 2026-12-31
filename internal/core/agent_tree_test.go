@@ -336,10 +336,6 @@ func TestAgentTreeNamesTheProfile(t *testing.T) {
 			t.Fatalf("%s tree names %q · %q, want Claude Code · Lifesum", name, tree.ProviderLabel, tree.ProfileLabel)
 		}
 	}
-	wire, _ := json.Marshal(coldTree(cfg, dir))
-	if !strings.Contains(string(wire), `"profileLabel":"Lifesum"`) {
-		t.Fatalf("tree on the wire = %s", wire)
-	}
 	if label := coldTree(cfg, profiledSession(t, t.TempDir(), "plain", "claude", "")).ProfileLabel; label != "" {
 		t.Fatalf("a default-profile session names profile %q", label)
 	}

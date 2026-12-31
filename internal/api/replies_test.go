@@ -1,7 +1,6 @@
 package api
 
 import (
-	"encoding/json"
 	"reflect"
 	"testing"
 
@@ -24,10 +23,7 @@ func TestAViewportReportReachesTheCoreWhole(t *testing.T) {
 
 // Catches a running tab shown as one that succeeded.
 func TestARunningTabHasNoExitCode(t *testing.T) {
-	var held core.Surfaces
-	if err := json.Unmarshal([]byte(`{"tabs":[{"id":"running"},{"id":"done","exitCode":0}]}`), &held); err != nil {
-		t.Fatal(err)
-	}
+	held := core.Surfaces{Tabs: []core.DrawnWindow{{ID: "running"}, {ID: "done", ExitCode: new(int32(0))}}}
 	tabs := surfaces(held).GetTabs()
 	if tabs[0].ExitCode != nil || tabs[1].ExitCode == nil {
 		t.Fatalf("exit codes = %v and %v", tabs[0].ExitCode, tabs[1].ExitCode)

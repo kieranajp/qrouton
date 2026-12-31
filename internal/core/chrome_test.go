@@ -2,7 +2,6 @@ package core
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -385,20 +384,6 @@ func (c *chromeClock) advance(by time.Duration) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.at = c.at.Add(by)
-}
-
-func TestAgentTreeJSONNeverCarriesANullList(t *testing.T) {
-	tracker := newAgentActivity(time.Now)
-	tracker.begin(agentProviderClaude, 1)
-	for _, tree := range []status.AgentTree{agentTree(agentActivitySnapshot{}, "", ""), agentTree(tracker.snapshot(), "", "")} {
-		body, err := json.Marshal(tree)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if strings.Contains(string(body), "null") {
-			t.Fatalf("tree marshals a null: %s", body)
-		}
-	}
 }
 
 func TestRepositoryChangeImmediatelyReplacesCachedMeasurementsWithManifestRows(t *testing.T) {

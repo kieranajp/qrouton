@@ -7,13 +7,13 @@ import "github.com/kieranajp/qrouton/internal/config"
 // onto these so nothing here imports launch. An empty Profile is the runner's
 // default account.
 type Runner struct {
-	ID           string `json:"id"`
-	Label        string `json:"label"`
-	Profile      string `json:"profile"`
-	ProfileLabel string `json:"profileLabel"`
-	Installed    bool   `json:"installed"`
+	ID           string
+	Label        string
+	Profile      string
+	ProfileLabel string
+	Installed    bool
 	// DefaultCommand is what starts the runner without an override.
-	DefaultCommand []string `json:"-"`
+	DefaultCommand []string
 }
 
 // Installed keeps only the runners that can actually be started, which is what

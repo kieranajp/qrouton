@@ -40,16 +40,6 @@ type Release struct {
 	Command string
 }
 
-// Newer asks endpoint for the newest release and reports whether it outdates
-// current. An error says nothing either way.
-func Newer(ctx context.Context, client *http.Client, endpoint, current string) (Release, bool, error) {
-	release, err := Latest(ctx, client, endpoint, current)
-	if err != nil || !release.Outdates(current) {
-		return Release{}, false, err
-	}
-	return release, true, nil
-}
-
 // Outdates reports whether r is newer than version.
 func (r Release) Outdates(version string) bool { return newer(r.Version, version) }
 

@@ -36,7 +36,7 @@ func TestNewerComparesVersions(t *testing.T) {
 }
 
 // Catches a release with nowhere to open.
-func TestNewerAnswersTheReleaseItsPageAndWhoAsked(t *testing.T) {
+func TestLatestAnswersTheReleaseItsPageAndWhoAsked(t *testing.T) {
 	for _, c := range []struct{ name, body, url string }{
 		{"page named", `{"tag_name":"v1.4.0","html_url":"https://example.com/v1.4.0"}`, "https://example.com/v1.4.0"},
 		{"page missing", `{"tag_name":"v1.4.0"}`, fallbackURL},
@@ -48,9 +48,9 @@ func TestNewerAnswersTheReleaseItsPageAndWhoAsked(t *testing.T) {
 				fmt.Fprint(w, c.body)
 			}))
 			defer server.Close()
-			release, found, err := Newer(context.Background(), server.Client(), server.URL, "1.0.0")
-			if err != nil || !found || release.Version != "1.4.0" || release.URL != c.url {
-				t.Fatalf("release = %+v, %v, %v", release, found, err)
+			release, err := Latest(context.Background(), server.Client(), server.URL, "1.0.0")
+			if err != nil || release.Version != "1.4.0" || release.URL != c.url {
+				t.Fatalf("release = %+v, %v", release, err)
 			}
 			if agent != "qrouton/1.0.0" {
 				t.Fatalf("user agent = %q", agent)
@@ -69,12 +69,12 @@ func TestOnlyMacOSHasAnUpgradeCommand(t *testing.T) {
 	}
 }
 
-// A reply that names no version must not be taken for "nothing newer".
+// A reply that names no version must not be taken for a release.
 func TestAnAnswerWithoutAVersionIsAnError(t *testing.T) {
 	for _, body := range []string{`{}`, `{"tag_name":"nightly"}`, `{not json`} {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, body) }))
-		if _, found, err := Newer(context.Background(), server.Client(), server.URL, "1.0.0"); err == nil || found {
-			t.Errorf("%s: found = %v, err = %v", body, found, err)
+		if release, err := Latest(context.Background(), server.Client(), server.URL, "1.0.0"); err == nil {
+			t.Errorf("%s answered %+v", body, release)
 		}
 		server.Close()
 	}

@@ -2,12 +2,10 @@ package core
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"reflect"
 	"regexp"
 	"strings"
 	"sync"
@@ -25,45 +23,16 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// Neither domain type is emittable as written: an error marshals to {} and an
-// untagged field reaches the page under its Go name.
-func TestTheRefreshAndProgressEventsRenderEveryFieldAndTheirErrors(t *testing.T) {
+func TestTheRefreshAndProgressEventsCarryTheirErrors(t *testing.T) {
 	t.Parallel()
-	for _, typ := range []reflect.Type{reflect.TypeFor[RefreshEvent](), reflect.TypeFor[ProgressEvent]()} {
-		for i := range typ.NumField() {
-			if typ.Field(i).Tag.Get("json") == "" {
-				t.Errorf("%s.%s reaches the page under its Go name", typ.Name(), typ.Field(i).Name)
-			}
-		}
+	refresh := newRefreshEvent(4, github.RefreshMsg{Owner: "acme", State: github.RefreshFailed, Err: errors.New("unavailable")})
+	if refresh.Error != "unavailable" || refresh.Generation != 4 {
+		t.Fatalf("refresh event = %+v", refresh)
 	}
-
-	refresh, err := json.Marshal(newRefreshEvent(4, github.RefreshMsg{
-		Owner: "acme", State: github.RefreshFailed, Err: errors.New("unavailable")}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var decodedRefresh map[string]any
-	if err := json.Unmarshal(refresh, &decodedRefresh); err != nil {
-		t.Fatal(err)
-	}
-	if decodedRefresh["error"] != "unavailable" || decodedRefresh["generation"] != 4.0 {
-		t.Fatalf("refresh event = %s", refresh)
-	}
-
-	repo := github.Repo{Org: "acme", Name: "api"}
-	progress, err := json.Marshal(newProgressEvent("cleanup", session.Progress{
-		Step: session.ProgressMirror, Status: session.ProgressFailed, Repo: &repo,
-		Role: session.RepoRoleEditing, Err: errors.New("clone failed")}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var decodedProgress map[string]any
-	if err := json.Unmarshal(progress, &decodedProgress); err != nil {
-		t.Fatal(err)
-	}
-	if decodedProgress["error"] != "clone failed" || decodedProgress["repo"] != "acme/api" ||
-		decodedProgress["session"] != "cleanup" || decodedProgress["role"] != "editing" {
-		t.Fatalf("progress event = %s", progress)
+	progress := newProgressEvent("cleanup", session.Progress{Step: session.ProgressMirror, Status: session.ProgressFailed,
+		Repo: &github.Repo{Org: "acme", Name: "api"}, Role: session.RepoRoleEditing, Err: errors.New("clone failed")})
+	if progress.Error != "clone failed" || progress.Repo != "acme/api" || progress.Session != "cleanup" || progress.Role != "editing" {
+		t.Fatalf("progress event = %+v", progress)
 	}
 }
 

@@ -14,13 +14,13 @@ import (
 // OllamaStatus is what the page draws semantic search from. Installed answers
 // only for an unreachable Ollama.
 type OllamaStatus struct {
-	State     string `json:"state"`
-	Model     string `json:"model"`
-	Detail    string `json:"detail,omitempty"`
-	Completed int64  `json:"completed,omitempty"`
-	Total     int64  `json:"total,omitempty"`
-	Reason    string `json:"reason,omitempty"`
-	Installed bool   `json:"installed,omitempty"`
+	State     string
+	Model     string
+	Detail    string
+	Completed int64
+	Total     int64
+	Reason    string
+	Installed bool
 }
 
 type OllamaClient interface {

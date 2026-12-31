@@ -492,33 +492,34 @@ func (r *registry) announce(owner *SessionState) {
 	r.events.WindowsOpened(r.surfaces(owner))
 }
 
-type drawnWindow struct {
-	ID          string                   `json:"id"`
-	Label       string                   `json:"label"`
-	Badge       string                   `json:"badge,omitempty"`
-	Icon        workbench.WindowIcon     `json:"icon,omitempty"`
-	Kind        string                   `json:"kind"`
-	Status      string                   `json:"status,omitempty"`
-	Pinned      bool                     `json:"pinned,omitempty"`
-	ExitCode    *int32                   `json:"exitCode,omitempty"`
-	Stopped     bool                     `json:"stopped"`
-	CommandName string                   `json:"commandName"`
-	Source      string                   `json:"source"`
-	Format      workbench.DocumentFormat `json:"format"`
-	Deck        bool                     `json:"deck"`
+// DrawnWindow is one open tab as a window draws it.
+type DrawnWindow struct {
+	ID          string
+	Label       string
+	Badge       string
+	Icon        workbench.WindowIcon
+	Kind        string
+	Status      string
+	Pinned      bool
+	ExitCode    *int32
+	Stopped     bool
+	CommandName string
+	Source      string
+	Format      workbench.DocumentFormat
+	Deck        bool
 
 	// Artifact colours the badge. Kind is the window's own, terminal or
 	// document, which says nothing about which artifact a document holds.
-	Artifact string `json:"artifact,omitempty"`
+	Artifact string
 }
 
 // Surfaces names one session's open tabs in tab order.
 type Surfaces struct {
-	Session  string        `json:"session"`
-	Selected string        `json:"selected"`
-	Tabs     []drawnWindow `json:"tabs"`
+	Session  string
+	Selected string
+	Tabs     []DrawnWindow
 	// Choice orders deliberate selections, so a client can tell a new one from its own.
-	Choice uint64 `json:"-"`
+	Choice uint64
 }
 
 func (r *registry) surfacesBySlug(slug string) Surfaces {
@@ -529,9 +530,9 @@ func (r *registry) surfaces(owner *SessionState) Surfaces {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	live := r.ordered(owner)
-	out := Surfaces{Session: owner.Slug(), Selected: r.selected[owner].id, Choice: r.selected[owner].choice, Tabs: []drawnWindow{}}
+	out := Surfaces{Session: owner.Slug(), Selected: r.selected[owner].id, Choice: r.selected[owner].choice, Tabs: []DrawnWindow{}}
 	for _, window := range live {
-		drawn := drawnWindow{
+		drawn := DrawnWindow{
 			ID: fmt.Sprintf(windowIDFormat, window.seq), Label: window.opts.Label,
 			Badge: window.opts.Badge, Icon: window.opts.Icon, Kind: string(window.opts.Kind), Status: tabStatus(window),
 			Pinned: pinned(window),

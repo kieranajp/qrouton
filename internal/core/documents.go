@@ -21,40 +21,40 @@ import (
 // session file it came from, if it came from one, and the source lines the page
 // should scroll to and mark. Zero lines leave the page at the top.
 type Document struct {
-	Text          string          `json:"text"`
-	Hash          string          `json:"hash"`
-	Format        string          `json:"format"`
-	Source        string          `json:"source"`
-	Path          string          `json:"path,omitempty"`
-	Kind          string          `json:"kind,omitempty"`
-	Deck          bool            `json:"deck,omitempty"`
-	Tells         []string        `json:"tells,omitempty"`
-	BySection     bool            `json:"bySection,omitempty"`
-	Fields        []string        `json:"fields,omitempty"`
-	Problems      []string        `json:"problems,omitempty"`
-	AssetToken    string          `json:"assetToken,omitempty"`
-	Line          int             `json:"line"`
-	To            int             `json:"to"`
-	ViewportEpoch uint64          `json:"viewportEpoch,omitempty"`
-	Assets        []documentAsset `json:"assets,omitempty"`
-	CurrentIndex  int             `json:"currentIndex,omitempty"`
-	Revision      uint64          `json:"revision,omitempty"`
-	Focus         uint64          `json:"focus,omitempty"`
+	Text          string
+	Hash          string
+	Format        string
+	Source        string
+	Path          string
+	Kind          string
+	Deck          bool
+	Tells         []string
+	BySection     bool
+	Fields        []string
+	Problems      []string
+	AssetToken    string
+	Line          int
+	To            int
+	ViewportEpoch uint64
+	Assets        []documentAsset
+	CurrentIndex  int
+	Revision      uint64
+	Focus         uint64
 }
 
 type documentAsset struct {
-	Source string `json:"source"`
-	Path   string `json:"path,omitempty"`
-	URL    string `json:"url"`
-	Kind   string `json:"kind"`
+	Source string
+	Path   string
+	URL    string
+	Kind   string
 }
 
 type ViewportReport struct {
-	Epoch     uint64                   `json:"epoch"`
-	Seq       uint64                   `json:"seq"`
-	Available bool                     `json:"available"`
-	Selected  bool                     `json:"selected"`
-	Intervals []workbench.LineInterval `json:"intervals"`
+	Epoch     uint64
+	Seq       uint64
+	Available bool
+	Selected  bool
+	Intervals []workbench.LineInterval
 }
 
 type documents struct {

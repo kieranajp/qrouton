@@ -11,10 +11,10 @@ import (
 // its opening marker sits on, and either the SVG, the reason there is none, or
 // neither while it is still being laid out.
 type RenderedDiagram struct {
-	Request uint64 `json:"request"`
-	Line    int    `json:"line"`
-	SVG     string `json:"svg,omitempty"`
-	Error   string `json:"error,omitempty"`
+	Request uint64
+	Line    int
+	SVG     string
+	Error   string
 }
 
 // diagramWorker lays a document's d2 fences out off the goroutine that asked

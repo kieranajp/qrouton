@@ -11,8 +11,6 @@ import (
 	"time"
 
 	d2log "github.com/d2lang/d2/lib/log"
-
-	"github.com/kieranajp/qrouton/internal/theme"
 )
 
 func renderer(t *testing.T, timeout time.Duration) *Renderer {
@@ -57,7 +55,6 @@ func TestRenderPaintsTheDiagramInThePalette(t *testing.T) {
 		"d2's own border blue": "#0D32B2",
 		"d2's own ink":         "#0A0F25",
 		"d2's own paper":       "#FFFFFF",
-		"the old ground":       strings.ToUpper(theme.Base),
 	} {
 		if strings.Contains(strings.ToUpper(svg), colour) {
 			t.Errorf("%s (%s) survived the overrides", name, colour)

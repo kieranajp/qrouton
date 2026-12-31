@@ -19,14 +19,14 @@ type bugReportRecord struct {
 }
 
 type BugReportPreview struct {
-	Report         workbench.BugReport `json:"report"`
-	Title          string              `json:"title"`
-	Body           string              `json:"body"`
-	Destination    string              `json:"destination"`
-	CreateLabel    string              `json:"createLabel"`
-	CancelLabel    string              `json:"cancelLabel"`
-	CloseLabel     string              `json:"closeLabel"`
-	UnknownMessage string              `json:"unknownMessage"`
+	Report         workbench.BugReport
+	Title          string
+	Body           string
+	Destination    string
+	CreateLabel    string
+	CancelLabel    string
+	CloseLabel     string
+	UnknownMessage string
 }
 
 type BugReports struct {
