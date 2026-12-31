@@ -387,3 +387,30 @@ exit $status
 		t.Fatalf("the mirror still lists the checkout: %q, %v", list, err)
 	}
 }
+
+// Catches a token in a clone address reaching the daemon's log or the dialog.
+func TestAFailedCloneNeverShowsASecretInItsAddress(t *testing.T) {
+	for _, address := range []string{
+		"https://user:SECRET@example.invalid/org/svc.git",
+		"https://user:SEC/SECRET@example.invalid/org/svc.git",
+		"https://SECRET@example.invalid/org/svc.git",
+		"https://example.invalid/org/svc.git?token=SECRET",
+	} {
+		t.Setenv("FAKE_GIT_SAYS", "fatal: unable to access '"+address+"/': refused\n")
+		fakeGit(t, "printf %s \"$FAKE_GIT_SAYS\" >&2; exit 128\n")
+		err := ensureMirror(t.Context(), t.TempDir(), "org", "svc", address, "main", nil)
+		if err == nil {
+			t.Fatal("the clone passed")
+		}
+		detail := GitDetail(err)
+		if strings.Contains(detail, "SECRET") || strings.Contains(err.Error(), "SECRET") {
+			t.Errorf("%s leaked: %q, %q", address, err, detail)
+		}
+		if !strings.Contains(detail, "https://example.invalid/org/svc.git") {
+			t.Errorf("the log lost the address: %q", detail)
+		}
+	}
+	if got, want := withoutSecrets("git@example.invalid:org/svc.git"), "git@example.invalid:org/svc.git"; got != want {
+		t.Errorf("an SSH address = %q", got)
+	}
+}

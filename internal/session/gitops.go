@@ -46,7 +46,17 @@ func gitFailed(ctx context.Context, args []string, err error, output []byte) err
 	if cause != nil {
 		err = cause
 	}
-	return &gitError{args: args, err: err, output: string(output), stopped: cause != nil}
+	shown := make([]string, len(args))
+	for i, arg := range args {
+		shown[i] = withoutSecrets(arg)
+	}
+	return &gitError{args: shown, err: err, output: withoutSecrets(string(output)), stopped: cause != nil}
+}
+
+// withoutSecrets drops the login and the query from every address in text, since either
+// can hold a token.
+func withoutSecrets(text string) string {
+	return addressSecrets.ReplaceAllString(text, "$1$2")
 }
 
 // mirrorFailed shortens a failed clone or fetch to one line and keeps git's own error inside.
