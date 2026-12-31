@@ -956,7 +956,7 @@ mod tests {
         assert_eq!(open_count(&motion, &view.dashboard), "1 open");
     }
 
-    /// Catches an icon that turns with nobody waiting, or that never stops.
+    /// Catches an icon that turns with nobody waiting, or that turns on after a check ends.
     #[test]
     fn a_timed_refresh_never_turns_the_icon() {
         let mut motion = Motion::default();

@@ -39,16 +39,20 @@ fn sessions(n: usize) -> String {
     format!("{n} {}", if n == 1 { "session" } else { "sessions" })
 }
 
-/// The title and the line below it when a move leaves some sessions where they were.
-fn unmoved(left: usize, moved: usize) -> (String, String) {
-    let whose = if left == 1 { "Its" } else { "Their" };
-    let mut lead = format!("{whose} documents are safe where they were.");
+/// The title and the line below it when a move leaves some sessions behind.
+fn unmoved(left: &[v1::PlacementItem], moved: usize) -> (String, String) {
+    let mut lead = Vec::new();
+    if left.iter().all(|item| known(&item.from).is_some()) {
+        let whose = if left.len() == 1 { "Its" } else { "Their" };
+        lead.push(format!("{whose} documents are safe where they were."));
+    }
     match moved {
         0 => (),
-        1 => lead.push_str(" The other one moved."),
-        n => lead.push_str(&format!(" The other {n} moved.")),
+        1 => lead.push("The other one moved.".into()),
+        n => lead.push(format!("The other {n} moved.")),
     }
-    (format!("{} didn’t move", sessions(left)), lead)
+    let title = format!("{} didn’t move", sessions(left.len()));
+    (title, lead.join(" "))
 }
 
 /// The folder that every one of these sessions moves from, and the one it moves to.
@@ -72,7 +76,7 @@ fn reason(item: &v1::PlacementItem) -> Cow<'_, str> {
         && let Some(to) = known(&item.to)
     {
         return format!(
-            "{to} already has a folder with this session’s name. Rename or remove that folder, then move it from Settings."
+            "{to} already has a folder with this session’s name. Rename that folder, then move it from Settings."
         )
         .into();
     }
@@ -88,6 +92,8 @@ fn reason(item: &v1::PlacementItem) -> Cow<'_, str> {
     reason.into()
 }
 
+/// The sessions that a move left behind. Only a clash proves that the documents are still in
+/// the old folder, since a move can fail after it has taken them.
 fn failed(rows: &[v1::PlacementRow], outcomes: &[v1::PlacementOutcome]) -> Vec<v1::PlacementItem> {
     rows.iter()
         .filter_map(|row| {
@@ -98,7 +104,10 @@ fn failed(rows: &[v1::PlacementRow], outcomes: &[v1::PlacementOutcome]) -> Vec<v
             Some(v1::PlacementItem {
                 slug: row.slug.clone(),
                 name: row.name.clone(),
-                from: row.from.clone(),
+                from: row
+                    .from
+                    .clone()
+                    .filter(|_| reply.is_some_and(|o| o.result == "conflict")),
                 to: row.to.clone(),
                 reason: reply.map(|o| o.result.clone()).unwrap_or_default(),
                 detail: reply
@@ -355,8 +364,8 @@ impl Render for Placement {
         } else if waiting {
             self.report.relaunch_note.clone()
         } else if self.finished && blocked > 0 {
-            let (title, detail) = unmoved(blocked, self.moved);
-            lead = Some(detail);
+            let (title, detail) = unmoved(&self.report.skipped, self.moved);
+            lead = Some(detail).filter(|d| !d.is_empty());
             title
         } else if self.finished {
             "Documents moved.".into()
@@ -369,7 +378,8 @@ impl Render for Placement {
             } else if self.manual {
                 format!("Move documents from {n}?")
             } else {
-                lead = Some(OLD_FOLDERS.into());
+                // An interrupted move opens this too, whether or not a folder changed.
+                lead = self.report.pending.is_empty().then(|| OLD_FOLDERS.into());
                 format!("Move documents for {n}?")
             }
         } else if blocked > 0 {
@@ -684,7 +694,20 @@ mod tests {
     // Catches a dialog that hides that the rest moved, or where the unmoved documents are.
     #[test]
     fn a_partial_move_says_what_moved_and_where_the_rest_is() {
-        for (left, moved, title, lead) in [
+        let root = |path: &str| {
+            Some(v1::PlacementRoot {
+                path: path.into(),
+                ..Default::default()
+            })
+        };
+        let left = |n: usize| {
+            let item = v1::PlacementItem {
+                from: root("~/old"),
+                ..Default::default()
+            };
+            vec![item; n]
+        };
+        for (n, moved, title, lead) in [
             (
                 1,
                 1,
@@ -704,14 +727,8 @@ mod tests {
                 "Their documents are safe where they were.",
             ),
         ] {
-            assert_eq!(unmoved(left, moved), (title.into(), lead.into()));
+            assert_eq!(unmoved(&left(n), moved), (title.into(), lead.into()));
         }
-        let root = |path: &str| {
-            Some(v1::PlacementRoot {
-                path: path.into(),
-                ..Default::default()
-            })
-        };
         let row = v1::PlacementRow {
             slug: "a".into(),
             from: root("~/old"),
@@ -723,11 +740,17 @@ mod tests {
             result: "conflict".into(),
             ..Default::default()
         };
+        let mut unsure = clash.clone();
+        (unsure.result, unsure.detail) = ("failed".into(), "relink: denied".into());
+        let lost = failed(&[row.clone()], &[unsure]);
+        assert_eq!(known(&lost[0].from), None);
+        assert_eq!(unmoved(&lost, 1).1, "The other one moved.");
+        assert_eq!(reason(&lost[0]), "relink: denied");
         let mut left = failed(&[row], &[clash]).remove(0);
         assert_eq!(known(&left.from), Some("~/old"));
         assert_eq!(
             reason(&left),
-            "~/new already has a folder with this session’s name. Rename or remove that folder, then move it from Settings."
+            "~/new already has a folder with this session’s name. Rename that folder, then move it from Settings."
         );
         left.to = None;
         assert_eq!(

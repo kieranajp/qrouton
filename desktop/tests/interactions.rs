@@ -7214,3 +7214,35 @@ fn a_session_without_a_summary_shows_its_name_and_one_branch(cx: &mut TestAppCon
     assert!(cx.debug_bounds("session-title").is_none());
     assert!(cx.debug_bounds("tier-Branch").is_some());
 }
+
+// Catches a copy that loses the end of a path, because the row shows less than the file has.
+#[gpui::test]
+fn a_path_cut_at_its_start_is_still_copied_whole(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, MouseButton::Left, point, px, size};
+    let (_root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(size(px(1000.), px(900.)));
+    let path = format!("{}é/retry.go", "packages/dashboard/src/".repeat(8));
+    let text = format!("diff --git a/{path} b/{path}\n@@ -1 +1 @@\n+x\n");
+    sender.send_modify(|view| {
+        let doc = Arc::make_mut(view.documents.get_mut("plan").unwrap());
+        (doc.format, doc.text) = ("diff".into(), text);
+    });
+    cx.run_until_parked();
+    tree(cx);
+    let row = cx.debug_bounds("document-plan-0").unwrap();
+    let facts = cx.debug_bounds("file-facts-0").unwrap();
+    assert!(row.right() <= facts.left(), "the path covers the counts");
+    let y = row.top() + px(10.);
+    let (from, to) = (point(row.left(), y), point(row.right() - px(1.), y));
+    cx.simulate_mouse_down(from, Left, Modifiers::default());
+    cx.simulate_mouse_move(to, Left, Modifiers::default());
+    cx.simulate_mouse_up(to, Left, Modifiers::default());
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-c"
+    } else {
+        "ctrl-c"
+    });
+    let copied = cx.read_from_clipboard().and_then(|item| item.text());
+    assert!(copied.is_some_and(|text| text.ends_with("é/retry.go") && path.ends_with(&text)));
+}
