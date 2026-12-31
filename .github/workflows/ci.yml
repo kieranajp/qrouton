@@ -139,7 +139,8 @@ jobs:
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
             desktop/target/
-          key: cargo-window-${{ runner.os }}-${{ hashFiles('desktop/rust-toolchain.toml', 'desktop/Cargo.lock') }}
+          key: cargo-window-${{ runner.os }}-${{ hashFiles('desktop/rust-toolchain.toml') }}-${{ hashFiles('desktop/Cargo.lock') }}
+          restore-keys: cargo-window-${{ runner.os }}-${{ hashFiles('desktop/rust-toolchain.toml') }}-
       - run: make window-check
       - run: make window-crash-check
 
@@ -239,9 +240,13 @@ jobs:
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
             ${{ github.event_name != 'workflow_dispatch' && 'desktop/target/' || '' }}
-          key: cargo-deb-${{ runner.os }}-${{ hashFiles('desktop/rust-toolchain.toml', 'desktop/Cargo.lock', 'desktop/Cargo.toml') }}
+          key: cargo-deb-${{ runner.os }}-${{ hashFiles('desktop/rust-toolchain.toml') }}-${{ hashFiles('desktop/Cargo.lock', 'desktop/Cargo.toml', 'rpc-rs/Cargo.toml', 'desktop/about.*') }}
+          restore-keys: cargo-deb-${{ runner.os }}-${{ hashFiles('desktop/rust-toolchain.toml') }}-
       # Numbered above every release, so that installing it over one is an upgrade.
       - run: make deb-check VERSION=0.99.0
+        env:
+          # Only a manual run keeps its package, so the others compress it lightly.
+          DEB_COMPRESSION: ${{ github.event_name != 'workflow_dispatch' && '1' || '' }}
       - name: Open windows from the package and upgrade to it
         run: ./build/linux/verify-desktop.sh dist/qrouton_0.99.0_amd64.deb
       - name: Upload window screenshots

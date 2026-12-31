@@ -55,7 +55,7 @@ printf 'Package: qrouton\nVersion: %s\nArchitecture: amd64\nSection: devel\nPrio
 chmod 755 "$staged/DEBIAN"
 chmod 644 "$staged/DEBIAN/control"
 archive="qrouton_${version}_amd64.deb"
-dpkg-deb --root-owner-group --build "$staged" "$work/$archive"
+dpkg-deb ${DEB_COMPRESSION:+"-z$DEB_COMPRESSION"} --root-owner-group --build "$staged" "$work/$archive"
 (
 	cd "$work"
 	sha256sum "$archive" > checksums-linux-amd64.txt
