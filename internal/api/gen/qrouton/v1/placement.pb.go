@@ -282,7 +282,6 @@ type PlacementView struct {
 	Misplaced     []*PlacementRow        `protobuf:"bytes,1,rep,name=misplaced,proto3" json:"misplaced,omitempty"`
 	Skipped       []*PlacementItem       `protobuf:"bytes,2,rep,name=skipped,proto3" json:"skipped,omitempty"`
 	Pending       []*PlacementItem       `protobuf:"bytes,3,rep,name=pending,proto3" json:"pending,omitempty"`
-	LeavingNote   string                 `protobuf:"bytes,4,opt,name=leaving_note,json=leavingNote,proto3" json:"leaving_note,omitempty"`
 	RelaunchNote  string                 `protobuf:"bytes,5,opt,name=relaunch_note,json=relaunchNote,proto3" json:"relaunch_note,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -337,13 +336,6 @@ func (x *PlacementView) GetPending() []*PlacementItem {
 		return x.Pending
 	}
 	return nil
-}
-
-func (x *PlacementView) GetLeavingNote() string {
-	if x != nil {
-		return x.LeavingNote
-	}
-	return ""
 }
 
 func (x *PlacementView) GetRelaunchNote() string {
@@ -761,13 +753,12 @@ const file_qrouton_v1_placement_proto_rawDesc = "" +
 	"\x06detail\x18\x05 \x01(\tR\x06detail\x12-\n" +
 	"\x04from\x18\x06 \x01(\v2\x19.qrouton.v1.PlacementRootR\x04from\x12)\n" +
 	"\x02to\x18\a \x01(\v2\x19.qrouton.v1.PlacementRootR\x02to\x12\x18\n" +
-	"\aleaving\x18\b \x01(\bR\aleaving\"\xf9\x01\n" +
+	"\aleaving\x18\b \x01(\bR\aleaving\"\xea\x01\n" +
 	"\rPlacementView\x126\n" +
 	"\tmisplaced\x18\x01 \x03(\v2\x18.qrouton.v1.PlacementRowR\tmisplaced\x123\n" +
 	"\askipped\x18\x02 \x03(\v2\x19.qrouton.v1.PlacementItemR\askipped\x123\n" +
-	"\apending\x18\x03 \x03(\v2\x19.qrouton.v1.PlacementItemR\apending\x12!\n" +
-	"\fleaving_note\x18\x04 \x01(\tR\vleavingNote\x12#\n" +
-	"\rrelaunch_note\x18\x05 \x01(\tR\frelaunchNote\"u\n" +
+	"\apending\x18\x03 \x03(\v2\x19.qrouton.v1.PlacementItemR\apending\x12#\n" +
+	"\rrelaunch_note\x18\x05 \x01(\tR\frelaunchNoteJ\x04\b\x04\x10\x05R\fleaving_note\"u\n" +
 	"\x10PlacementOutcome\x12\x12\n" +
 	"\x04slug\x18\x01 \x01(\tR\x04slug\x12\x16\n" +
 	"\x06result\x18\x02 \x01(\tR\x06result\x12\x16\n" +

@@ -85,7 +85,7 @@ func TestReduceKeepsTheCallerOfADepthTwoSpawn(t *testing.T) {
 func TestReduceReadsAForegroundOutcome(t *testing.T) {
 	post := find(reduced(t, "run3-fg-hooks"), agentCalls(HookPostToolUse))[0]
 	if post.Outcome == nil || post.Outcome.Status != "completed" || post.Outcome.Tokens != 42191 ||
-		post.Outcome.ToolUses != 1 || post.Outcome.DurationMs != 2878 || post.Message != "Done. Output was `fg`." {
+		post.Outcome.DurationMs != 2878 || post.Message != "Done. Output was `fg`." {
 		t.Fatalf("foreground outcome = %+v message %q", post.Outcome, post.Message)
 	}
 }
@@ -106,7 +106,7 @@ func TestReduceParsesATaskNotification(t *testing.T) {
 	}
 	n := prompts[0].Notifications[0]
 	if n.TaskID != "a5438536af5bc5c5e" || n.ToolUseID != "toolu_01U5J7tJrjavw51MmDpS5f3t" ||
-		n.Outcome.Status != "completed" || n.Outcome.Tokens != 40927 || n.Outcome.ToolUses != 1 ||
+		n.Outcome.Status != "completed" || n.Outcome.Tokens != 40927 ||
 		n.Outcome.DurationMs != 9040 || !strings.HasPrefix(n.Result, "Done.") {
 		t.Fatalf("notification = %+v", n)
 	}

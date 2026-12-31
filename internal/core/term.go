@@ -14,7 +14,7 @@ func newTerm(reg *Sessions, events Events) *Term {
 }
 
 // whenChildExits registers what happens once a conversation's process ends. Set
-// it before the page can call Attach.
+// it before a client can call Attach.
 func (t *Term) whenChildExits(f func(state *SessionState, code int)) { t.exited = f }
 
 func (t *Term) Attach(id string, from *uint64, deliver Deliver) error {
@@ -59,7 +59,7 @@ func (t *Term) Resize(id string, cols, rows int) error {
 }
 
 // startHidden starts a session's agent at the default size, for a session no
-// page shows yet. The first driver sizes it.
+// window shows yet. The first driver sizes it.
 func (t *Term) startHidden(state *SessionState) error {
 	return state.startIdle(t.events, t.exited, DefaultSize)
 }

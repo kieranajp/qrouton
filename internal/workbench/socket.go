@@ -242,7 +242,6 @@ type AgentOutcome struct {
 	Status     string `json:"status"`
 	Tokens     int    `json:"tokens,omitempty"`
 	DurationMs int64  `json:"duration_ms,omitempty"`
-	ToolUses   int    `json:"tool_uses,omitempty"`
 }
 
 // TaskNotification is a background agent's result, delivered to its caller as

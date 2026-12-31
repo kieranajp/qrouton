@@ -376,16 +376,14 @@ func startDaemon(bin string, spec launch.WorkbenchSpec, env []string) error {
 	return startDetached(context.Background(), bin, spec, env)
 }
 
-// workbenchProcess runs a daemon. Any other request comes from an older release's
-// window, which waits to be told why it is refused.
+// workbenchProcess runs a daemon, the only process a spec starts.
 func workbenchProcess(marshalled string) error {
 	spec, err := launch.ParseWorkbenchSpec(marshalled)
 	if err != nil {
 		return err
 	}
 	if !spec.Daemon {
-		_ = spec.WindowFailed(errOldWindow)
-		return errOldWindow
+		return launch.ErrWorkbenchSpecIncomplete
 	}
 	bin, err := os.Executable()
 	if err != nil {
@@ -418,7 +416,7 @@ type workbenchPorts struct {
 
 // Agent builds a session's supervisor command when the workbench boots it, so
 // the socket it is served on and the manifest it reads are the current ones. A
-// session assembled in the overlay names its own agent; anything else takes the
+// session made from the New session draft names its own agent; anything else takes the
 // workbench's.
 func (p workbenchPorts) Agent(req core.AgentRequest) (core.AgentCommand, error) {
 	id := req.RunnerID

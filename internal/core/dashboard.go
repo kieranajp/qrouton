@@ -24,19 +24,19 @@ import (
 // DashboardStatus is what the dashboard draws: every session's pull requests and
 // git stats, and how fresh they are. A zero time means never.
 type DashboardStatus struct {
-	Viewer      string                      `json:"viewer"`
-	CheckedAt   time.Time                   `json:"checkedAt"`
-	Refreshing  bool                        `json:"refreshing"`
-	Failed      bool                        `json:"failed"`
-	SignedOut   bool                        `json:"signedOut"`
-	PausedUntil time.Time                   `json:"pausedUntil"`
-	Sessions    map[string]DashboardSession `json:"sessions"`
+	Viewer      string
+	CheckedAt   time.Time
+	Refreshing  bool
+	Failed      bool
+	SignedOut   bool
+	PausedUntil time.Time
+	Sessions    map[string]DashboardSession
 }
 
 type DashboardSession struct {
-	PullRequests []status.PullRequest `json:"pullRequests"`
-	PullState    string               `json:"pullState"`
-	Repos        []status.RepoStat    `json:"repos"`
+	PullRequests []status.PullRequest
+	PullState    string
+	Repos        []status.RepoStat
 }
 
 var dashboardTimeout = 10 * time.Second

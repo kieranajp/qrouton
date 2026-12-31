@@ -25,9 +25,5 @@ func (f *firstRunService) ThoughtsDefault(_ context.Context, req *qroutonv1.Firs
 }
 
 func (f *firstRunService) Save(_ context.Context, req *qroutonv1.FirstRunServiceSaveRequest) (*qroutonv1.FirstRunServiceSaveResponse, error) {
-	result, err := f.firstRun.Save(req.GetInput())
-	if err != nil {
-		return nil, err
-	}
-	return &qroutonv1.FirstRunServiceSaveResponse{Result: result}, nil
+	return &qroutonv1.FirstRunServiceSaveResponse{}, f.firstRun.Save(req.GetInput())
 }

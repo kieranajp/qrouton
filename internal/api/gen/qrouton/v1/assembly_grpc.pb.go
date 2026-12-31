@@ -35,7 +35,7 @@ const (
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 //
-// AssemblyService drives the overlay that assembles a new session.
+// AssemblyService drives the draft that assembles a new session.
 type AssemblyServiceClient interface {
 	Prefixes(ctx context.Context, in *AssemblyServicePrefixesRequest, opts ...grpc.CallOption) (*AssemblyServicePrefixesResponse, error)
 	Runners(ctx context.Context, in *AssemblyServiceRunnersRequest, opts ...grpc.CallOption) (*AssemblyServiceRunnersResponse, error)
@@ -163,7 +163,7 @@ func (c *assemblyServiceClient) Create(ctx context.Context, in *AssemblyServiceC
 // All implementations must embed UnimplementedAssemblyServiceServer
 // for forward compatibility.
 //
-// AssemblyService drives the overlay that assembles a new session.
+// AssemblyService drives the draft that assembles a new session.
 type AssemblyServiceServer interface {
 	Prefixes(context.Context, *AssemblyServicePrefixesRequest) (*AssemblyServicePrefixesResponse, error)
 	Runners(context.Context, *AssemblyServiceRunnersRequest) (*AssemblyServiceRunnersResponse, error)

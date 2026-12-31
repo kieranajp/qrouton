@@ -559,7 +559,6 @@ type SessionRow struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Slug          string                 `protobuf:"bytes,2,opt,name=slug,proto3" json:"slug,omitempty"`
-	Initials      string                 `protobuf:"bytes,3,opt,name=initials,proto3" json:"initials,omitempty"`
 	Mode          string                 `protobuf:"bytes,4,opt,name=mode,proto3" json:"mode,omitempty"`
 	Repos         []*SessionRepo         `protobuf:"bytes,5,rep,name=repos,proto3" json:"repos,omitempty"`
 	Terminal      string                 `protobuf:"bytes,6,opt,name=terminal,proto3" json:"terminal,omitempty"`
@@ -615,13 +614,6 @@ func (x *SessionRow) GetName() string {
 func (x *SessionRow) GetSlug() string {
 	if x != nil {
 		return x.Slug
-	}
-	return ""
-}
-
-func (x *SessionRow) GetInitials() string {
-	if x != nil {
-		return x.Initials
 	}
 	return ""
 }
@@ -1115,7 +1107,6 @@ type AgentSummary struct {
 	Active        int32                  `protobuf:"varint,2,opt,name=active,proto3" json:"active,omitempty"`
 	Coverage      string                 `protobuf:"bytes,3,opt,name=coverage,proto3" json:"coverage,omitempty"`
 	Running       bool                   `protobuf:"varint,4,opt,name=running,proto3" json:"running,omitempty"`
-	Tools         bool                   `protobuf:"varint,5,opt,name=tools,proto3" json:"tools,omitempty"`
 	State         string                 `protobuf:"bytes,6,opt,name=state,proto3" json:"state,omitempty"`
 	Reason        string                 `protobuf:"bytes,7,opt,name=reason,proto3" json:"reason,omitempty"`
 	Tool          string                 `protobuf:"bytes,8,opt,name=tool,proto3" json:"tool,omitempty"`
@@ -1178,13 +1169,6 @@ func (x *AgentSummary) GetCoverage() string {
 func (x *AgentSummary) GetRunning() bool {
 	if x != nil {
 		return x.Running
-	}
-	return false
-}
-
-func (x *AgentSummary) GetTools() bool {
-	if x != nil {
-		return x.Tools
 	}
 	return false
 }
@@ -1504,7 +1488,6 @@ type AgentTree struct {
 	Provider      string                 `protobuf:"bytes,1,opt,name=provider,proto3" json:"provider,omitempty"`
 	ProviderLabel string                 `protobuf:"bytes,2,opt,name=provider_label,json=providerLabel,proto3" json:"provider_label,omitempty"`
 	Coverage      string                 `protobuf:"bytes,3,opt,name=coverage,proto3" json:"coverage,omitempty"`
-	Tools         bool                   `protobuf:"varint,4,opt,name=tools,proto3" json:"tools,omitempty"`
 	Nodes         []*AgentNode           `protobuf:"bytes,5,rep,name=nodes,proto3" json:"nodes,omitempty"`
 	ProfileLabel  string                 `protobuf:"bytes,6,opt,name=profile_label,json=profileLabel,proto3" json:"profile_label,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1562,13 +1545,6 @@ func (x *AgentTree) GetCoverage() string {
 	return ""
 }
 
-func (x *AgentTree) GetTools() bool {
-	if x != nil {
-		return x.Tools
-	}
-	return false
-}
-
 func (x *AgentTree) GetNodes() []*AgentNode {
 	if x != nil {
 		return x.Nodes
@@ -1589,7 +1565,6 @@ type AgentNode struct {
 	Run           string                 `protobuf:"bytes,2,opt,name=run,proto3" json:"run,omitempty"`
 	Parent        string                 `protobuf:"bytes,3,opt,name=parent,proto3" json:"parent,omitempty"`
 	Root          bool                   `protobuf:"varint,4,opt,name=root,proto3" json:"root,omitempty"`
-	Placed        bool                   `protobuf:"varint,5,opt,name=placed,proto3" json:"placed,omitempty"`
 	Type          string                 `protobuf:"bytes,6,opt,name=type,proto3" json:"type,omitempty"`
 	Stage         string                 `protobuf:"bytes,7,opt,name=stage,proto3" json:"stage,omitempty"`
 	Description   string                 `protobuf:"bytes,8,opt,name=description,proto3" json:"description,omitempty"`
@@ -1600,12 +1575,10 @@ type AgentNode struct {
 	Target        string                 `protobuf:"bytes,13,opt,name=target,proto3" json:"target,omitempty"`
 	Started       *timestamppb.Timestamp `protobuf:"bytes,14,opt,name=started,proto3" json:"started,omitempty"`
 	Finished      *timestamppb.Timestamp `protobuf:"bytes,15,opt,name=finished,proto3" json:"finished,omitempty"`
-	ToolCount     int32                  `protobuf:"varint,16,opt,name=tool_count,json=toolCount,proto3" json:"tool_count,omitempty"`
 	Tokens        int32                  `protobuf:"varint,17,opt,name=tokens,proto3" json:"tokens,omitempty"`
 	LastMessage   string                 `protobuf:"bytes,18,opt,name=last_message,json=lastMessage,proto3" json:"last_message,omitempty"`
 	Files         []string               `protobuf:"bytes,19,rep,name=files,proto3" json:"files,omitempty"`
 	Documents     []*SessionDocument     `protobuf:"bytes,20,rep,name=documents,proto3" json:"documents,omitempty"`
-	Tools         []*AgentToolEvent      `protobuf:"bytes,21,rep,name=tools,proto3" json:"tools,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1664,13 +1637,6 @@ func (x *AgentNode) GetParent() string {
 func (x *AgentNode) GetRoot() bool {
 	if x != nil {
 		return x.Root
-	}
-	return false
-}
-
-func (x *AgentNode) GetPlaced() bool {
-	if x != nil {
-		return x.Placed
 	}
 	return false
 }
@@ -1745,13 +1711,6 @@ func (x *AgentNode) GetFinished() *timestamppb.Timestamp {
 	return nil
 }
 
-func (x *AgentNode) GetToolCount() int32 {
-	if x != nil {
-		return x.ToolCount
-	}
-	return 0
-}
-
 func (x *AgentNode) GetTokens() int32 {
 	if x != nil {
 		return x.Tokens
@@ -1778,97 +1737,6 @@ func (x *AgentNode) GetDocuments() []*SessionDocument {
 		return x.Documents
 	}
 	return nil
-}
-
-func (x *AgentNode) GetTools() []*AgentToolEvent {
-	if x != nil {
-		return x.Tools
-	}
-	return nil
-}
-
-type AgentToolEvent struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Tool          string                 `protobuf:"bytes,1,opt,name=tool,proto3" json:"tool,omitempty"`
-	Target        string                 `protobuf:"bytes,2,opt,name=target,proto3" json:"target,omitempty"`
-	Start         *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=start,proto3" json:"start,omitempty"`
-	End           *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=end,proto3" json:"end,omitempty"`
-	Failed        bool                   `protobuf:"varint,5,opt,name=failed,proto3" json:"failed,omitempty"`
-	Abandoned     bool                   `protobuf:"varint,6,opt,name=abandoned,proto3" json:"abandoned,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *AgentToolEvent) Reset() {
-	*x = AgentToolEvent{}
-	mi := &file_qrouton_v1_status_proto_msgTypes[20]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *AgentToolEvent) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*AgentToolEvent) ProtoMessage() {}
-
-func (x *AgentToolEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_status_proto_msgTypes[20]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use AgentToolEvent.ProtoReflect.Descriptor instead.
-func (*AgentToolEvent) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_status_proto_rawDescGZIP(), []int{20}
-}
-
-func (x *AgentToolEvent) GetTool() string {
-	if x != nil {
-		return x.Tool
-	}
-	return ""
-}
-
-func (x *AgentToolEvent) GetTarget() string {
-	if x != nil {
-		return x.Target
-	}
-	return ""
-}
-
-func (x *AgentToolEvent) GetStart() *timestamppb.Timestamp {
-	if x != nil {
-		return x.Start
-	}
-	return nil
-}
-
-func (x *AgentToolEvent) GetEnd() *timestamppb.Timestamp {
-	if x != nil {
-		return x.End
-	}
-	return nil
-}
-
-func (x *AgentToolEvent) GetFailed() bool {
-	if x != nil {
-		return x.Failed
-	}
-	return false
-}
-
-func (x *AgentToolEvent) GetAbandoned() bool {
-	if x != nil {
-		return x.Abandoned
-	}
-	return false
 }
 
 var File_qrouton_v1_status_proto protoreflect.FileDescriptor
@@ -1930,12 +1798,11 @@ const file_qrouton_v1_status_proto_rawDesc = "" +
 	"\x06review\x18\a \x01(\tR\x06review\x12%\n" +
 	"\x0echecks_failing\x18\b \x01(\bR\rchecksFailing\x129\n" +
 	"\n" +
-	"updated_at\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\"\xcf\x03\n" +
+	"updated_at\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\"\xc3\x03\n" +
 	"\n" +
 	"SessionRow\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
-	"\x04slug\x18\x02 \x01(\tR\x04slug\x12\x1a\n" +
-	"\binitials\x18\x03 \x01(\tR\binitials\x12\x12\n" +
+	"\x04slug\x18\x02 \x01(\tR\x04slug\x12\x12\n" +
 	"\x04mode\x18\x04 \x01(\tR\x04mode\x12-\n" +
 	"\x05repos\x18\x05 \x03(\v2\x17.qrouton.v1.SessionRepoR\x05repos\x12\x1a\n" +
 	"\bterminal\x18\x06 \x01(\tR\bterminal\x12\x1a\n" +
@@ -1947,8 +1814,8 @@ const file_qrouton_v1_status_proto_rawDesc = "" +
 	"\x06runner\x18\f \x01(\tR\x06runner\x12\x18\n" +
 	"\aprofile\x18\r \x01(\tR\aprofile\x12\x12\n" +
 	"\x04docs\x18\x0e \x01(\x05R\x04docs\x12,\n" +
-	"\x05todos\x18\x0f \x01(\v2\x16.qrouton.v1.TodoRollupR\x05todosJ\x04\b\t\x10\n" +
-	"R\x06unseen\"F\n" +
+	"\x05todos\x18\x0f \x01(\v2\x16.qrouton.v1.TodoRollupR\x05todosJ\x04\b\x03\x10\x04J\x04\b\t\x10\n" +
+	"R\binitialsR\x06unseen\"F\n" +
 	"\bTodoItem\x12\x12\n" +
 	"\x04text\x18\x01 \x01(\tR\x04text\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12\x12\n" +
@@ -1975,17 +1842,16 @@ const file_qrouton_v1_status_proto_rawDesc = "" +
 	"\x06Stages\x12\x1a\n" +
 	"\bresearch\x18\x01 \x01(\bR\bresearch\x12\x12\n" +
 	"\x04plan\x18\x02 \x01(\bR\x04plan\x12\x1c\n" +
-	"\timplement\x18\x03 \x01(\bR\timplement\"\xe8\x01\n" +
+	"\timplement\x18\x03 \x01(\bR\timplement\"\xdf\x01\n" +
 	"\fAgentSummary\x12\x1c\n" +
 	"\tattention\x18\x01 \x01(\tR\tattention\x12\x16\n" +
 	"\x06active\x18\x02 \x01(\x05R\x06active\x12\x1a\n" +
 	"\bcoverage\x18\x03 \x01(\tR\bcoverage\x12\x18\n" +
 	"\arunning\x18\x04 \x01(\bR\arunning\x12\x14\n" +
-	"\x05tools\x18\x05 \x01(\bR\x05tools\x12\x14\n" +
 	"\x05state\x18\x06 \x01(\tR\x05state\x12\x16\n" +
 	"\x06reason\x18\a \x01(\tR\x06reason\x12\x12\n" +
 	"\x04tool\x18\b \x01(\tR\x04tool\x12\x14\n" +
-	"\x05stage\x18\t \x01(\tR\x05stage\"5\n" +
+	"\x05stage\x18\t \x01(\tR\x05stageJ\x04\b\x05\x10\x06R\x05tools\"5\n" +
 	"\vSessionRepo\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
 	"\x04role\x18\x02 \x01(\tR\x04role\"\x9f\x01\n" +
@@ -2008,20 +1874,18 @@ const file_qrouton_v1_status_proto_rawDesc = "" +
 	"insertions\x18\x05 \x01(\x05R\n" +
 	"insertions\x12\x1c\n" +
 	"\tdeletions\x18\x06 \x01(\x05R\tdeletions\x12\x1a\n" +
-	"\bmeasured\x18\a \x01(\bR\bmeasured\"\xd2\x01\n" +
+	"\bmeasured\x18\a \x01(\bR\bmeasured\"\xc9\x01\n" +
 	"\tAgentTree\x12\x1a\n" +
 	"\bprovider\x18\x01 \x01(\tR\bprovider\x12%\n" +
 	"\x0eprovider_label\x18\x02 \x01(\tR\rproviderLabel\x12\x1a\n" +
-	"\bcoverage\x18\x03 \x01(\tR\bcoverage\x12\x14\n" +
-	"\x05tools\x18\x04 \x01(\bR\x05tools\x12+\n" +
+	"\bcoverage\x18\x03 \x01(\tR\bcoverage\x12+\n" +
 	"\x05nodes\x18\x05 \x03(\v2\x15.qrouton.v1.AgentNodeR\x05nodes\x12#\n" +
-	"\rprofile_label\x18\x06 \x01(\tR\fprofileLabel\"\xff\x04\n" +
+	"\rprofile_label\x18\x06 \x01(\tR\fprofileLabelJ\x04\b\x04\x10\x05R\x05tools\"\xc3\x04\n" +
 	"\tAgentNode\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x10\n" +
 	"\x03run\x18\x02 \x01(\tR\x03run\x12\x16\n" +
 	"\x06parent\x18\x03 \x01(\tR\x06parent\x12\x12\n" +
-	"\x04root\x18\x04 \x01(\bR\x04root\x12\x16\n" +
-	"\x06placed\x18\x05 \x01(\bR\x06placed\x12\x12\n" +
+	"\x04root\x18\x04 \x01(\bR\x04root\x12\x12\n" +
 	"\x04type\x18\x06 \x01(\tR\x04type\x12\x14\n" +
 	"\x05stage\x18\a \x01(\tR\x05stage\x12 \n" +
 	"\vdescription\x18\b \x01(\tR\vdescription\x12\x1b\n" +
@@ -2032,21 +1896,12 @@ const file_qrouton_v1_status_proto_rawDesc = "" +
 	"\x04tool\x18\f \x01(\tR\x04tool\x12\x16\n" +
 	"\x06target\x18\r \x01(\tR\x06target\x124\n" +
 	"\astarted\x18\x0e \x01(\v2\x1a.google.protobuf.TimestampR\astarted\x126\n" +
-	"\bfinished\x18\x0f \x01(\v2\x1a.google.protobuf.TimestampR\bfinished\x12\x1d\n" +
-	"\n" +
-	"tool_count\x18\x10 \x01(\x05R\ttoolCount\x12\x16\n" +
+	"\bfinished\x18\x0f \x01(\v2\x1a.google.protobuf.TimestampR\bfinished\x12\x16\n" +
 	"\x06tokens\x18\x11 \x01(\x05R\x06tokens\x12!\n" +
 	"\flast_message\x18\x12 \x01(\tR\vlastMessage\x12\x14\n" +
 	"\x05files\x18\x13 \x03(\tR\x05files\x129\n" +
-	"\tdocuments\x18\x14 \x03(\v2\x1b.qrouton.v1.SessionDocumentR\tdocuments\x120\n" +
-	"\x05tools\x18\x15 \x03(\v2\x1a.qrouton.v1.AgentToolEventR\x05tools\"\xd2\x01\n" +
-	"\x0eAgentToolEvent\x12\x12\n" +
-	"\x04tool\x18\x01 \x01(\tR\x04tool\x12\x16\n" +
-	"\x06target\x18\x02 \x01(\tR\x06target\x120\n" +
-	"\x05start\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\x05start\x12,\n" +
-	"\x03end\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\x03end\x12\x16\n" +
-	"\x06failed\x18\x05 \x01(\bR\x06failed\x12\x1c\n" +
-	"\tabandoned\x18\x06 \x01(\bR\tabandonedBDZBgithub.com/kieranajp/qrouton/internal/api/gen/qrouton/v1;qroutonv1b\x06proto3"
+	"\tdocuments\x18\x14 \x03(\v2\x1b.qrouton.v1.SessionDocumentR\tdocumentsJ\x04\b\x05\x10\x06J\x04\b\x10\x10\x11J\x04\b\x15\x10\x16R\x06placedR\n" +
+	"tool_countR\x05toolsBDZBgithub.com/kieranajp/qrouton/internal/api/gen/qrouton/v1;qroutonv1b\x06proto3"
 
 var (
 	file_qrouton_v1_status_proto_rawDescOnce sync.Once
@@ -2060,7 +1915,7 @@ func file_qrouton_v1_status_proto_rawDescGZIP() []byte {
 	return file_qrouton_v1_status_proto_rawDescData
 }
 
-var file_qrouton_v1_status_proto_msgTypes = make([]protoimpl.MessageInfo, 21)
+var file_qrouton_v1_status_proto_msgTypes = make([]protoimpl.MessageInfo, 20)
 var file_qrouton_v1_status_proto_goTypes = []any{
 	(*ChromeFields)(nil),          // 0: qrouton.v1.ChromeFields
 	(*SessionSummary)(nil),        // 1: qrouton.v1.SessionSummary
@@ -2082,8 +1937,7 @@ var file_qrouton_v1_status_proto_goTypes = []any{
 	(*RepoStat)(nil),              // 17: qrouton.v1.RepoStat
 	(*AgentTree)(nil),             // 18: qrouton.v1.AgentTree
 	(*AgentNode)(nil),             // 19: qrouton.v1.AgentNode
-	(*AgentToolEvent)(nil),        // 20: qrouton.v1.AgentToolEvent
-	(*timestamppb.Timestamp)(nil), // 21: google.protobuf.Timestamp
+	(*timestamppb.Timestamp)(nil), // 20: google.protobuf.Timestamp
 }
 var file_qrouton_v1_status_proto_depIdxs = []int32{
 	5,  // 0: qrouton.v1.ChromeFields.sessions:type_name -> qrouton.v1.SessionRow
@@ -2100,27 +1954,24 @@ var file_qrouton_v1_status_proto_depIdxs = []int32{
 	6,  // 11: qrouton.v1.ChromeFields.todos:type_name -> qrouton.v1.TodoItem
 	7,  // 12: qrouton.v1.ChromeFields.todo_documents:type_name -> qrouton.v1.TodoDocument
 	4,  // 13: qrouton.v1.PullRequestList.items:type_name -> qrouton.v1.GitHubPullRequest
-	21, // 14: qrouton.v1.GitHubPullRequest.updated_at:type_name -> google.protobuf.Timestamp
+	20, // 14: qrouton.v1.GitHubPullRequest.updated_at:type_name -> google.protobuf.Timestamp
 	14, // 15: qrouton.v1.SessionRow.repos:type_name -> qrouton.v1.SessionRepo
 	13, // 16: qrouton.v1.SessionRow.summary:type_name -> qrouton.v1.AgentSummary
-	21, // 17: qrouton.v1.SessionRow.opened:type_name -> google.protobuf.Timestamp
+	20, // 17: qrouton.v1.SessionRow.opened:type_name -> google.protobuf.Timestamp
 	8,  // 18: qrouton.v1.SessionRow.todos:type_name -> qrouton.v1.TodoRollup
 	6,  // 19: qrouton.v1.TodoRollup.items:type_name -> qrouton.v1.TodoItem
 	10, // 20: qrouton.v1.RunnerProfiles.profiles:type_name -> qrouton.v1.Profile
-	21, // 21: qrouton.v1.SessionDocument.at:type_name -> google.protobuf.Timestamp
+	20, // 21: qrouton.v1.SessionDocument.at:type_name -> google.protobuf.Timestamp
 	15, // 22: qrouton.v1.RepositoryDocuments.documents:type_name -> qrouton.v1.SessionDocument
 	19, // 23: qrouton.v1.AgentTree.nodes:type_name -> qrouton.v1.AgentNode
-	21, // 24: qrouton.v1.AgentNode.started:type_name -> google.protobuf.Timestamp
-	21, // 25: qrouton.v1.AgentNode.finished:type_name -> google.protobuf.Timestamp
+	20, // 24: qrouton.v1.AgentNode.started:type_name -> google.protobuf.Timestamp
+	20, // 25: qrouton.v1.AgentNode.finished:type_name -> google.protobuf.Timestamp
 	15, // 26: qrouton.v1.AgentNode.documents:type_name -> qrouton.v1.SessionDocument
-	20, // 27: qrouton.v1.AgentNode.tools:type_name -> qrouton.v1.AgentToolEvent
-	21, // 28: qrouton.v1.AgentToolEvent.start:type_name -> google.protobuf.Timestamp
-	21, // 29: qrouton.v1.AgentToolEvent.end:type_name -> google.protobuf.Timestamp
-	30, // [30:30] is the sub-list for method output_type
-	30, // [30:30] is the sub-list for method input_type
-	30, // [30:30] is the sub-list for extension type_name
-	30, // [30:30] is the sub-list for extension extendee
-	0,  // [0:30] is the sub-list for field type_name
+	27, // [27:27] is the sub-list for method output_type
+	27, // [27:27] is the sub-list for method input_type
+	27, // [27:27] is the sub-list for extension type_name
+	27, // [27:27] is the sub-list for extension extendee
+	0,  // [0:27] is the sub-list for field type_name
 }
 
 func init() { file_qrouton_v1_status_proto_init() }
@@ -2134,7 +1985,7 @@ func file_qrouton_v1_status_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_qrouton_v1_status_proto_rawDesc), len(file_qrouton_v1_status_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   21,
+			NumMessages:   20,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

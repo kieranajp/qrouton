@@ -24,76 +24,76 @@ import (
 // leaves Activity and Sessions empty; Repos carries manifest-backed rows without
 // git measurements.
 type Fields struct {
-	BugReportID     string `json:"bugReportID"`
-	BugReportStatus string `json:"bugReportStatus"`
-	BugReportLabel  string `json:"bugReportLabel"`
-	Mode            string `json:"mode"`
-	Identity        string `json:"identity"`
-	Branch          string `json:"branch"`
-	// Slug and Terminal name the session on screen and the conversation the page
-	// attaches to; the page has no other way to address either.
-	Slug                string                `json:"slug"`
-	Terminal            string                `json:"terminal"`
-	Sessions            []SessionRow          `json:"sessions"`
-	Documents           []Document            `json:"documents"`
-	RepositoryDocuments []RepositoryDocuments `json:"repositoryDocuments"`
-	Repos               []RepoStat            `json:"repos"`
-	Activity            string                `json:"activity"`
+	BugReportID     string
+	BugReportStatus string
+	BugReportLabel  string
+	Mode            string
+	Identity        string
+	Branch          string
+	// Slug and Terminal name the session on screen and the conversation a window
+	// attaches to, which it has no other way to address.
+	Slug                string
+	Terminal            string
+	Sessions            []SessionRow
+	Documents           []Document
+	RepositoryDocuments []RepositoryDocuments
+	Repos               []RepoStat
+	Activity            string
 	// Stages is the durable progress the window draws as three marks, read
 	// from the latest research document, audit and plan.
-	Stages Stages `json:"stages"`
+	Stages Stages
 	// StagesLive marks the stages whose lead is running now. Workbench-side
 	// knowledge, so a file read never sets it.
-	StagesLive Stages `json:"stagesLive"`
+	StagesLive Stages
 	// Root is where the session lives on disk, so the window can hand its path
 	// over and open it. Empty for a window holding no session.
-	Root string `json:"root"`
+	Root string
 	// Picker means the shown session has an escalation waiting on it. It is
 	// workbench-side knowledge, so a file read never sets it.
-	Picker bool `json:"picker"`
+	Picker bool
 	// PickerID names the waiting escalation, so an answer reaches only that one.
-	PickerID string `json:"pickerID"`
+	PickerID string
 	// Welcoming means this window is asking the first-run questions, which only a
 	// window in an install with no sessions does. Workbench-side knowledge too, so
 	// a file read never sets it.
-	Welcoming bool `json:"welcoming"`
+	Welcoming bool
 	// Placing means the placement check has misplaced or skipped sessions to
 	// show, or the user ran it. Never set while Welcoming.
-	Placing  bool      `json:"placing"`
-	Stickers []Sticker `json:"stickers"`
+	Placing  bool
+	Stickers []Sticker
 	// Profiles are the named profiles of each runner whose sessions can switch profile.
-	Profiles       []RunnerProfiles `json:"profiles"`
-	SessionSummary SessionSummary   `json:"sessionSummary"`
+	Profiles       []RunnerProfiles
+	SessionSummary SessionSummary
 	// PullRequests is workbench-side knowledge fetched from GitHub, so a file
 	// read never sets it.
-	PullRequests PullRequestList `json:"pullRequests"`
-	SessionBrief SessionBrief    `json:"sessionBrief"`
+	PullRequests PullRequestList
+	SessionBrief SessionBrief
 	// Todos are the shown session's open todo items in document order.
-	Todos []TodoItem `json:"todos"`
+	Todos []TodoItem
 	// TodoDocuments are the shown session's todo documents, each with its open count.
-	TodoDocuments []TodoDocument `json:"todoDocuments"`
+	TodoDocuments []TodoDocument
 }
 
-// SessionSummary is the manifest's summary as the page reads it. At is RFC 3339,
+// SessionSummary is the manifest's summary as a window reads it. At is RFC 3339,
 // or empty when no summary was written.
 type SessionSummary struct {
-	Text  string `json:"text"`
-	Stage string `json:"stage"`
-	At    string `json:"at"`
+	Text  string
+	Stage string
+	At    string
 }
 
 // SessionBrief carries Markdown unless it came from a legacy plain-text digest.
 type SessionBrief struct {
-	PlainText bool   `json:"plainText"`
-	Text      string `json:"text"`
-	At        string `json:"at"`
+	PlainText bool
+	Text      string
+	At        string
 }
 
 // PullRequestList is the shown session's pull requests. SignedOut means GitHub
 // has no working credential, so Items says nothing.
 type PullRequestList struct {
-	Items     []PullRequest `json:"items"`
-	SignedOut bool          `json:"signedOut"`
+	Items     []PullRequest
+	SignedOut bool
 }
 
 // PullRequest is one row. Repo is org/name.
@@ -109,10 +109,8 @@ type PullRequest struct {
 	UpdatedAt     time.Time `json:"updatedAt"`
 }
 
-// EmptyFields is the value every producer starts from. No slice reaching the
-// page may be nil: a nil one marshals as JSON null, and the page's defaults only
-// fill keys the payload omits, so null reaches a .length and takes the window
-// down with it.
+// EmptyFields is the value every producer starts from. Its lists are empty and
+// never nil, since a nil one would compare as a change and be sent again.
 func EmptyFields() Fields {
 	return Fields{
 		Sessions:            []SessionRow{},
@@ -131,38 +129,37 @@ func EmptyFields() Fields {
 // workbench holds a conversation for it; Activity and Docs are all a row claims
 // about a session that is not on screen.
 type SessionRow struct {
-	Name     string        `json:"name"`
-	Slug     string        `json:"slug"`
-	Initials string        `json:"initials"`
-	Mode     string        `json:"mode"`
-	Repos    []SessionRepo `json:"repos"`
-	Terminal string        `json:"terminal"`
-	Activity string        `json:"activity"`
-	Summary  AgentSummary  `json:"summary"`
-	Docs     int           `json:"docs"`
-	Todos    TodoRollup    `json:"todos"`
-	Opened   time.Time     `json:"opened"`
-	Sticker  string        `json:"sticker"`
-	Runner   string        `json:"runner"`
-	Profile  string        `json:"profile"`
+	Name     string
+	Slug     string
+	Mode     string
+	Repos    []SessionRepo
+	Terminal string
+	Activity string
+	Summary  AgentSummary
+	Docs     int
+	Todos    TodoRollup
+	Opened   time.Time
+	Sticker  string
+	Runner   string
+	Profile  string
 }
 
 type RunnerProfiles struct {
-	Runner   string    `json:"runner"`
-	Profiles []Profile `json:"profiles"`
+	Runner   string
+	Profiles []Profile
 }
 
 type Profile struct {
-	ID    string `json:"id"`
-	Label string `json:"label"`
+	ID    string
+	Label string
 }
 
 // Sticker is one of the user's configured stickers, in rail cycle order.
 type Sticker struct {
-	ID     string `json:"id"`
-	Colour string `json:"colour"`
-	Symbol string `json:"symbol"`
-	Label  string `json:"label"`
+	ID     string
+	Colour string
+	Symbol string
+	Label  string
 }
 
 // Stages is the R, P and I of a session's workflow. Research means the latest
@@ -170,110 +167,93 @@ type Sticker struct {
 // plan exists, and Implement means every Verify item in every phase of the
 // latest plan is ticked.
 type Stages struct {
-	Research  bool `json:"research"`
-	Plan      bool `json:"plan"`
-	Implement bool `json:"implement"`
+	Research  bool
+	Plan      bool
+	Implement bool
 }
 
 // AgentSummary is a session row's headline: its root's state, why it needs
 // the user, and what it is doing, plus how many agents are live.
 type AgentSummary struct {
-	Attention string `json:"attention"`
-	Active    int    `json:"active"`
-	Coverage  string `json:"coverage"`
-	Running   bool   `json:"running"`
-	Tools     bool   `json:"tools"`
-	State     string `json:"state"`
-	Reason    string `json:"reason"`
-	Tool      string `json:"tool"`
+	Attention string
+	Active    int
+	Coverage  string
+	Running   bool
+	State     string
+	Reason    string
+	Tool      string
 	// Stage is the latest stage whose lead is live.
-	Stage string `json:"stage"`
+	Stage string
 }
 
 // AgentTree is every agent qrouton knows of in a session's current and
 // previous run, flat: each node names its parent within its run.
 type AgentTree struct {
-	Provider      string `json:"provider"`
-	ProviderLabel string `json:"providerLabel"`
+	Provider      string
+	ProviderLabel string
 	// ProfileLabel is empty for the runner's default account.
-	ProfileLabel string `json:"profileLabel"`
+	ProfileLabel string
 	// Coverage is an optional note about what the runner can report.
-	Coverage string `json:"coverage"`
-	// Tools means the runner reports its tool calls, so an agent between
-	// them can be told apart from one at work.
-	Tools bool        `json:"tools"`
-	Nodes []AgentNode `json:"nodes"`
+	Coverage string
+	Nodes    []AgentNode
 }
 
 type AgentNode struct {
-	ID     string `json:"id"`
-	Run    string `json:"run"`
-	Parent string `json:"parent"`
-	Root   bool   `json:"root"`
-	Placed bool   `json:"placed"`
-	Type   string `json:"type"`
+	ID     string
+	Run    string
+	Parent string
+	Root   bool
+	Type   string
 	// Stage is the R, P or I a lead works on, and empty for any other agent.
-	Stage       string `json:"stage"`
-	Description string `json:"description"`
-	TaskName    string `json:"taskName,omitempty"`
-	State       string `json:"state"`
+	Stage       string
+	Description string
+	TaskName    string
+	State       string
 	// Reason is the harness's own words for a needs-you or failed state.
-	Reason      string    `json:"reason"`
-	Tool        string    `json:"tool"`
-	Target      string    `json:"target"`
-	Started     time.Time `json:"started"`
-	Finished    time.Time `json:"finished"`
-	ToolCount   int       `json:"toolCount"`
-	Tokens      int       `json:"tokens"`
-	LastMessage string    `json:"lastMessage"`
-	Files       []string  `json:"files"`
+	Reason      string
+	Tool        string
+	Target      string
+	Started     time.Time
+	Finished    time.Time
+	Tokens      int
+	LastMessage string
+	Files       []string
 	// Documents are the workflow artifacts among Files, inside the session.
-	Documents []Document       `json:"documents"`
-	Tools     []AgentToolEvent `json:"tools"`
-}
-
-type AgentToolEvent struct {
-	Tool   string    `json:"tool"`
-	Target string    `json:"target"`
-	Start  time.Time `json:"start"`
-	End    time.Time `json:"end"`
-	Failed bool      `json:"failed"`
-	// Abandoned is a call whose turn ended with no result for it.
-	Abandoned bool `json:"abandoned"`
+	Documents []Document
 }
 
 type SessionRepo struct {
-	Name string `json:"name"`
-	Role string `json:"role"`
+	Name string
+	Role string
 }
 
 // Document is one durable artifact under thoughts/shared, its Path relative to
 // the session root. ID is the numbered prefix its filename opens with, which is
 // how a tab or a menu row names it in the room it has; a loose note has none.
 type Document struct {
-	Name  string    `json:"name"`
-	Title string    `json:"title"`
-	Path  string    `json:"path"`
-	Kind  string    `json:"kind"`
-	ID    string    `json:"id"`
-	At    time.Time `json:"at"`
+	Name  string
+	Title string
+	Path  string
+	Kind  string
+	ID    string
+	At    time.Time
 }
 
 type RepositoryDocuments struct {
-	Name      string     `json:"name"`
-	Documents []Document `json:"documents"`
+	Name      string
+	Documents []Document
 }
 
 // RepoStat is how far one repository has moved, in the window's vocabulary. Path
 // is the worktree itself, which the titlebar menu copies and reveals.
 type RepoStat struct {
-	Name       string `json:"name"`
-	Role       string `json:"role"`
-	Path       string `json:"path"`
-	Commits    int    `json:"commits"`
-	Insertions int    `json:"insertions"`
-	Deletions  int    `json:"deletions"`
-	Measured   bool   `json:"measured"`
+	Name       string
+	Role       string
+	Path       string
+	Commits    int
+	Insertions int
+	Deletions  int
+	Measured   bool
 }
 
 // Read reports everything a file read can answer about a session. A root with no
@@ -394,7 +374,7 @@ func Sessions(root string) []SessionRow {
 		name := m.DisplayName()
 		opened, _ := session.LastOpened(filepath.Join(root, m.Slug))
 		rows = append(rows, SessionRow{
-			Name: name, Slug: m.Slug, Initials: initials(name), Mode: modeLabel(m),
+			Name: name, Slug: m.Slug, Mode: modeLabel(m),
 			Repos: sessionRepos(m), Opened: opened,
 			Sticker: string(m.Sticker), Runner: m.Runner, Profile: m.Profile,
 			Summary: AgentSummary{Attention: AgentAttentionNone, Coverage: AgentCoverageNone},
@@ -434,24 +414,6 @@ func sessionRepos(m session.Manifest) []SessionRepo {
 	}
 	return out
 }
-
-// initials abbreviates a session to the two letters a rail row has room for.
-func initials(name string) string {
-	words := strings.Fields(nonLetter.ReplaceAllString(strings.ToLower(name), fieldSeparator))
-	switch len(words) {
-	case 0:
-		return ""
-	case 1:
-		if len(words[0]) == 1 {
-			return words[0]
-		}
-		return words[0][:2]
-	default:
-		return words[0][:1] + words[1][:1]
-	}
-}
-
-var nonLetter = regexp.MustCompile(`[^a-z0-9]+`)
 
 func documents(root string, scan *titleScan) []Document {
 	out := documentsUnder(sessionpaths.ThoughtsLink(root), sessionpaths.SharedDirName, sessionpaths.ThoughtsDirName, scan, filepath.Base)

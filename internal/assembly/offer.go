@@ -18,7 +18,7 @@ type Seed struct {
 	Prompt string
 }
 
-// Claim is the overlay's answer to Begin: the ticket it opens on, the entropy
+// Claim is what Begin gives a New session draft: the ticket it opens on, the entropy
 // its slug is salted with, and the generation that owns the draft until End.
 type Claim struct {
 	Seed       Seed
@@ -26,7 +26,7 @@ type Claim struct {
 	Generation uint64
 }
 
-// Offers is the hold an external ticket has on the New session overlay. At most
+// Offers is the hold an external ticket has on the New session draft. At most
 // one ticket is queued and at most one draft is open; a second ticket arriving
 // against either is refused rather than displacing it.
 type Offers struct {
@@ -45,15 +45,15 @@ func (o *Offers) Pending() Seed {
 }
 
 // Prompt is the claimed ticket's generated prompt, which session creation
-// consumes once and the frontend seed never carries.
+// consumes once and the window never receives.
 func (o *Offers) Prompt() string {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	return o.claimed.Prompt
 }
 
-// Begin claims the pending ticket and owns the draft until End. Reopening an
-// overlay that already holds one keeps its ticket and its entropy.
+// Begin claims the pending ticket and owns the draft until End. Reopening a
+// draft that already holds one keeps its ticket and its entropy.
 func (o *Offers) Begin() Claim {
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -67,7 +67,7 @@ func (o *Offers) Begin() Claim {
 	return Claim{Seed: o.claimed, Entropy: o.entropy, Generation: o.generation}
 }
 
-// End releases only the overlay generation that still owns the draft.
+// End releases only the generation that still owns the draft.
 func (o *Offers) End(generation uint64) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -80,7 +80,7 @@ func (o *Offers) End(generation uint64) {
 }
 
 // Held is the answer this hold alone gives an offered ticket. An empty outcome
-// and no error means nothing holds the overlay and the caller may go on.
+// and no error means no draft is open and the caller may go on.
 func (o *Offers) Held(canonical string) (string, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()

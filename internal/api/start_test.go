@@ -288,9 +288,9 @@ func TestCloseWithAStartInFlightReturns(t *testing.T) {
 	}
 }
 
-// Catches a start refusal that took on an overlay classification: a missing
+// Catches a start refusal that took on the New session form's classification: a missing
 // browserStart profile is a setup fault the HTTP endpoint answers with 500,
-// not the 409 a page's stale profile gets.
+// not the 409 a form's stale profile gets.
 func TestAStartOnAMissingProfileStaysUnclassified(t *testing.T) {
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	if err := github.WriteRepoCache([]string{"acme"}, []github.Repo{{Org: "acme", Name: "api", DefaultBranch: "main"}}); err != nil {

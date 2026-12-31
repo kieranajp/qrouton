@@ -22,10 +22,6 @@ message FirstRunInput {
   string thoughts = 3;
 }
 
-message FirstRunResult {
-  bool relaunching = 1;
-}
-
 message FirstRunServiceLoginRequest {}
 
 message FirstRunServiceLoginResponse {
@@ -60,5 +56,6 @@ message FirstRunServiceSaveRequest {
 }
 
 message FirstRunServiceSaveResponse {
-  FirstRunResult result = 1;
+  reserved 1;
+  reserved "result";
 }

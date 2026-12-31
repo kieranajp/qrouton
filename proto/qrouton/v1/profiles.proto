@@ -22,14 +22,16 @@ service ProfileService {
 
 message ProfilesView {
   repeated ProfileRunner runners = 1;
-  bool session_shown = 2;
+  reserved 2;
+  reserved "session_shown";
   bool can_choose_folder = 3;
 }
 
 message ProfileRunner {
   string id = 1;
   string label = 2;
-  repeated string credentials = 3;
+  reserved 3;
+  reserved "credentials";
   string warning = 4;
   repeated ProfileRow profiles = 5;
 }

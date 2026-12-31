@@ -13,13 +13,10 @@ type profileService struct {
 	profiles *core.Profiles
 }
 
-func (p *profileService) View(ctx context.Context, _ *qroutonv1.ProfileServiceViewRequest) (*qroutonv1.ProfileServiceViewResponse, error) {
+func (p *profileService) View(_ context.Context, _ *qroutonv1.ProfileServiceViewRequest) (*qroutonv1.ProfileServiceViewResponse, error) {
 	view, err := p.profiles.View()
 	if err != nil {
 		return nil, err
-	}
-	if slug, ok := p.hub.target(ctx); ok {
-		view.SessionShown = slug != ""
 	}
 	return &qroutonv1.ProfileServiceViewResponse{View: view}, nil
 }

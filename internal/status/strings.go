@@ -25,7 +25,7 @@ const (
 	legacyQuestionsSuffix = "-questions.md"
 )
 
-// A pull request row's state, the page's icon and colour.
+// A pull request row's state, which sets its icon and colour.
 const (
 	PullRequestStateOpen   = "open"
 	PullRequestStateDraft  = "draft"

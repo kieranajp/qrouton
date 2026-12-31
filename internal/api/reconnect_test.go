@@ -91,14 +91,8 @@ func (v *view) show(t *testing.T, slug string) {
 
 func (v *view) at(t *testing.T) string {
 	t.Helper()
-	resp, err := qroutonv1.NewWorkbenchServiceClient(v.conn).CurrentSession(t.Context(), &qroutonv1.WorkbenchServiceCurrentSessionRequest{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(resp.GetRoot()) == 0 {
-		return ""
-	}
-	return filepath.Base(string(resp.GetRoot()))
+	slug, _ := v.hub.target(metadata.NewIncomingContext(t.Context(), metadata.Pairs(ClientHeader, v.id)))
+	return slug
 }
 
 // Catches a client whose place is forgotten with its stream, so a call made
@@ -157,7 +151,7 @@ func TestASignInBetweenStreamsOpensOneSelectedTab(t *testing.T) {
 }
 
 // Catches a view's first zoom jumping to the default scale and on from there,
-// where its page opened at the configured one.
+// where it opened at the configured one.
 func TestAViewsFirstZoomStartsFromTheConfiguredScale(t *testing.T) {
 	t.Parallel()
 	p := viewWorkbench(t, config.Config{UIScale: 150})
@@ -289,7 +283,7 @@ func TestAFocusCheckEndsWithItsContextAndLeavesNothingWaiting(t *testing.T) {
 	})
 }
 
-// Catches the page's own choice of tab hiding every later choice the agent
+// Catches a window's own choice of tab hiding every later choice the agent
 // makes, and a tab closing elsewhere passing for a choice.
 func TestTheNewestTabChoiceWinsWhoeverMadeIt(t *testing.T) {
 	t.Parallel()

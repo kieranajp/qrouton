@@ -47,8 +47,8 @@ func protocolMismatch(client, core uint32) error {
 }
 
 // wireErrors is the one table between sentinels and status codes. Each
-// sentinel crosses the wire as an ErrorInfo reason, so the text stays the
-// page's and identity never depends on it. A joined error takes the code of
+// sentinel crosses the wire as an ErrorInfo reason, so the text is only
+// for the user and identity never depends on it. A joined error takes the code of
 // its first row and carries every row's reason.
 var wireErrors = []struct {
 	sentinel error

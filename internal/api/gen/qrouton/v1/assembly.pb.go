@@ -122,7 +122,7 @@ func (x *AssemblyProgress) GetError() string {
 	return ""
 }
 
-// DraftInput is the overlay's form. Repos name repositories in the order they
+// DraftInput is the New session form. Repos name repositories in the order they
 // were picked.
 type DraftInput struct {
 	state             protoimpl.MessageState `protogen:"open.v1"`
@@ -292,7 +292,7 @@ func (x *DraftProblem) GetMessage() string {
 	return ""
 }
 
-// Runner is one agent account the overlay offers.
+// Runner is one agent account the New session form offers.
 type Runner struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`

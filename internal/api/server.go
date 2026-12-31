@@ -99,7 +99,6 @@ func Serve(kernel *core.Core, remote *Remote, socket, build string) (*InProcess,
 	qroutonv1.RegisterAssetServiceServer(server, &assetService{windows: kernel.Windows})
 	qroutonv1.RegisterSessionServiceServer(server, &sessionService{remote: remote, sessions: kernel.Sessions, assembly: kernel.Assembly})
 	qroutonv1.RegisterBugReportServiceServer(server, &bugReportService{reports: kernel.BugReports})
-	qroutonv1.RegisterChromeServiceServer(server, &chromeService{hub: hub, chrome: kernel.Chrome})
 	qroutonv1.RegisterDashboardServiceServer(server, &dashboardService{dashboard: kernel.Dashboard})
 	qroutonv1.RegisterAssemblyServiceServer(server, &assemblyService{hub: hub, assembly: kernel.Assembly})
 	qroutonv1.RegisterRepositoryServiceServer(server, &repositoryService{repos: kernel.Repositories})

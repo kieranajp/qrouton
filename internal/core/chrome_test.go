@@ -2,7 +2,6 @@ package core
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -232,7 +231,7 @@ func TestAFinishedRefreshDoesNotRequestAnother(t *testing.T) {
 				return
 			}
 		case <-deadline:
-			t.Fatal("the finished refresh's rows never reached the page")
+			t.Fatal("the finished refresh's rows never reached the window")
 		}
 	}
 }
@@ -387,20 +386,6 @@ func (c *chromeClock) advance(by time.Duration) {
 	c.at = c.at.Add(by)
 }
 
-func TestAgentTreeJSONNeverCarriesANullList(t *testing.T) {
-	tracker := newAgentActivity(time.Now)
-	tracker.begin(agentProviderClaude, 1)
-	for _, tree := range []status.AgentTree{agentTree(agentActivitySnapshot{}, "", ""), agentTree(tracker.snapshot(), "", "")} {
-		body, err := json.Marshal(tree)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if strings.Contains(string(body), "null") {
-			t.Fatalf("tree marshals a null: %s", body)
-		}
-	}
-}
-
 func TestRepositoryChangeImmediatelyReplacesCachedMeasurementsWithManifestRows(t *testing.T) {
 	root := t.TempDir()
 	dir := sessionDir(t, root, "octopus")
@@ -477,7 +462,7 @@ func TestChromePublishesFieldsAsOneChromeEvent(t *testing.T) {
 }
 
 // The rail row and the Overview tab read one tracker, so a terminal-timed
-// session's activity reaches the page as one answer in two vocabularies.
+// session's activity reaches the window as one answer in two vocabularies.
 func TestRailRowAndAgentTreeAgreeOnOneSessionsActivity(t *testing.T) {
 	clock := &activityClock{at: time.Now()}
 	root := t.TempDir()
@@ -639,7 +624,7 @@ func TestAgentSummaryCarriesABackgroundSessionsHeadline(t *testing.T) {
 	}
 }
 
-func TestWelcomingHidesThePlacementOverlay(t *testing.T) {
+func TestWelcomingHidesThePlacementDialog(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	root := t.TempDir()
 	reg := newSessions()

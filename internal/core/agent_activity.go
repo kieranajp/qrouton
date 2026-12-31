@@ -45,7 +45,6 @@ type agentRecord struct {
 	Outcome     string
 	Tokens      int
 	DurationMs  int64
-	ToolCount   int
 	LastMessage string
 	Tools       []agentToolCall
 	Files       []string
@@ -84,13 +83,7 @@ type agentToolCall struct {
 	ID     string
 	Tool   string
 	Target string
-	Start  time.Time
-	End    time.Time
-	Failed bool
 	Closed bool
-	// Abandoned is a call its agent's turn ended without, such as one the
-	// user denied, which fires no result.
-	Abandoned bool
 }
 
 type agentActivitySnapshot struct {

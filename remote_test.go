@@ -196,9 +196,29 @@ func (f *far) allGone(t *testing.T) {
 	})
 }
 
+// lone is a connection with a sign-in of its own, which ends with it.
+type lone struct {
+	net.Conn
+	shared *remote.Shared
+}
+
+func (l lone) Close() error { return errors.Join(l.Conn.Close(), l.shared.Close()) }
+
+func (f *far) open(ctx context.Context, host, asker string) (net.Conn, error) {
+	shared, err := remote.SignIn(ctx, host, f.control(), asker, io.Discard)
+	if err != nil {
+		return nil, err
+	}
+	conn, err := shared.Relay(ctx)
+	if err != nil {
+		return nil, errors.Join(err, shared.Close())
+	}
+	return lone{conn, shared}, nil
+}
+
 func (f *far) dial(t *testing.T) *grpc.ClientConn {
 	t.Helper()
-	conn, err := api.Dial(func(ctx context.Context) (net.Conn, error) { return remote.Open(ctx, farHost, "") },
+	conn, err := api.Dial(func(ctx context.Context) (net.Conn, error) { return f.open(ctx, farHost, "") },
 		grpc.ConnectParams{Backoff: backoff.Config{BaseDelay: 50 * time.Millisecond, Multiplier: 1, MaxDelay: 50 * time.Millisecond}, MinConnectTimeout: processWait})
 	if err != nil {
 		t.Fatal(err)
@@ -208,7 +228,7 @@ func (f *far) dial(t *testing.T) *grpc.ClientConn {
 
 func (f *far) refuses(t *testing.T) error {
 	t.Helper()
-	conn, err := remote.Open(t.Context(), farHost, "")
+	conn, err := f.open(t.Context(), farHost, "")
 	if err == nil {
 		_ = conn.Close()
 		t.Fatal("the connection worked")
@@ -258,8 +278,8 @@ func TestARemoteClientWorksThroughSSHAndSurvivesADroppedLink(t *testing.T) {
 		t.Fatalf("the client lost the terminal it held: %v", err)
 	}
 	heard(t, resumed, "heard after 2")
-	if gone(agent) || len(f.pids("sshs")) != 2 {
-		t.Fatalf("the agent ended, %v, or ssh ran %d times", gone(agent), len(f.pids("sshs")))
+	if signIns := f.acceptedSignIns(); gone(agent) || signIns != 2 {
+		t.Fatalf("the agent ended, %v, or ssh signed in %d times", gone(agent), signIns)
 	}
 	_ = raw.Close()
 	f.allGone(t)
@@ -317,11 +337,6 @@ func TestARemoteSaysWhyItCannotBeReached(t *testing.T) {
 			}
 		})
 	}
-	for _, host := range []string{"", "-oProxyCommand=true"} {
-		if _, err := remote.Open(t.Context(), host, ""); !errors.Is(err, remote.ErrNoHost) {
-			t.Fatalf("host %q = %v", host, err)
-		}
-	}
 }
 
 // Catches the user's own ssh config, or a chatty login shell, breaking the pipe.
@@ -353,7 +368,7 @@ func TestARemoteAttemptEndsWhenCancelled(t *testing.T) {
 		}
 	}()
 	began := time.Now()
-	if _, err := remote.Open(ctx, farHost, ""); !errors.Is(err, context.Canceled) || time.Since(began) > 5*time.Second {
+	if _, err := f.open(ctx, farHost, ""); !errors.Is(err, context.Canceled) || time.Since(began) > 5*time.Second {
 		t.Fatalf("a cancelled attempt = %v after %v", err, time.Since(began))
 	}
 	f.allGone(t)
@@ -379,8 +394,8 @@ func TestARemoteRelaunchReconnects(t *testing.T) {
 		next := helloFrom(t, conn)
 		return next != "" && next != instance
 	})
-	if len(f.pids("sshs")) != 2 {
-		t.Fatalf("ssh ran %d times, want one for each daemon", len(f.pids("sshs")))
+	if signIns := f.acceptedSignIns(); signIns != 2 {
+		t.Fatalf("ssh signed in %d times, want once for each daemon", signIns)
 	}
 	eventually(t, "the old daemon to go", func() bool { return !workbench.Answered(first) })
 	if f.pid(t) == retired {
@@ -425,7 +440,7 @@ func (f *far) signIn(t *testing.T, answers ...string) ([]string, error) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	conn, err := remote.Open(ctx, farHost, asker)
+	conn, err := f.open(ctx, farHost, asker)
 	stop()
 	if _, left := os.Stat(asker); left == nil {
 		t.Error("the attempt left its socket behind")

@@ -47,7 +47,8 @@ message PlacementView {
   repeated PlacementRow misplaced = 1;
   repeated PlacementItem skipped = 2;
   repeated PlacementItem pending = 3;
-  string leaving_note = 4;
+  reserved 4;
+  reserved "leaving_note";
   string relaunch_note = 5;
 }
 

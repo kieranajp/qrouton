@@ -9,7 +9,6 @@ package qroutonv1
 import (
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
-	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
 	reflect "reflect"
 	sync "sync"
 	unsafe "unsafe"
@@ -26,9 +25,7 @@ type Repository struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Org           string                 `protobuf:"bytes,2,opt,name=org,proto3" json:"org,omitempty"`
-	SshUrl        string                 `protobuf:"bytes,3,opt,name=ssh_url,proto3" json:"ssh_url,omitempty"`
-	DefaultBranch string                 `protobuf:"bytes,4,opt,name=default_branch,proto3" json:"default_branch,omitempty"`
-	PushedAt      *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=pushed_at,proto3" json:"pushed_at,omitempty"`
+	DefaultBranch string                 `protobuf:"bytes,4,opt,name=default_branch,json=defaultBranch,proto3" json:"default_branch,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -77,25 +74,11 @@ func (x *Repository) GetOrg() string {
 	return ""
 }
 
-func (x *Repository) GetSshUrl() string {
-	if x != nil {
-		return x.SshUrl
-	}
-	return ""
-}
-
 func (x *Repository) GetDefaultBranch() string {
 	if x != nil {
 		return x.DefaultBranch
 	}
 	return ""
-}
-
-func (x *Repository) GetPushedAt() *timestamppb.Timestamp {
-	if x != nil {
-		return x.PushedAt
-	}
-	return nil
 }
 
 // RepositoryRefresh is one owner's place in a repository refresh.
@@ -236,13 +219,12 @@ func (x *RepoPick) GetBase() string {
 	return ""
 }
 
-// RepoSelection is a pick resolved against the cached list. Its keys are the
-// untagged Go field names the page has always read.
+// RepoSelection is a pick resolved against the cached list.
 type RepoSelection struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Repo          *Repository            `protobuf:"bytes,1,opt,name=repo,json=Repo,proto3" json:"repo,omitempty"`
-	Role          string                 `protobuf:"bytes,2,opt,name=role,json=Role,proto3" json:"role,omitempty"`
-	Base          string                 `protobuf:"bytes,3,opt,name=base,json=Base,proto3" json:"base,omitempty"`
+	Repo          *Repository            `protobuf:"bytes,1,opt,name=repo,proto3" json:"repo,omitempty"`
+	Role          string                 `protobuf:"bytes,2,opt,name=role,proto3" json:"role,omitempty"`
+	Base          string                 `protobuf:"bytes,3,opt,name=base,proto3" json:"base,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -303,7 +285,7 @@ func (x *RepoSelection) GetBase() string {
 type BranchList struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Branches      []string               `protobuf:"bytes,1,rep,name=branches,proto3" json:"branches,omitempty"`
-	DefaultBranch string                 `protobuf:"bytes,2,opt,name=default_branch,json=default,proto3" json:"default_branch,omitempty"`
+	DefaultBranch string                 `protobuf:"bytes,2,opt,name=default_branch,json=defaultBranch,proto3" json:"default_branch,omitempty"`
 	Error         string                 `protobuf:"bytes,3,opt,name=error,proto3" json:"error,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -701,14 +683,12 @@ var File_qrouton_v1_repositories_proto protoreflect.FileDescriptor
 const file_qrouton_v1_repositories_proto_rawDesc = "" +
 	"\n" +
 	"\x1dqrouton/v1/repositories.proto\x12\n" +
-	"qrouton.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xae\x01\n" +
+	"qrouton.v1\"y\n" +
 	"\n" +
 	"Repository\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x10\n" +
-	"\x03org\x18\x02 \x01(\tR\x03org\x12\x18\n" +
-	"\assh_url\x18\x03 \x01(\tR\assh_url\x12&\n" +
-	"\x0edefault_branch\x18\x04 \x01(\tR\x0edefault_branch\x128\n" +
-	"\tpushed_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\tpushed_at\"\xa3\x01\n" +
+	"\x03org\x18\x02 \x01(\tR\x03org\x12%\n" +
+	"\x0edefault_branch\x18\x04 \x01(\tR\rdefaultBranchJ\x04\b\x03\x10\x04J\x04\b\x05\x10\x06R\assh_urlR\tpushed_at\"\xa3\x01\n" +
 	"\x11RepositoryRefresh\x12\x1e\n" +
 	"\n" +
 	"generation\x18\x01 \x01(\x05R\n" +
@@ -722,13 +702,13 @@ const file_qrouton_v1_repositories_proto_rawDesc = "" +
 	"\x04role\x18\x02 \x01(\tR\x04role\x12\x12\n" +
 	"\x04base\x18\x03 \x01(\tR\x04base\"c\n" +
 	"\rRepoSelection\x12*\n" +
-	"\x04repo\x18\x01 \x01(\v2\x16.qrouton.v1.RepositoryR\x04Repo\x12\x12\n" +
-	"\x04role\x18\x02 \x01(\tR\x04Role\x12\x12\n" +
-	"\x04base\x18\x03 \x01(\tR\x04Base\"_\n" +
+	"\x04repo\x18\x01 \x01(\v2\x16.qrouton.v1.RepositoryR\x04repo\x12\x12\n" +
+	"\x04role\x18\x02 \x01(\tR\x04role\x12\x12\n" +
+	"\x04base\x18\x03 \x01(\tR\x04base\"e\n" +
 	"\n" +
 	"BranchList\x12\x1a\n" +
-	"\bbranches\x18\x01 \x03(\tR\bbranches\x12\x1f\n" +
-	"\x0edefault_branch\x18\x02 \x01(\tR\adefault\x12\x14\n" +
+	"\bbranches\x18\x01 \x03(\tR\bbranches\x12%\n" +
+	"\x0edefault_branch\x18\x02 \x01(\tR\rdefaultBranch\x12\x14\n" +
 	"\x05error\x18\x03 \x01(\tR\x05error\" \n" +
 	"\x1eRepositoryServiceCachedRequest\"O\n" +
 	"\x1fRepositoryServiceCachedResponse\x12,\n" +
@@ -781,29 +761,27 @@ var file_qrouton_v1_repositories_proto_goTypes = []any{
 	(*RepositoryServiceBranchesResponse)(nil), // 10: qrouton.v1.RepositoryServiceBranchesResponse
 	(*RepositoryServiceRefreshRequest)(nil),   // 11: qrouton.v1.RepositoryServiceRefreshRequest
 	(*RepositoryServiceRefreshResponse)(nil),  // 12: qrouton.v1.RepositoryServiceRefreshResponse
-	(*timestamppb.Timestamp)(nil),             // 13: google.protobuf.Timestamp
 }
 var file_qrouton_v1_repositories_proto_depIdxs = []int32{
-	13, // 0: qrouton.v1.Repository.pushed_at:type_name -> google.protobuf.Timestamp
-	0,  // 1: qrouton.v1.RepositoryRefresh.repos:type_name -> qrouton.v1.Repository
-	0,  // 2: qrouton.v1.RepoSelection.repo:type_name -> qrouton.v1.Repository
-	0,  // 3: qrouton.v1.RepositoryServiceCachedResponse.repos:type_name -> qrouton.v1.Repository
-	2,  // 4: qrouton.v1.RepositoryServiceSelectRequest.picks:type_name -> qrouton.v1.RepoPick
-	3,  // 5: qrouton.v1.RepositoryServiceSelectResponse.selections:type_name -> qrouton.v1.RepoSelection
-	4,  // 6: qrouton.v1.RepositoryServiceBranchesResponse.branches:type_name -> qrouton.v1.BranchList
-	5,  // 7: qrouton.v1.RepositoryService.Cached:input_type -> qrouton.v1.RepositoryServiceCachedRequest
-	7,  // 8: qrouton.v1.RepositoryService.Select:input_type -> qrouton.v1.RepositoryServiceSelectRequest
-	9,  // 9: qrouton.v1.RepositoryService.Branches:input_type -> qrouton.v1.RepositoryServiceBranchesRequest
-	11, // 10: qrouton.v1.RepositoryService.Refresh:input_type -> qrouton.v1.RepositoryServiceRefreshRequest
-	6,  // 11: qrouton.v1.RepositoryService.Cached:output_type -> qrouton.v1.RepositoryServiceCachedResponse
-	8,  // 12: qrouton.v1.RepositoryService.Select:output_type -> qrouton.v1.RepositoryServiceSelectResponse
-	10, // 13: qrouton.v1.RepositoryService.Branches:output_type -> qrouton.v1.RepositoryServiceBranchesResponse
-	12, // 14: qrouton.v1.RepositoryService.Refresh:output_type -> qrouton.v1.RepositoryServiceRefreshResponse
-	11, // [11:15] is the sub-list for method output_type
-	7,  // [7:11] is the sub-list for method input_type
-	7,  // [7:7] is the sub-list for extension type_name
-	7,  // [7:7] is the sub-list for extension extendee
-	0,  // [0:7] is the sub-list for field type_name
+	0,  // 0: qrouton.v1.RepositoryRefresh.repos:type_name -> qrouton.v1.Repository
+	0,  // 1: qrouton.v1.RepoSelection.repo:type_name -> qrouton.v1.Repository
+	0,  // 2: qrouton.v1.RepositoryServiceCachedResponse.repos:type_name -> qrouton.v1.Repository
+	2,  // 3: qrouton.v1.RepositoryServiceSelectRequest.picks:type_name -> qrouton.v1.RepoPick
+	3,  // 4: qrouton.v1.RepositoryServiceSelectResponse.selections:type_name -> qrouton.v1.RepoSelection
+	4,  // 5: qrouton.v1.RepositoryServiceBranchesResponse.branches:type_name -> qrouton.v1.BranchList
+	5,  // 6: qrouton.v1.RepositoryService.Cached:input_type -> qrouton.v1.RepositoryServiceCachedRequest
+	7,  // 7: qrouton.v1.RepositoryService.Select:input_type -> qrouton.v1.RepositoryServiceSelectRequest
+	9,  // 8: qrouton.v1.RepositoryService.Branches:input_type -> qrouton.v1.RepositoryServiceBranchesRequest
+	11, // 9: qrouton.v1.RepositoryService.Refresh:input_type -> qrouton.v1.RepositoryServiceRefreshRequest
+	6,  // 10: qrouton.v1.RepositoryService.Cached:output_type -> qrouton.v1.RepositoryServiceCachedResponse
+	8,  // 11: qrouton.v1.RepositoryService.Select:output_type -> qrouton.v1.RepositoryServiceSelectResponse
+	10, // 12: qrouton.v1.RepositoryService.Branches:output_type -> qrouton.v1.RepositoryServiceBranchesResponse
+	12, // 13: qrouton.v1.RepositoryService.Refresh:output_type -> qrouton.v1.RepositoryServiceRefreshResponse
+	10, // [10:14] is the sub-list for method output_type
+	6,  // [6:10] is the sub-list for method input_type
+	6,  // [6:6] is the sub-list for extension type_name
+	6,  // [6:6] is the sub-list for extension extendee
+	0,  // [0:6] is the sub-list for field type_name
 }
 
 func init() { file_qrouton_v1_repositories_proto_init() }

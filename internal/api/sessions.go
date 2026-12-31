@@ -126,37 +126,3 @@ func startRequest(req *qroutonv1.SessionServiceStartRequest) (core.StartRequest,
 	}
 	return in, nil
 }
-
-func (s *sessionService) ListStarted(_ context.Context, req *qroutonv1.SessionServiceListStartedRequest) (*qroutonv1.SessionServiceListStartedResponse, error) {
-	started, err := s.assembly.ListStarted(startedScope(req.Origin))
-	if err != nil {
-		return nil, err
-	}
-	return &qroutonv1.SessionServiceListStartedResponse{Sessions: each(started, startedSession)}, nil
-}
-
-func (s *sessionService) GetStarted(_ context.Context, req *qroutonv1.SessionServiceGetStartedRequest) (*qroutonv1.SessionServiceGetStartedResponse, error) {
-	started, err := s.assembly.GetStarted(req.GetSlug(), startedScope(req.Origin))
-	if err != nil {
-		return nil, err
-	}
-	return &qroutonv1.SessionServiceGetStartedResponse{Session: startedSession(started)}, nil
-}
-
-// startedScope sees every origin when the caller names none, since holding the
-// API socket is holding the token.
-func startedScope(origin *string) core.StartedScope {
-	if origin == nil {
-		return core.StartedScope{AnyOrigin: true}
-	}
-	return core.StartedScope{Origin: *origin}
-}
-
-func startedSession(s core.StartedSession) *qroutonv1.StartedSession {
-	out := &qroutonv1.StartedSession{Slug: s.Slug, Name: s.Name, Repo: s.Repo, Path: s.Path, Commit: s.Commit,
-		Branch: s.Branch, CreatedAt: timestamp(s.CreatedAt), State: s.State, Stage: s.Stage, Unread: s.Unread, Tag: s.Tag}
-	if s.PullRequest != nil {
-		out.PullRequest = pullRequest(*s.PullRequest)
-	}
-	return out
-}

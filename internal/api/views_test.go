@@ -62,17 +62,6 @@ func TestShowingAndLeavingASessionMovesOnlyItsViewer(t *testing.T) {
 	}
 	check := func(c grpc.ClientConnInterface, slug string) {
 		t.Helper()
-		got, err := qroutonv1.NewWorkbenchServiceClient(c).CurrentSession(ctx, &qroutonv1.WorkbenchServiceCurrentSessionRequest{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		want := ""
-		if slug != "" {
-			want = filepath.Join(root, slug)
-		}
-		if string(got.GetRoot()) != want {
-			t.Fatalf("current %q, want %q", got.GetRoot(), want)
-		}
 		snap, err := qroutonv1.NewEventServiceClient(c).Snapshot(ctx, &qroutonv1.EventServiceSnapshotRequest{})
 		if err != nil || snap.GetChrome().GetSlug() != slug || snap.GetSurfaces().GetSession() != slug {
 			t.Fatalf("snapshot for %q has chrome %q, surfaces %q, error %v", slug, snap.GetChrome().GetSlug(), snap.GetSurfaces().GetSession(), err)

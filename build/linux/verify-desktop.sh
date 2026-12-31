@@ -71,7 +71,7 @@ EOF
 # The published release needs libraries that the package no longer brings.
 docker build --tag "$name-old" - <<EOF
 FROM $name
-ENV DEBIAN_FRONTEND=noninteractive WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1
+ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update -qq -o Acquire::Retries=3 && apt-get satisfy -y -qq -o Acquire::Retries=3 --no-install-recommends "\$(dpkg-deb --field /old.deb Depends)" >/dev/null
 EOF
 wait "$x_image"
@@ -120,7 +120,6 @@ opens() {
 	status_says '^open windows: 1$' "$1: the daemon does not count one window"
 }
 
-counts() { user qrouton possess status > "$work/said" && grep -q "^open windows: $1\$" "$work/said"; }
 has_draft() { [ "$(user startagent offer "$1")" = draft ]; }
 
 begin new
@@ -222,19 +221,6 @@ until_true 20 'upgrade: the session to resume' another_agent "$agent"
 user grep -q 'resume --last' agent.args || fail 'upgrade: the agent did not resume its conversation'
 pass upgrade
 
-# A window of the old release, as one on another machine is, over the daemon of the new.
-daemon=$(daemon_pid) agent=$(agent_pid)
-as_root dpkg-deb --extract /old.deb /opt/old
-user /opt/old/usr/bin/qrouton || fail 'old-window: it did not open'
-until_true 20 'old-window: the daemon to count it' counts 2
-sleep 10
-counts 2 || fail "old-window: it did not stay connected: $(cat "$work/said")"
-same 'the daemon' "$daemon" "$(daemon_pid)"
-running "$agent" || fail 'old-window: the agent ended'
-user pkill -f /opt/old/ || true
-until_true 10 'old-window: it to close' counts 1
-pass old-window
-
 rest "$(agent_pid)"
 as_root dpkg -i /old.deb
 if user test -e /usr/lib/qrouton; then fail 'downgrade: the window is still there'; fi
@@ -242,12 +228,3 @@ user qrouton possess
 status_says "^build: $old, the same" 'downgrade: the old daemon is not serving'
 still_reads 'downgrade: 0.21.0'
 pass downgrade
-
-begin old
-user qrouton || fail 'left-open: 0.21.0 did not open'
-until_true 30 'left-open: the 0.21.0 window to draw text' drawn left-open
-as_root dpkg -i /new.deb
-user qrouton || fail 'left-open: the new window did not open'
-until_true 30 'left-open: both windows on the new daemon' counts 2
-status_says ', the same as this qrouton$' 'left-open: the idle daemon was not replaced'
-pass left-open

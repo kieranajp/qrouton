@@ -19,15 +19,14 @@ type bugReportRecord struct {
 }
 
 type BugReportPreview struct {
-	Report         workbench.BugReport `json:"report"`
-	Title          string              `json:"title"`
-	Body           string              `json:"body"`
-	Destination    string              `json:"destination"`
-	ReviewLabel    string              `json:"reviewLabel"`
-	CreateLabel    string              `json:"createLabel"`
-	CancelLabel    string              `json:"cancelLabel"`
-	CloseLabel     string              `json:"closeLabel"`
-	UnknownMessage string              `json:"unknownMessage"`
+	Report         workbench.BugReport
+	Title          string
+	Body           string
+	Destination    string
+	CreateLabel    string
+	CancelLabel    string
+	CloseLabel     string
+	UnknownMessage string
 }
 
 type BugReports struct {
@@ -152,7 +151,7 @@ func (b *BugReports) Load(slug, requestID string) (BugReportPreview, error) {
 		return BugReportPreview{}, ErrBugReportStale
 	}
 	return BugReportPreview{Report: r.outcome, Title: r.request.Title, Body: r.request.Body, Destination: github.IssueRepository,
-		ReviewLabel: bugReportReviewLabel, CreateLabel: bugReportCreateLabel, CancelLabel: bugReportCancelLabel, CloseLabel: bugReportCloseLabel, UnknownMessage: github.ErrIssueUnknown.Error()}, nil
+		CreateLabel: bugReportCreateLabel, CancelLabel: bugReportCancelLabel, CloseLabel: bugReportCloseLabel, UnknownMessage: github.ErrIssueUnknown.Error()}, nil
 }
 
 func (b *BugReports) Cancel(slug, requestID string) (workbench.BugReport, error) {

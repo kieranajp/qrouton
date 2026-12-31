@@ -20,9 +20,6 @@ import (
 const (
 	// stopGrace is how long ssh has to end by itself once told to.
 	stopGrace = 2 * time.Second
-
-	stderrKept  = 4 << 10
-	stderrLines = 15
 )
 
 var (
@@ -47,23 +44,6 @@ var sshOptions = []string{
 	"-o", "ConnectTimeout=15",
 	// Without an answer ssh sends an empty password, and servers count each one.
 	"-o", "NumberOfPasswordPrompts=1",
-}
-
-// unshared keeps ssh off a connection the user's config would share.
-var unshared = []string{"-o", "ControlMaster=no", "-o", "ControlPath=none"}
-
-// Open runs ssh to host and returns once the relay there has reached a daemon.
-// Ending ctx stops an attempt. After that only Close ends the connection.
-// asker is where Listen takes ssh's questions, or empty to have it ask none.
-func Open(ctx context.Context, host, asker string) (net.Conn, error) {
-	if !Named(host) {
-		return nil, ErrNoHost
-	}
-	conn, err := join(ctx, context.Background(), host, asker, unshared, &tail{size: stderrKept, lines: stderrLines})
-	if err != nil {
-		return nil, err
-	}
-	return conn, nil
 }
 
 // Named reports whether ssh would take host as one, and not as an option.
@@ -175,11 +155,11 @@ func explain(host string, err error, stderr string) error {
 	return &Failure{Text: stderr}
 }
 
-// tail keeps the last size bytes of what ssh prints, and shows the last lines
-// of them, or all when lines is 0. said gets everything, if it is set.
+// tail keeps the last size bytes of what ssh prints. said gets everything, if
+// it is set.
 type tail struct {
-	size, lines int
-	said        io.Writer
+	size int
+	said io.Writer
 
 	mu   sync.Mutex
 	kept []byte
@@ -206,11 +186,7 @@ func (t *tail) forget() {
 func (t *tail) String() string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	lines := strings.Split(strings.TrimSpace(strings.ReplaceAll(string(t.kept), "\r", "")), "\n")
-	if t.lines > 0 {
-		lines = lines[max(0, len(lines)-t.lines):]
-	}
-	return strings.Join(lines, "\n")
+	return strings.TrimSpace(strings.ReplaceAll(string(t.kept), "\r", ""))
 }
 
 // socketPair is a pipe both ways with deadlines at this end, which gRPC needs.

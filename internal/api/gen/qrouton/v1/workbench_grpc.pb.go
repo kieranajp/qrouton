@@ -20,7 +20,6 @@ const _ = grpc.SupportPackageIsVersion9
 
 const (
 	WorkbenchService_Hello_FullMethodName          = "/qrouton.v1.WorkbenchService/Hello"
-	WorkbenchService_CurrentSession_FullMethodName = "/qrouton.v1.WorkbenchService/CurrentSession"
 	WorkbenchService_CheckPlacement_FullMethodName = "/qrouton.v1.WorkbenchService/CheckPlacement"
 )
 
@@ -35,9 +34,6 @@ type WorkbenchServiceClient interface {
 	// every other call. Subscribe within the grace period and reuse that id to
 	// reconnect. A new stream replaces the old one. After expiry, repeat Hello.
 	Hello(ctx context.Context, in *HelloRequest, opts ...grpc.CallOption) (*HelloResponse, error)
-	// CurrentSession names the root of the session on screen, or none. A window from
-	// release 0.21.0 calls it as it opens, and exits if the call fails.
-	CurrentSession(ctx context.Context, in *WorkbenchServiceCurrentSessionRequest, opts ...grpc.CallOption) (*WorkbenchServiceCurrentSessionResponse, error)
 	// CheckPlacement looks for misplaced thoughts folders in the background.
 	CheckPlacement(ctx context.Context, in *WorkbenchServiceCheckPlacementRequest, opts ...grpc.CallOption) (*WorkbenchServiceCheckPlacementResponse, error)
 }
@@ -54,16 +50,6 @@ func (c *workbenchServiceClient) Hello(ctx context.Context, in *HelloRequest, op
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(HelloResponse)
 	err := c.cc.Invoke(ctx, WorkbenchService_Hello_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *workbenchServiceClient) CurrentSession(ctx context.Context, in *WorkbenchServiceCurrentSessionRequest, opts ...grpc.CallOption) (*WorkbenchServiceCurrentSessionResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(WorkbenchServiceCurrentSessionResponse)
-	err := c.cc.Invoke(ctx, WorkbenchService_CurrentSession_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -91,9 +77,6 @@ type WorkbenchServiceServer interface {
 	// every other call. Subscribe within the grace period and reuse that id to
 	// reconnect. A new stream replaces the old one. After expiry, repeat Hello.
 	Hello(context.Context, *HelloRequest) (*HelloResponse, error)
-	// CurrentSession names the root of the session on screen, or none. A window from
-	// release 0.21.0 calls it as it opens, and exits if the call fails.
-	CurrentSession(context.Context, *WorkbenchServiceCurrentSessionRequest) (*WorkbenchServiceCurrentSessionResponse, error)
 	// CheckPlacement looks for misplaced thoughts folders in the background.
 	CheckPlacement(context.Context, *WorkbenchServiceCheckPlacementRequest) (*WorkbenchServiceCheckPlacementResponse, error)
 	mustEmbedUnimplementedWorkbenchServiceServer()
@@ -108,9 +91,6 @@ type UnimplementedWorkbenchServiceServer struct{}
 
 func (UnimplementedWorkbenchServiceServer) Hello(context.Context, *HelloRequest) (*HelloResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Hello not implemented")
-}
-func (UnimplementedWorkbenchServiceServer) CurrentSession(context.Context, *WorkbenchServiceCurrentSessionRequest) (*WorkbenchServiceCurrentSessionResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "method CurrentSession not implemented")
 }
 func (UnimplementedWorkbenchServiceServer) CheckPlacement(context.Context, *WorkbenchServiceCheckPlacementRequest) (*WorkbenchServiceCheckPlacementResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method CheckPlacement not implemented")
@@ -154,24 +134,6 @@ func _WorkbenchService_Hello_Handler(srv interface{}, ctx context.Context, dec f
 	return interceptor(ctx, in, info, handler)
 }
 
-func _WorkbenchService_CurrentSession_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(WorkbenchServiceCurrentSessionRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(WorkbenchServiceServer).CurrentSession(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: WorkbenchService_CurrentSession_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(WorkbenchServiceServer).CurrentSession(ctx, req.(*WorkbenchServiceCurrentSessionRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
 func _WorkbenchService_CheckPlacement_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(WorkbenchServiceCheckPlacementRequest)
 	if err := dec(in); err != nil {
@@ -200,10 +162,6 @@ var WorkbenchService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Hello",
 			Handler:    _WorkbenchService_Hello_Handler,
-		},
-		{
-			MethodName: "CurrentSession",
-			Handler:    _WorkbenchService_CurrentSession_Handler,
 		},
 		{
 			MethodName: "CheckPlacement",

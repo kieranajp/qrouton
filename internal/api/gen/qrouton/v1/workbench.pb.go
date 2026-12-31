@@ -178,86 +178,6 @@ func (x *HelloResponse) GetWindowCount() uint32 {
 	return 0
 }
 
-type WorkbenchServiceCurrentSessionRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *WorkbenchServiceCurrentSessionRequest) Reset() {
-	*x = WorkbenchServiceCurrentSessionRequest{}
-	mi := &file_qrouton_v1_workbench_proto_msgTypes[2]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *WorkbenchServiceCurrentSessionRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*WorkbenchServiceCurrentSessionRequest) ProtoMessage() {}
-
-func (x *WorkbenchServiceCurrentSessionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_workbench_proto_msgTypes[2]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use WorkbenchServiceCurrentSessionRequest.ProtoReflect.Descriptor instead.
-func (*WorkbenchServiceCurrentSessionRequest) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_workbench_proto_rawDescGZIP(), []int{2}
-}
-
-type WorkbenchServiceCurrentSessionResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Root          []byte                 `protobuf:"bytes,1,opt,name=root,proto3" json:"root,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *WorkbenchServiceCurrentSessionResponse) Reset() {
-	*x = WorkbenchServiceCurrentSessionResponse{}
-	mi := &file_qrouton_v1_workbench_proto_msgTypes[3]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *WorkbenchServiceCurrentSessionResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*WorkbenchServiceCurrentSessionResponse) ProtoMessage() {}
-
-func (x *WorkbenchServiceCurrentSessionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_workbench_proto_msgTypes[3]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use WorkbenchServiceCurrentSessionResponse.ProtoReflect.Descriptor instead.
-func (*WorkbenchServiceCurrentSessionResponse) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_workbench_proto_rawDescGZIP(), []int{3}
-}
-
-func (x *WorkbenchServiceCurrentSessionResponse) GetRoot() []byte {
-	if x != nil {
-		return x.Root
-	}
-	return nil
-}
-
 type WorkbenchServiceCheckPlacementRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -266,7 +186,7 @@ type WorkbenchServiceCheckPlacementRequest struct {
 
 func (x *WorkbenchServiceCheckPlacementRequest) Reset() {
 	*x = WorkbenchServiceCheckPlacementRequest{}
-	mi := &file_qrouton_v1_workbench_proto_msgTypes[4]
+	mi := &file_qrouton_v1_workbench_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -278,7 +198,7 @@ func (x *WorkbenchServiceCheckPlacementRequest) String() string {
 func (*WorkbenchServiceCheckPlacementRequest) ProtoMessage() {}
 
 func (x *WorkbenchServiceCheckPlacementRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_workbench_proto_msgTypes[4]
+	mi := &file_qrouton_v1_workbench_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -291,7 +211,7 @@ func (x *WorkbenchServiceCheckPlacementRequest) ProtoReflect() protoreflect.Mess
 
 // Deprecated: Use WorkbenchServiceCheckPlacementRequest.ProtoReflect.Descriptor instead.
 func (*WorkbenchServiceCheckPlacementRequest) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_workbench_proto_rawDescGZIP(), []int{4}
+	return file_qrouton_v1_workbench_proto_rawDescGZIP(), []int{2}
 }
 
 type WorkbenchServiceCheckPlacementResponse struct {
@@ -302,7 +222,7 @@ type WorkbenchServiceCheckPlacementResponse struct {
 
 func (x *WorkbenchServiceCheckPlacementResponse) Reset() {
 	*x = WorkbenchServiceCheckPlacementResponse{}
-	mi := &file_qrouton_v1_workbench_proto_msgTypes[5]
+	mi := &file_qrouton_v1_workbench_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -314,7 +234,7 @@ func (x *WorkbenchServiceCheckPlacementResponse) String() string {
 func (*WorkbenchServiceCheckPlacementResponse) ProtoMessage() {}
 
 func (x *WorkbenchServiceCheckPlacementResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_workbench_proto_msgTypes[5]
+	mi := &file_qrouton_v1_workbench_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -327,7 +247,7 @@ func (x *WorkbenchServiceCheckPlacementResponse) ProtoReflect() protoreflect.Mes
 
 // Deprecated: Use WorkbenchServiceCheckPlacementResponse.ProtoReflect.Descriptor instead.
 func (*WorkbenchServiceCheckPlacementResponse) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_workbench_proto_rawDescGZIP(), []int{5}
+	return file_qrouton_v1_workbench_proto_rawDescGZIP(), []int{3}
 }
 
 var File_qrouton_v1_workbench_proto protoreflect.FileDescriptor
@@ -350,14 +270,10 @@ const file_qrouton_v1_workbench_proto_rawDesc = "" +
 	"instanceId\x12#\n" +
 	"\rgrace_seconds\x18\x05 \x01(\rR\fgraceSeconds\x12!\n" +
 	"\fwindow_count\x18\x06 \x01(\rR\vwindowCount\"'\n" +
-	"%WorkbenchServiceCurrentSessionRequest\"<\n" +
-	"&WorkbenchServiceCurrentSessionResponse\x12\x12\n" +
-	"\x04root\x18\x01 \x01(\fR\x04root\"'\n" +
 	"%WorkbenchServiceCheckPlacementRequest\"(\n" +
-	"&WorkbenchServiceCheckPlacementResponse2\xc2\x02\n" +
+	"&WorkbenchServiceCheckPlacementResponse2\xc9\x01\n" +
 	"\x10WorkbenchService\x12<\n" +
 	"\x05Hello\x12\x18.qrouton.v1.HelloRequest\x1a\x19.qrouton.v1.HelloResponse\x12w\n" +
-	"\x0eCurrentSession\x121.qrouton.v1.WorkbenchServiceCurrentSessionRequest\x1a2.qrouton.v1.WorkbenchServiceCurrentSessionResponse\x12w\n" +
 	"\x0eCheckPlacement\x121.qrouton.v1.WorkbenchServiceCheckPlacementRequest\x1a2.qrouton.v1.WorkbenchServiceCheckPlacementResponseBDZBgithub.com/kieranajp/qrouton/internal/api/gen/qrouton/v1;qroutonv1b\x06proto3"
 
 var (
@@ -372,24 +288,20 @@ func file_qrouton_v1_workbench_proto_rawDescGZIP() []byte {
 	return file_qrouton_v1_workbench_proto_rawDescData
 }
 
-var file_qrouton_v1_workbench_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
+var file_qrouton_v1_workbench_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
 var file_qrouton_v1_workbench_proto_goTypes = []any{
 	(*HelloRequest)(nil),                           // 0: qrouton.v1.HelloRequest
 	(*HelloResponse)(nil),                          // 1: qrouton.v1.HelloResponse
-	(*WorkbenchServiceCurrentSessionRequest)(nil),  // 2: qrouton.v1.WorkbenchServiceCurrentSessionRequest
-	(*WorkbenchServiceCurrentSessionResponse)(nil), // 3: qrouton.v1.WorkbenchServiceCurrentSessionResponse
-	(*WorkbenchServiceCheckPlacementRequest)(nil),  // 4: qrouton.v1.WorkbenchServiceCheckPlacementRequest
-	(*WorkbenchServiceCheckPlacementResponse)(nil), // 5: qrouton.v1.WorkbenchServiceCheckPlacementResponse
+	(*WorkbenchServiceCheckPlacementRequest)(nil),  // 2: qrouton.v1.WorkbenchServiceCheckPlacementRequest
+	(*WorkbenchServiceCheckPlacementResponse)(nil), // 3: qrouton.v1.WorkbenchServiceCheckPlacementResponse
 }
 var file_qrouton_v1_workbench_proto_depIdxs = []int32{
 	0, // 0: qrouton.v1.WorkbenchService.Hello:input_type -> qrouton.v1.HelloRequest
-	2, // 1: qrouton.v1.WorkbenchService.CurrentSession:input_type -> qrouton.v1.WorkbenchServiceCurrentSessionRequest
-	4, // 2: qrouton.v1.WorkbenchService.CheckPlacement:input_type -> qrouton.v1.WorkbenchServiceCheckPlacementRequest
-	1, // 3: qrouton.v1.WorkbenchService.Hello:output_type -> qrouton.v1.HelloResponse
-	3, // 4: qrouton.v1.WorkbenchService.CurrentSession:output_type -> qrouton.v1.WorkbenchServiceCurrentSessionResponse
-	5, // 5: qrouton.v1.WorkbenchService.CheckPlacement:output_type -> qrouton.v1.WorkbenchServiceCheckPlacementResponse
-	3, // [3:6] is the sub-list for method output_type
-	0, // [0:3] is the sub-list for method input_type
+	2, // 1: qrouton.v1.WorkbenchService.CheckPlacement:input_type -> qrouton.v1.WorkbenchServiceCheckPlacementRequest
+	1, // 2: qrouton.v1.WorkbenchService.Hello:output_type -> qrouton.v1.HelloResponse
+	3, // 3: qrouton.v1.WorkbenchService.CheckPlacement:output_type -> qrouton.v1.WorkbenchServiceCheckPlacementResponse
+	2, // [2:4] is the sub-list for method output_type
+	0, // [0:2] is the sub-list for method input_type
 	0, // [0:0] is the sub-list for extension type_name
 	0, // [0:0] is the sub-list for extension extendee
 	0, // [0:0] is the sub-list for field type_name
@@ -406,7 +318,7 @@ func file_qrouton_v1_workbench_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_qrouton_v1_workbench_proto_rawDesc), len(file_qrouton_v1_workbench_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   6,
+			NumMessages:   4,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

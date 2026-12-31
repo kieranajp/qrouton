@@ -95,7 +95,7 @@ func (a *Assembly) Fetch(ctx context.Context, url string) (*qroutonv1.TicketFiel
 func (a *Assembly) Pending() string { return a.offers.Pending().Ticket }
 
 // pendingTicket supplies the full external request to a replacement workbench.
-// The prompt stays out of the frontend seed and is carried only to session
+// The prompt stays out of what the window gets and is carried only to session
 // creation, where the runner consumes it once.
 func (a *Assembly) pendingTicket() (string, string) {
 	pending := a.offers.Pending()
@@ -110,7 +110,7 @@ func (a *Assembly) Begin() *qroutonv1.AssemblySeed {
 func (a *Assembly) End(generation uint64) { a.offers.End(generation) }
 
 // offer routes an externally opened ticket: to the session that already holds
-// it, or into the overlay's queue for a session that does not exist yet.
+// it, or into the queue for a session that does not exist yet.
 func (a *Assembly) offer(raw, prompt string) (string, error) {
 	return a.offerTo(raw, prompt, a.showSoon)
 }

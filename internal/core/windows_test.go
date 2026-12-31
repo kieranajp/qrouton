@@ -176,7 +176,7 @@ func TestStartRefusesADocumentWindow(t *testing.T) {
 	}
 }
 
-func TestDocumentWindowServesItsTextToThePageAndToTheAgent(t *testing.T) {
+func TestDocumentWindowServesItsTextToTheReaderAndToTheAgent(t *testing.T) {
 	t.Parallel()
 	w, _ := testWindows(t)
 	id, err := w.openWindow(w.shown(), workbench.WindowOptions{
@@ -195,9 +195,9 @@ func TestDocumentWindowServesItsTextToThePageAndToTheAgent(t *testing.T) {
 	}
 }
 
-// The page styles a diff by line prefix, so it has to be told it holds one —
+// A window styles a diff by line prefix, so it has to be told it holds one —
 // a document that merely quotes a diff must not be painted as one.
-func TestADocumentWindowCarriesItsFormatToThePageAndNotToTheAgent(t *testing.T) {
+func TestADocumentWindowCarriesItsFormatToTheReaderAndNotToTheAgent(t *testing.T) {
 	t.Parallel()
 	w, _ := testWindows(t)
 	id, err := w.openWindow(w.shown(), workbench.WindowOptions{
@@ -291,7 +291,7 @@ func TestContentCarriesAnAuditsChosenTells(t *testing.T) {
 	}
 }
 
-// Catches the page missing what the daemon read, or another kind gaining it.
+// Catches a window missing what the daemon read, or another kind gaining it.
 func TestContentCarriesAnAuditsSectionsFieldsAndProblems(t *testing.T) {
 	t.Parallel()
 	w, _ := testWindows(t)
@@ -324,9 +324,9 @@ func TestContentCarriesAnAuditsSectionsFieldsAndProblems(t *testing.T) {
 }
 
 // The pane scrolls to the lines the agent aimed it at and marks them, so the
-// span has to reach the page. A window nobody aimed reports no lines at all,
-// which is how the page knows to stay at the top.
-func TestContentCarriesTheMarkedLinesToThePage(t *testing.T) {
+// span has to reach the reader. A tab nobody aimed reports no lines at all,
+// which is how the reader knows to stay at the top.
+func TestContentCarriesTheMarkedLinesToTheReader(t *testing.T) {
 	t.Parallel()
 	w, _ := testWindows(t)
 	for _, tc := range []struct {
@@ -735,8 +735,8 @@ func TestATabReportsItsProcessWithoutBeingFocused(t *testing.T) {
 	})
 }
 
-// A page asks for its own session's windows by slug, and drawing another
-// session's tabs is drawing work the user cannot reach from that window.
+// A window asks for its session's tabs by slug, and drawing another session's
+// is drawing work the user cannot reach from there.
 func TestSurfacesAnswersEachSessionWithItsOwnWindows(t *testing.T) {
 	t.Parallel()
 	r := newFakeClient()
@@ -939,8 +939,8 @@ func TestClosingTheSelectedTabAfterAReorderFallsBackToTheLeftmostRemainingTab(t 
 	}
 }
 
-// Both payloads reach every session's page, so each has to say which session it
-// is about before the page can decide whether it is being spoken to.
+// Both events reach every window, so each has to say which session it is about
+// before the window can decide whether to draw it.
 func TestTheWindowPayloadsNameTheirSession(t *testing.T) {
 	t.Parallel()
 	w, r := testWindows(t)
@@ -957,7 +957,7 @@ func TestTheWindowPayloadsNameTheirSession(t *testing.T) {
 	defer r.mu.Unlock()
 	opened, ok := r.events[windowsName].(Surfaces)
 	if !ok {
-		t.Fatalf("no open payload reached the page: %v", r.events)
+		t.Fatalf("no open event was sent: %v", r.events)
 	}
 	if opened.Session != owner.Slug() {
 		t.Fatalf("the open payload names session %q, want %q", opened.Session, owner.Slug())
@@ -1146,7 +1146,7 @@ func TestRescanPushesChangedDocumentsAndLeavesTheViewportAlone(t *testing.T) {
 	}
 	epoch := page.ViewportEpoch
 	if epoch == 0 {
-		t.Fatal("Content gave the page no viewport epoch")
+		t.Fatal("Content gave no viewport epoch")
 	}
 	if err := w.ReportViewport(id, ViewportReport{Epoch: epoch, Seq: 3, Available: true, Selected: true}); err != nil {
 		t.Fatal(err)
@@ -1187,7 +1187,7 @@ func TestRescanPushesChangedDocumentsAndLeavesTheViewportAlone(t *testing.T) {
 		t.Fatalf("pushed text = %q, want %q", sent.Text, after)
 	}
 	if sent.ViewportEpoch != epoch {
-		t.Fatalf("pushed epoch = %d, want the epoch the page is already reporting against (%d)", sent.ViewportEpoch, epoch)
+		t.Fatalf("pushed epoch = %d, want the epoch the reader is already reporting against (%d)", sent.ViewportEpoch, epoch)
 	}
 	if _, sentLoose := pushed[loose]; sentLoose {
 		t.Fatal("a document window with no session file was pushed")
@@ -1213,7 +1213,7 @@ func TestRescanPushesChangedDocumentsAndLeavesTheViewportAlone(t *testing.T) {
 		t.Fatalf("rescan pushed %d bytes for a file over the ceiling, want the last text it could show", len(still))
 	}
 
-	// A push is not a reload: the page's controller is still running, so a
+	// A push is not a load: the same reader is still open, so a
 	// report it had already earned must not be fenced off behind a new epoch.
 	window, _ := w.window(id)
 	rendered, _ := window.document()
@@ -1492,7 +1492,7 @@ func TestLaunchingAMountedTerminalChangesNothing(t *testing.T) {
 		t.Fatalf("PTY size after launch = %dx%d, %v, want 120x36", cols, rows, err)
 	}
 	if replay, ok := lastReplay(t, renderer, id); ok {
-		t.Fatalf("launch sent the mounted page a replay: %q", replay)
+		t.Fatalf("launch sent the attached client a replay: %q", replay)
 	}
 }
 
@@ -1858,7 +1858,7 @@ func TestEachLineOfAFileGetsOneEditorTab(t *testing.T) {
 	}
 }
 
-// Catches a new tab announced before its line is set, so the page's first read
+// Catches a new tab announced before its line is set, so a window's first read
 // of it has no item to mark.
 func TestADocumentOpenedAtALineCarriesItInItsFirstContent(t *testing.T) {
 	t.Parallel()
@@ -1902,7 +1902,7 @@ func TestADocumentOpenedAtALineCarriesItInItsFirstContent(t *testing.T) {
 	}
 }
 
-// Catches an open tab selected before it is aimed, so a page mounting on the
+// Catches an open tab selected before it is aimed, so a window acting on the
 // selection can read it unaimed.
 func TestADocumentAlreadyOpenIsAimedBeforeItIsSelected(t *testing.T) {
 	t.Parallel()

@@ -24,7 +24,7 @@ func All() []Kind {
 	return []Kind{Research, Spec, Plan, Explainer, Audit, Todo}
 }
 
-// Label is the kind as the chrome and the page spell it.
+// Label is the kind as a window spells it.
 func (k Kind) Label() string {
 	return strings.ToUpper(k.Name)
 }

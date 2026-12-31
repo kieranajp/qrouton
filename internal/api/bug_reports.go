@@ -43,7 +43,6 @@ func bugReportPreview(p core.BugReportPreview) *qroutonv1.BugReportPreview {
 		Title:          p.Title,
 		Body:           p.Body,
 		Destination:    p.Destination,
-		ReviewLabel:    p.ReviewLabel,
 		CreateLabel:    p.CreateLabel,
 		CancelLabel:    p.CancelLabel,
 		CloseLabel:     p.CloseLabel,

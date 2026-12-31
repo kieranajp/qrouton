@@ -683,6 +683,7 @@ impl Panel {
                 &node.tool,
                 &node.target,
                 &node.last_message,
+                &agents::tokens(node.tokens),
             ]
             .into_iter()
             .filter(|s| !s.is_empty() && *s != name)

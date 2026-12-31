@@ -84,7 +84,6 @@ const (
 	tagUsage          = "usage"
 	tagSubagentTokens = "subagent_tokens"
 	tagTotalTokens    = "total_tokens"
-	tagToolUses       = "tool_uses"
 	tagDurationMs     = "duration_ms"
 )
 

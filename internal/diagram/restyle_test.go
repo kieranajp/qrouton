@@ -108,7 +108,7 @@ func TestRestyleSplitsATwoLineLabel(t *testing.T) {
 // The skill tells authors to write the class without defining it.
 func TestRestyleTurnsAnUndefinedAccentOrange(t *testing.T) {
 	t.Parallel()
-	shapes, made, _ := drawing(t, `a: "One\ntwo" {class: accent; link: https://example.com}
+	shapes, made, _ := drawing(t, `a: "One\ntwo" {class: accent}
 b: {class: accent; inner}
 c: {shape: person; class: accent}
 a -> b: {class: accent}
@@ -118,9 +118,6 @@ a -> b: {class: accent}
 	}
 	if shapes["a"+nameSuffix].Color != accentName || shapes["a"+detailSuffix].Color != accentDetail {
 		t.Error("the text is not dark on orange")
-	}
-	if !slices.Contains(shapes["a"+nameSuffix].Classes, passThroughClass) {
-		t.Error("the lifted text blocks clicks on the box's link")
 	}
 	if got := made.Connections[0].Stroke; got != accentFill {
 		t.Errorf("the arrow is %s", got)
@@ -285,7 +282,6 @@ func TestRestyleDarkensHeadersAndPicksDarkCode(t *testing.T) {
 	for _, rule := range []string{
 		`.class_header[fill="` + boxDetail + `"]{fill:` + raisedFill + `}`,
 		".light-code{display:none}", ".dark-code{display:block}",
-		"." + passThroughClass + "{pointer-events:none}",
 	} {
 		if at < 0 || strings.LastIndex(svg, rule) < at {
 			t.Errorf("%s does not follow d2's own rules", rule)

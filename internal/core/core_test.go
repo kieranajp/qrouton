@@ -489,7 +489,7 @@ func TestAFailedAgentLeavesItsWindowOpen(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	waitFor(t, "the exit to reach the page", func() bool {
+	waitFor(t, "the exit to reach the window", func() bool {
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		code, reported := r.events[ptyExitName+conversation]
@@ -842,7 +842,7 @@ func TestWatchChromeStopsWithItsContext(t *testing.T) {
 	<-done
 }
 
-// The page draws a row only if it has a conversation id for it, and marks the row
+// The window draws a row only if it has a conversation id for it, and marks the row
 // on screen by matching its slug; the file scan behind the rows knows neither.
 func TestChromeNamesTheTerminalOfEveryBootedSessionAndTheSlugOnScreen(t *testing.T) {
 	r := newFakeClient()
@@ -876,7 +876,7 @@ func TestChromeNamesTheTerminalOfEveryBootedSessionAndTheSlugOnScreen(t *testing
 		}
 	}
 	if fields.Slug != "octopus" || matched != 1 {
-		t.Fatalf("%d of %+v match the slug on screen %q; the page marks the one that does",
+		t.Fatalf("%d of %+v match the slug on screen %q; the window marks the one that does",
 			matched, fields.Sessions, fields.Slug)
 	}
 }
@@ -1299,8 +1299,8 @@ func TestReloadReplacesALiveSupervisorAndResumesTheConversation(t *testing.T) {
 	}
 }
 
-// A reboot that cannot start leaves the window on the session before it. An
-// empty window is the assembly overlay, and at its first step there is no way out.
+// A reboot that cannot start leaves the window on the session before it. A
+// window with no session shows only the dashboard.
 func TestARebootThatCannotStartFallsBackToThePreviousSession(t *testing.T) {
 	root := t.TempDir()
 	boot := newStubBoot("/bin/sh", "-c", "exit 3")
@@ -2190,8 +2190,8 @@ func TestShowRefusesARowWhoseSessionIsGone(t *testing.T) {
 	}
 }
 
-// The page drives Show and the toolkit drives OnClose, so a session coming up and
-// the app going down reach its listener on two goroutines.
+// A client drives Show and a signal ends the daemon, so a session coming up and
+// the core going down reach its listener on two goroutines.
 func TestBootingASessionRacesTeardownSafely(t *testing.T) {
 	root := t.TempDir()
 	sessionDir(t, root, "octopus")
@@ -2866,7 +2866,7 @@ func TestRevealNamesTheRowsOwnDirectoryAndDisturbsNothing(t *testing.T) {
 }
 
 // A launcher that builds no command for a session is a workbench that cannot do
-// that thing: the page gets the sentinel rather than an empty argv reaching exec.
+// that thing: the client gets the sentinel rather than an empty argv reaching exec.
 func TestAWorkbenchWithNoShellCommandRefuses(t *testing.T) {
 	r := newFakeClient()
 	opts, boot := testOptions(t)
@@ -2950,7 +2950,7 @@ func lastChrome(t *testing.T, r *fakeClient) status.Fields {
 	return fields
 }
 
-// The page names the file, so the guards are what keep a gallery's menu from
+// The window names the file, so the guards are what keep a gallery's menu from
 // handing an arbitrary path to the clipboard commands.
 func TestCopyAssetTakesOnlyAnAssetInsideTheSession(t *testing.T) {
 	root := t.TempDir()
@@ -3060,7 +3060,7 @@ func TestASessionCreatedMidLifetimeTakesTheFrontOfTheRail(t *testing.T) {
 	}
 }
 
-// The page names the path, so a reveal outside the session would hand the file
+// The window names the path, so a reveal outside the session would hand the file
 // manager any directory on the machine.
 func TestRevealPathRevealsOnlyAPathInsideItsSession(t *testing.T) {
 	root := t.TempDir()

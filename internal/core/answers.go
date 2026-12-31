@@ -11,7 +11,7 @@ import (
 	"github.com/kieranajp/qrouton/internal/workbench"
 )
 
-// answerableWindow is the only kind of window the page may write a file
+// answerableWindow is the only kind of tab a user may write a file
 // through: a spec the user answers, an audit the user triages or a todo the
 // user ticks. It returns the document's kind as well.
 func answerableWindow(window *agentWindow) (*documentContent, string, string, error) {
@@ -30,7 +30,7 @@ func answerableWindow(window *agentWindow) (*documentContent, string, string, er
 }
 
 // SaveAnswers replaces an answerable document's text when the file still
-// hashes to what the page last read, and returns the new hash.
+// hashes to what the client last read, and returns the new hash.
 func (w *Windows) SaveAnswers(id, hash, text string) (string, error) {
 	w.documents.publish.Lock()
 	defer w.documents.publish.Unlock()
@@ -57,7 +57,7 @@ func (w *Windows) SaveAnswers(id, hash, text string) (string, error) {
 		if err != nil {
 			return err
 		}
-		// The page re-fetches after a refusal, so it must get the disk's text, not the poll's.
+		// The client fetches again after a refusal, so it must get the disk's text, not the poll's.
 		if contentHash(string(current)) != hash {
 			if window.opts.Content != string(current) {
 				window.opts.Content = string(current)
@@ -90,19 +90,19 @@ func fixedLine(format, source string) []byte {
 }
 
 // SendSpecAnswers pastes one fixed line into the spec's conversation and
-// submits it. Only the window id comes from the page.
+// submits it. Only the tab's id comes from the client.
 func (w *Windows) SendSpecAnswers(id string, send func(string, []byte) error) error {
 	return w.sendFixedLine(send, id, kinds.Spec.Label(), specAnswersInFormat)
 }
 
 // SendAuditTriage pastes one fixed line into the audit's conversation and
-// submits it. Only the window id comes from the page.
+// submits it. Only the tab's id comes from the client.
 func (w *Windows) SendAuditTriage(id string, send func(string, []byte) error) error {
 	return w.sendFixedLine(send, id, kinds.Audit.Label(), auditTriageInFormat)
 }
 
 // SendTodoUpdate pastes one fixed line into the todo's conversation and
-// submits it. Only the window id comes from the page.
+// submits it. Only the tab's id comes from the client.
 func (w *Windows) SendTodoUpdate(id string, send func(string, []byte) error) error {
 	return w.sendFixedLine(send, id, kinds.Todo.Label(), todoUpdatedFormat)
 }

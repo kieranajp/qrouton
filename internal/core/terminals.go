@@ -40,7 +40,7 @@ func (t *terminals) fork(id string, size *Size, served bool) (*terminalContent, 
 	var started *PTY
 	var terminal *terminalContent
 	err := t.registry.with(id, func(window *agentWindow) error {
-		// A document has no command, and a page that asks anyway must not take the
+		// A document has no command, and a client that asks anyway must not take the
 		// workbench down with it.
 		content, ok := window.terminal()
 		if !ok {

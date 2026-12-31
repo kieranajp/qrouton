@@ -1500,7 +1500,7 @@ func TestManagedStartupCheckIsStrict(t *testing.T) {
 	}
 }
 
-// pendingTicket is what a window's new-session page would open on.
+// pendingTicket is what a window's New session draft would open on.
 func pendingTicket(t *testing.T, conn grpc.ClientConnInterface) string {
 	t.Helper()
 	begun, err := qroutonv1.NewAssemblyServiceClient(conn).Begin(t.Context(), &qroutonv1.AssemblyServiceBeginRequest{})

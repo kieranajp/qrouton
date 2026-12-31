@@ -9,7 +9,7 @@ import (
 )
 
 const (
-	// terminalAckBytes is a plain literal because the bridge copies it to the page.
+	// terminalAckBytes is the step the protocol asks clients to acknowledge at.
 	terminalAckBytes    = 65536
 	terminalWindow      = 2 * terminalAckBytes
 	terminalAskInterval = 5 * time.Second

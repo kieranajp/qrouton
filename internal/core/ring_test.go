@@ -75,7 +75,7 @@ func TestReplaySinceAnOffsetReturnsArbitraryBytesExactly(t *testing.T) {
 }
 
 // Catches a resume from bytes the ring has dropped, or from a future offset,
-// being served as if it continued the page's stream.
+// being served as if it continued the window's stream.
 func TestReplayFromAnOffsetOutsideTheRingResetsToTheWholeRing(t *testing.T) {
 	t.Parallel()
 	ring := NewRing(8)

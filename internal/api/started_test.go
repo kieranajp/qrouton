@@ -229,56 +229,6 @@ func TestEachRouteRefusesAnotherMethodWithItsOwnAllow(t *testing.T) {
 	}
 }
 
-// Catches the RPCs scoping an unset origin as the zero scope, or a gRPC start
-// tagged as the browser's.
-func TestTheStartedRPCsScopeByOptionalOriginAndNeverListAPIStarts(t *testing.T) {
-	p, root := serveStarts(t, installed, nil)
-	sessions := qroutonv1.NewSessionServiceClient(hello(t, p))
-	started, err := sessions.Start(t.Context(), validStartRequest(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	m, err := session.Load(filepath.Join(root, started.GetSession()))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := (session.StartRecord{Via: session.StartViaAPI, Path: "internal/foo", Commit: "abc1234"}); m.Start == nil || *m.Start != want {
-		t.Fatalf("a gRPC start records %+v, want %+v", m.Start, want)
-	}
-	tagged := &session.StartRecord{Via: session.StartViaBrowser, Origin: listedOrigin, Path: "internal/foo", Commit: "abc1234", Tag: buildingTag}
-	seedStarted(t, root, "from-listed", 0, tagged)
-	seedStarted(t, root, "from-curl", 1, startedBy(session.StartViaBrowser, ""))
-
-	all, err := sessions.ListStarted(t.Context(), &qroutonv1.SessionServiceListStartedRequest{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var slugs []string
-	for _, s := range all.GetSessions() {
-		slugs = append(slugs, s.GetSlug())
-	}
-	if !slices.Equal(slugs, []string{"from-curl", "from-listed"}) {
-		t.Fatalf("an unscoped list = %v", slugs)
-	}
-	curl := ""
-	scoped, err := sessions.ListStarted(t.Context(), &qroutonv1.SessionServiceListStartedRequest{Origin: &curl})
-	if err != nil || len(scoped.GetSessions()) != 1 || scoped.GetSessions()[0].GetSlug() != "from-curl" {
-		t.Fatalf("a list scoped to no origin = %v, %v", scoped, err)
-	}
-	one, err := sessions.GetStarted(t.Context(), &qroutonv1.SessionServiceGetStartedRequest{Slug: "from-listed"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := one.GetSession()
-	if got.GetSlug() != "from-listed" || got.GetName() != "from-listed" || got.GetPath() != "internal/foo" || got.GetCommit() != "abc1234" ||
-		got.GetState() != "unloaded" || got.GetTag() != buildingTag || !got.GetCreatedAt().AsTime().Equal(time.Date(2026, 12, 8, 16, 0, 0, 0, time.UTC)) || got.GetPullRequest() != nil {
-		t.Fatalf("GetStarted = %v", got)
-	}
-	listed := listedOrigin
-	_, err = sessions.GetStarted(t.Context(), &qroutonv1.SessionServiceGetStartedRequest{Slug: started.GetSession(), Origin: &listed})
-	refusedWith(t, err, codes.NotFound, "NOT_FOUND", core.ErrNotFound)
-}
-
 // Catches a no-Origin caller probing for another origin's session: its 404 must
 // match a missing slug's in status, headers and bytes.
 func TestANoOriginGetOfAnOtherOriginsSessionAnswersTheMissingSessions404(t *testing.T) {

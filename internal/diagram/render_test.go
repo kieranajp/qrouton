@@ -11,8 +11,6 @@ import (
 	"time"
 
 	d2log "github.com/d2lang/d2/lib/log"
-
-	"github.com/kieranajp/qrouton/internal/theme"
 )
 
 func renderer(t *testing.T, timeout time.Duration) *Renderer {
@@ -57,7 +55,6 @@ func TestRenderPaintsTheDiagramInThePalette(t *testing.T) {
 		"d2's own border blue": "#0D32B2",
 		"d2's own ink":         "#0A0F25",
 		"d2's own paper":       "#FFFFFF",
-		"the old ground":       strings.ToUpper(theme.Base),
 	} {
 		if strings.Contains(strings.ToUpper(svg), colour) {
 			t.Errorf("%s (%s) survived the overrides", name, colour)
@@ -65,7 +62,7 @@ func TestRenderPaintsTheDiagramInThePalette(t *testing.T) {
 	}
 }
 
-func TestRenderOmitsTheXMLPrologSoItCanBeInsertedInline(t *testing.T) {
+func TestRenderOmitsTheXMLProlog(t *testing.T) {
 	t.Parallel()
 	svg := rendered(t, renderer(t, 0), "a -> b\n")
 	if !strings.HasPrefix(svg, "<svg") {
@@ -73,23 +70,23 @@ func TestRenderOmitsTheXMLPrologSoItCanBeInsertedInline(t *testing.T) {
 	}
 }
 
-func TestRenderRefusesWhatTheWebviewWouldTrust(t *testing.T) {
+func TestRenderRefusesWhatTheWindowWouldLeaveOut(t *testing.T) {
 	t.Parallel()
 	cases := map[string]struct {
 		source string
 		want   error
 	}{
-		"a markdown block reaches the page as a foreignObject": {
+		"a markdown block becomes a foreignObject": {
 			source: "a: |md\n  # heading\n|\n",
 			want:   ErrEmbeddedMarkup,
 		},
-		"a remote icon would be fetched": {
+		"a remote icon is never fetched": {
 			source: "a: {icon: https://icons.terrastruct.com/aws/Compute/AWS-Lambda.svg}\n",
 			want:   ErrRemoteImage,
 		},
-		"a javascript link would reach the OS from the context menu": {
-			source: "a: {link: \"javascript:alert(1)\"}\n",
-			want:   ErrUnsafeLink,
+		"a class value that closes its attribute breaks the drawing": {
+			source: "x: hello {\n  class: 'a\"><b'\n}\n",
+			want:   ErrMalformedSVG,
 		},
 	}
 
@@ -108,15 +105,7 @@ func TestRenderRefusesWhatTheWebviewWouldTrust(t *testing.T) {
 	}
 }
 
-func TestRenderAllowsAnHTTPLinkAndTheEmbeddedFontDataURIs(t *testing.T) {
-	t.Parallel()
-	svg := rendered(t, renderer(t, 0), "a: {link: https://example.com}\n")
-	if !strings.Contains(svg, "data:application/font-woff") {
-		t.Error("the embedded font is gone, so the guard is rejecting d2's own data URIs")
-	}
-}
-
-// d2 numbers a parse error from the top of the fence; the page needs a document
+// d2 numbers a parse error from the top of the fence; the reader needs a document
 // line, or the message points at whatever happens to sit near the top of the file.
 func TestSyntaxErrorsNameADocumentLine(t *testing.T) {
 	t.Parallel()

@@ -262,7 +262,7 @@ func TestASupersededRefreshsEventsAreDropped(t *testing.T) {
 		t.Fatalf("a stale refresh replaced the list: %+v", got)
 	}
 	if len(*events) != 0 {
-		t.Fatalf("a stale refresh reached the page: %+v", *events)
+		t.Fatalf("a stale refresh reached the window: %+v", *events)
 	}
 	if !repos.push(7, github.RefreshMsg{Owner: "acme", State: github.RefreshSucceeded,
 		Repos: []github.Repo{{Org: "acme", Name: "repo"}}}) {
@@ -327,7 +327,7 @@ func TestATokenFailureFailsEveryOwnerAndCompletes(t *testing.T) {
 	}
 }
 
-// Catches a token failure that completes with no list, which the page reads as
+// Catches a token failure that completes with no list, which the window reads as
 // an empty one and clears the repositories on screen.
 func TestATokenFailureCompletesWithTheListAlreadyShown(t *testing.T) {
 	t.Parallel()

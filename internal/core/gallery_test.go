@@ -399,8 +399,8 @@ func TestAcceptedAssetOpenCannotOutliveSessionRetirement(t *testing.T) {
 	}
 }
 
-// galleryURL reads a gallery asset's page URL back into the token and index
-// the core opens it by, refusing anything the page would not have written.
+// galleryURL reads a gallery asset's URL back into the token and index
+// the core opens it by, refusing anything the core would not have written.
 func galleryURL(url string) (string, int, bool) {
 	token, raw, ok := strings.Cut(strings.TrimPrefix(url, "/gallery/"), "/")
 	index, err := strconv.Atoi(raw)
