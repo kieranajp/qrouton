@@ -36,6 +36,7 @@ pub mod slides;
 pub mod strings;
 pub mod svg;
 mod switcher;
+mod syntax;
 mod tabs;
 pub mod terminal;
 mod text_input;
@@ -44,3 +45,8 @@ pub mod ui;
 mod updates;
 mod viewer;
 pub mod window;
+
+/// The notices of the language definitions that colour code.
+pub fn syntax_notices() -> String {
+    two_face::acknowledgement::listing().to_md()
+}

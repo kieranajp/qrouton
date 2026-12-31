@@ -1,11 +1,12 @@
 pub(crate) mod layout;
 mod render;
+use crate::syntax::{self, Token};
 pub(crate) use layout::Layout;
 use std::rc::Rc;
 
 use gpui::{FontStyle, FontWeight, HighlightStyle};
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
-use std::ops::Range;
+use std::{collections::HashMap, ops::Range};
 
 pub(crate) use render::{Marks, Page, Sheet, WELL_ABOVE, page_row};
 
@@ -28,6 +29,8 @@ pub(crate) struct Block {
     /// Whether the block opened on the row before this one.
     fenced: bool,
     pub copy: Option<String>,
+    /// What the fence calls the language, on the same row as `copy`.
+    language: String,
     pub cells: Vec<Rc<Cell>>,
 }
 
@@ -40,6 +43,7 @@ pub(crate) struct Cell {
     pub links: Vec<(Range<usize>, String)>,
     hover: Rc<std::cell::Cell<bool>>,
     flow: std::cell::RefCell<Option<layout::Cache>>,
+    tokens: std::cell::RefCell<Vec<(Range<usize>, Token)>>,
 }
 
 #[derive(Clone)]
@@ -67,6 +71,11 @@ impl Cell {
         cell.emphasis.retain_mut(|(range, _)| rebase(range));
         cell.links.retain_mut(|(range, _)| rebase(range));
         Some(cell)
+    }
+
+    #[cfg(test)]
+    pub fn tokens(&self) -> Vec<(Range<usize>, Token)> {
+        self.tokens.borrow().clone()
     }
 
     pub fn push(&mut self, text: &str, source: Range<usize>) -> Range<usize> {
@@ -189,9 +198,71 @@ impl Block {
     }
 }
 
+/// A code block's language and text.
+pub(crate) type Snippet = (String, String);
+
+/// The colours of the code that is on show. Nothing stands for code that is still being read.
+#[derive(Default)]
+pub(crate) struct Inks(HashMap<Snippet, Option<syntax::Lines>>);
+
+impl Inks {
+    /// Forgets code that is no longer in `pages`, and returns what has yet to be read.
+    pub fn want<'a>(&mut self, pages: impl Iterator<Item = &'a [Block]>) -> Vec<Snippet> {
+        let mut kept = HashMap::new();
+        let mut unread = Vec::new();
+        for block in pages.flatten().filter(|b| !b.language.is_empty()) {
+            let Some(text) = &block.copy else { continue };
+            let snippet = (block.language.clone(), text.clone());
+            if kept.contains_key(&snippet) {
+                continue;
+            }
+            let lines = self.0.remove(&snippet).unwrap_or_else(|| {
+                unread.push(snippet.clone());
+                None
+            });
+            kept.insert(snippet, lines);
+        }
+        self.0 = kept;
+        unread
+    }
+
+    /// Keeps colours that are still wanted, and says whether any were.
+    pub fn learn(&mut self, read: Vec<(Snippet, syntax::Lines)>) -> bool {
+        let mut wanted = false;
+        for (snippet, lines) in read {
+            if let Some(slot) = self.0.get_mut(&snippet) {
+                *slot = Some(lines);
+                wanted = true;
+            }
+        }
+        wanted
+    }
+
+    #[cfg(test)]
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn paint(&self, page: &[Block]) {
+        for (i, block) in page.iter().enumerate() {
+            let Some(text) = &block.copy else { continue };
+            let snippet = (block.language.clone(), text.clone());
+            let Some(Some(lines)) = self.0.get(&snippet) else {
+                continue;
+            };
+            for ((row, line), tokens) in page[i..].iter().zip(text.lines()).zip(lines) {
+                if let Some(cell) = row.cells.first().filter(|cell| cell.text == line) {
+                    cell.tokens.replace(tokens.clone());
+                }
+            }
+        }
+    }
+}
+
 /// A code block that is still being read.
 struct Code {
     opened: usize,
+    language: String,
     rows: Option<Range<usize>>,
     text: String,
 }
@@ -297,9 +368,17 @@ pub(crate) fn parse(text: &str, brief: bool) -> Vec<Block> {
             Event::End(TagEnd::Emphasis) => inline.italic -= 1,
             Event::Start(Tag::CodeBlock(kind)) => {
                 join = None;
+                let language = match &kind {
+                    CodeBlockKind::Fenced(info) => info
+                        .split(|c: char| c.is_whitespace() || matches!(c, ',' | '{'))
+                        .next()
+                        .unwrap_or_default(),
+                    CodeBlockKind::Indented => "",
+                };
                 rows[first].fence = matches!(kind, CodeBlockKind::Fenced(_));
                 code = Some(Code {
                     opened: first,
+                    language: language.to_owned(),
                     rows: None,
                     text: String::new(),
                 });
@@ -313,6 +392,7 @@ pub(crate) fn parse(text: &str, brief: bool) -> Vec<Block> {
                 }
                 rows[range.start].fenced = range.start > code.opened;
                 rows[range.start].copy = Some(code.text);
+                rows[range.start].language = code.language;
                 rows[range.start].top = true;
                 rows[range.end - 1].bottom = true;
                 for row in &mut rows[range] {

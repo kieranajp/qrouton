@@ -1,5 +1,5 @@
 mod diff;
-use crate::markdown::{Block, Marks, Page, Sheet, WELL_ABOVE, page_row};
+use crate::markdown::{Block, Inks, Marks, Page, Sheet, Snippet, WELL_ABOVE, page_row};
 pub(crate) use diff::Patch;
 mod controls;
 pub use controls::{answer_option, finding_row, task_row};
@@ -58,6 +58,8 @@ pub(crate) struct Source {
     blocks: Vec<Block>,
     decision_details: Vec<String>,
     decision_count: usize,
+    /// Whether its code has been coloured, or is waiting to be.
+    coloured: Cell<bool>,
     files: Vec<diff::File>,
     additions: usize,
     deletions: usize,
@@ -161,6 +163,7 @@ impl Source {
             blocks,
             decision_details,
             decision_count,
+            coloured: Default::default(),
             doc,
             lines,
             artifact,
@@ -621,10 +624,38 @@ impl DocumentPane {
     ) {
         let shown = Shown::new(view, companion, links);
         let changed = self.workspace.sync(view, companion);
+        self.colour(cx);
         if changed || self.shown != shown {
             self.shown = shown;
             cx.notify();
         }
+    }
+    /// Colours the code in documents that are new or have changed. Code that has
+    /// not been read before shows in one colour until it has.
+    fn colour(&mut self, cx: &mut Context<Self>) {
+        let unread = self.workspace.colour();
+        if unread.is_empty() {
+            return;
+        }
+        let read = cx.background_spawn(async move {
+            unread
+                .into_iter()
+                .map(|snippet| {
+                    let lines = crate::syntax::read(&snippet.0, &snippet.1);
+                    (snippet, lines.unwrap_or_default())
+                })
+                .collect()
+        });
+        cx.spawn(async move |this, cx| {
+            let read = read.await;
+            let _ = this.update(cx, |pane, cx| {
+                if pane.workspace.inks.learn(read) {
+                    pane.workspace.paint();
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
     pub fn reset(&mut self, cx: &mut Context<Self>) {
         self.workspace = Workspace::default();
@@ -726,6 +757,7 @@ pub(crate) struct Workspace {
     readers: HashMap<String, Reader>,
     /// The document whose text the pointer is selecting.
     dragging: Option<String>,
+    inks: Inks,
 }
 
 impl Workspace {
@@ -767,6 +799,26 @@ impl Workspace {
             }
         }
         changed
+    }
+    /// Returns the code that has to be read before it can be coloured.
+    fn colour(&mut self) -> Vec<Snippet> {
+        let changed = self
+            .readers
+            .values()
+            .filter(|r| !r.source.coloured.replace(true))
+            .count();
+        if changed == 0 {
+            return Vec::new();
+        }
+        let pages = self.readers.values().map(|r| &*r.source.blocks);
+        let unread = self.inks.want(pages);
+        self.paint();
+        unread
+    }
+    fn paint(&self) {
+        for reader in self.readers.values() {
+            self.inks.paint(&reader.source.blocks);
+        }
     }
     pub fn begin_drag(&mut self, id: &str, edge: Range<usize>) {
         if let Some(reader) = self.readers.get_mut(id) {
@@ -1708,6 +1760,84 @@ mod tests {
             });
             assert_eq!(root.read_with(cx, |w, _| w.searching()), reopened);
         }
+    }
+
+    fn show_code(root: &Entity<Workbench>, text: &str, cx: &mut VisualTestContext) {
+        root.update(cx, |w, cx| {
+            let mut next = w.view.clone();
+            let doc = Arc::make_mut(next.documents.get_mut("plan").unwrap());
+            doc.hash = text.into();
+            doc.text = text.into();
+            doc.kind = None;
+            w.receive(Arc::new(next), cx);
+        });
+    }
+
+    #[gpui::test]
+    fn colour_arriving_late_moves_no_line_and_keeps_the_selection(cx: &mut TestAppContext) {
+        let (root, _worker, cx) = open(cx);
+        let code = "// a comment that is long enough to wrap in a narrow pane, twice over if need be\nlet a = \"b\";\n"
+            .repeat(30);
+        let text = format!("one\n\n```rs\n{code}```\n\nlast");
+        show_code(&root, &text, cx);
+        root.update(cx, |w, cx| {
+            w.reader.update(cx, |pane, cx| {
+                pane.change(cx, |ws| {
+                    let reader = ws.readers.get_mut("plan").unwrap();
+                    reader.at(10, true);
+                    reader.at(90, false);
+                    reader.scroll.scroll_to(ListOffset {
+                        item_ix: 5,
+                        offset_in_item: px(7.),
+                    });
+                })
+            })
+        });
+        let state = |cx: &mut VisualTestContext| {
+            let rows: Vec<_> = (3..20)
+                .map(|i| cx.debug_bounds(Box::leak(format!("document-plan-{i}").into_boxed_str())))
+                .collect();
+            root.read_with(cx, |w, cx| {
+                let reader = &w.reader.read(cx).workspace.readers["plan"];
+                let top = reader.scroll.logical_scroll_top();
+                let kept = (reader.selection(), top.item_ix, top.offset_in_item, rows);
+                (reader.source.blocks[5].cells[0].tokens().len(), kept)
+            })
+        };
+        let (plain, before) = state(cx);
+        assert_eq!(plain, 0);
+        assert!(before.3.iter().flatten().count() > 5);
+        cx.run_until_parked();
+        let (coloured, after) = state(cx);
+        assert!(coloured > 0);
+        assert_eq!(after, before);
+    }
+
+    // The daemon sends the whole file each time, so an edit elsewhere must not drop the colours.
+    #[gpui::test]
+    fn an_edit_recolours_only_the_code_that_changed(cx: &mut TestAppContext) {
+        let (root, _worker, cx) = open(cx);
+        let text =
+            |word: &str, b: &str| format!("{word}\n\n```go\nfunc a() {{}}\n```\n\n```go\n{b}\n```");
+        let coloured = |cx: &mut VisualTestContext| {
+            root.read_with(cx, |w, cx| {
+                let blocks = &w.reader.read(cx).workspace.readers["plan"].source.blocks;
+                [3, 7].map(|i| !blocks[i].cells[0].tokens().is_empty())
+            })
+        };
+        show_code(&root, &text("one", "var b = 1"), cx);
+        assert_eq!(coloured(cx), [false, false]);
+        // This version is gone before its colours arrive.
+        show_code(&root, &text("two", "var c = 2"), cx);
+        cx.run_until_parked();
+        assert_eq!(coloured(cx), [true, true]);
+        show_code(&root, &text("three", "var d = 3"), cx);
+        assert_eq!(coloured(cx), [true, false]);
+        cx.run_until_parked();
+        assert_eq!(coloured(cx), [true, true]);
+        root.read_with(cx, |w, cx| {
+            assert_eq!(w.reader.read(cx).workspace.inks.len(), 2)
+        });
     }
 
     // The pointer can reach the field before the frame that shows the last keystroke.

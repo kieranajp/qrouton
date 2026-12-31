@@ -46,6 +46,13 @@ pub const WORKING: u32 = 0x8fcdd0;
 pub const CRUMB_INKS: [u32; 8] = [
     PEACH, 0xcdd78a, 0x86c98f, 0x84d6cf, 0x7dbfe6, 0xb3b0f5, 0xd79be0, 0xf5b0cb,
 ];
+/// Colours for code. None is red or green, which would look like a result.
+pub const CODE_COMMENT: u32 = QUIET;
+pub const CODE_COMMENT_SELECTED: u32 = ON_KEY;
+pub const CODE_KEYWORD: u32 = CRUMB_INKS[5];
+pub const CODE_STRING: u32 = CRUMB_INKS[1];
+pub const CODE_CONSTANT: u32 = CRUMB_INKS[0];
+pub const CODE_TYPE: u32 = CRUMB_INKS[3];
 pub const DIM: u32 = 0xa1a8c5;
 pub const QUIET: u32 = 0x8d93af;
 pub const MARK: u32 = 0x7b819b;
