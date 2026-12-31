@@ -4501,6 +4501,53 @@ fn overview_and_dashboard_describe_a_pull_request_alike(cx: &mut TestAppContext)
     }
 }
 
+/// Catches the heading repeating beside each pull request, or missing.
+#[gpui::test]
+fn overview_puts_its_pull_requests_under_one_heading(cx: &mut TestAppContext) {
+    use qrouton_rpc::v1::{GitHubPullRequest, PullRequestList};
+    let (_, sender, cx) = setup(cx);
+    show_overview(&sender, cx);
+    let rows = ["pr-harbour/web-1", "pr-harbour/web-2", "pr-harbour/web-3"];
+    for (count, heading) in [
+        (0, None),
+        (1, Some("tier-Pull request")),
+        (3, Some("tier-Pull requests")),
+    ] {
+        sender.send_modify(|v| {
+            v.chrome.pull_requests = Some(PullRequestList {
+                items: (1..=count)
+                    .map(|number| GitHubPullRequest {
+                        repo: "harbour/web".into(),
+                        number,
+                        title: "Fix totals".into(),
+                        ..Default::default()
+                    })
+                    .collect(),
+                ..Default::default()
+            })
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        for name in ["tier-Pull request", "tier-Pull requests"] {
+            let shown = cx.debug_bounds(name).is_some();
+            assert_eq!(shown, heading == Some(name), "{name} with {count}");
+        }
+        let rows: Vec<_> = rows[..count as usize]
+            .iter()
+            .map(|id| cx.debug_bounds(id).unwrap())
+            .collect();
+        // A repeated heading would report the place of its last copy.
+        if let Some(heading) = heading.map(|name| cx.debug_bounds(name).unwrap()) {
+            assert!(heading.right() <= rows[0].center().x);
+            assert!((rows[0].top()..rows[0].center().y).contains(&heading.top()));
+        }
+        for pair in rows.windows(2) {
+            assert_eq!(pair[0].left(), pair[1].left());
+            assert_eq!(pair[0].bottom(), pair[1].top());
+        }
+    }
+}
+
 // Catches a row in Overview that a click or Tab cannot reach, or one with no page that says it
 // is a button.
 #[gpui::test]

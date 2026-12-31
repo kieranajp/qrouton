@@ -1276,6 +1276,13 @@ fn overview() {
         view
     };
     window("overview-states", states, |_, _, _| ());
+    let three = || {
+        let mut view = states();
+        let pulls = view.chrome.pull_requests.as_mut().unwrap();
+        pulls.items.truncate(3);
+        view
+    };
+    window("overview-pulls", three, |_, _, _| ());
     draw(
         "overview-narrow",
         &[(386., 1100., 100)],

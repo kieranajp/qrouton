@@ -90,6 +90,7 @@ fn tier(label: &str, content: Div, compact: bool) -> Div {
         .border_color(rgb(LINE))
         .child(
             div()
+                .debug_selector(|| format!("tier-{label}"))
                 .when(!compact, |d| d.w(units(112.)))
                 .flex_none()
                 .text_color(rgb(DIM))
@@ -445,11 +446,14 @@ impl Panel {
                 .flex_none(),
             );
         }
-        if let Some(list) = &shown.pull_requests {
+        if let Some(list) = &shown.pull_requests
+            && !list.items.is_empty()
+        {
             let room = self.inputs.width - if compact { 40. } else { 192. };
+            let (x, y) = PULL_REACH;
+            let mut pulls = column().mx(units(-x)).my(units(-y));
             for pr in &list.items {
                 let id = format!("pr-{}-{}", pr.repo, pr.number);
-                let (x, y) = PULL_REACH;
                 let content = div()
                     .size_full()
                     .px(units(x))
@@ -469,15 +473,14 @@ impl Panel {
                         .child(content)
                         .into_any_element(),
                 };
-                body = body.child(
-                    tier(
-                        "Pull request",
-                        column().child(div().mx(units(-x)).my(units(-y)).child(content)),
-                        compact,
-                    )
-                    .flex_none(),
-                );
+                pulls = pulls.child(content);
             }
+            let heading = if list.items.len() == 1 {
+                "Pull request"
+            } else {
+                "Pull requests"
+            };
+            body = body.child(tier(heading, column().child(pulls), compact).flex_none());
         }
         body = self.activity(body, compact);
 
