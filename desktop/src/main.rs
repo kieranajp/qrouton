@@ -269,8 +269,7 @@ fn readiness_only_writes_a_private_precreated_file_beside_the_socket() {
     assert!(readiness(&socket, name).is_err());
 }
 
-// Catches a failure that reads as success, or as the kind that the launcher answers
-// with Wails.
+// Catches a failure that reads as success, or as another kind of failure.
 #[test]
 fn each_outcome_gives_the_launcher_its_own_answer() {
     let refused = State::Error("another release".into());

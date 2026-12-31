@@ -21,94 +21,6 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-type ChromeServiceAgentTreeRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Slug          string                 `protobuf:"bytes,1,opt,name=slug,proto3" json:"slug,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *ChromeServiceAgentTreeRequest) Reset() {
-	*x = ChromeServiceAgentTreeRequest{}
-	mi := &file_qrouton_v1_chrome_proto_msgTypes[0]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ChromeServiceAgentTreeRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ChromeServiceAgentTreeRequest) ProtoMessage() {}
-
-func (x *ChromeServiceAgentTreeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_chrome_proto_msgTypes[0]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ChromeServiceAgentTreeRequest.ProtoReflect.Descriptor instead.
-func (*ChromeServiceAgentTreeRequest) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_chrome_proto_rawDescGZIP(), []int{0}
-}
-
-func (x *ChromeServiceAgentTreeRequest) GetSlug() string {
-	if x != nil {
-		return x.Slug
-	}
-	return ""
-}
-
-type ChromeServiceAgentTreeResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Tree          *AgentTree             `protobuf:"bytes,1,opt,name=tree,proto3" json:"tree,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *ChromeServiceAgentTreeResponse) Reset() {
-	*x = ChromeServiceAgentTreeResponse{}
-	mi := &file_qrouton_v1_chrome_proto_msgTypes[1]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ChromeServiceAgentTreeResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ChromeServiceAgentTreeResponse) ProtoMessage() {}
-
-func (x *ChromeServiceAgentTreeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_chrome_proto_msgTypes[1]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ChromeServiceAgentTreeResponse.ProtoReflect.Descriptor instead.
-func (*ChromeServiceAgentTreeResponse) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_chrome_proto_rawDescGZIP(), []int{1}
-}
-
-func (x *ChromeServiceAgentTreeResponse) GetTree() *AgentTree {
-	if x != nil {
-		return x.Tree
-	}
-	return nil
-}
-
 type ChromeServiceSnapshotRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -117,7 +29,7 @@ type ChromeServiceSnapshotRequest struct {
 
 func (x *ChromeServiceSnapshotRequest) Reset() {
 	*x = ChromeServiceSnapshotRequest{}
-	mi := &file_qrouton_v1_chrome_proto_msgTypes[2]
+	mi := &file_qrouton_v1_chrome_proto_msgTypes[0]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -129,7 +41,7 @@ func (x *ChromeServiceSnapshotRequest) String() string {
 func (*ChromeServiceSnapshotRequest) ProtoMessage() {}
 
 func (x *ChromeServiceSnapshotRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_chrome_proto_msgTypes[2]
+	mi := &file_qrouton_v1_chrome_proto_msgTypes[0]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -142,7 +54,7 @@ func (x *ChromeServiceSnapshotRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChromeServiceSnapshotRequest.ProtoReflect.Descriptor instead.
 func (*ChromeServiceSnapshotRequest) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_chrome_proto_rawDescGZIP(), []int{2}
+	return file_qrouton_v1_chrome_proto_rawDescGZIP(), []int{0}
 }
 
 type ChromeServiceSnapshotResponse struct {
@@ -154,7 +66,7 @@ type ChromeServiceSnapshotResponse struct {
 
 func (x *ChromeServiceSnapshotResponse) Reset() {
 	*x = ChromeServiceSnapshotResponse{}
-	mi := &file_qrouton_v1_chrome_proto_msgTypes[3]
+	mi := &file_qrouton_v1_chrome_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -166,7 +78,7 @@ func (x *ChromeServiceSnapshotResponse) String() string {
 func (*ChromeServiceSnapshotResponse) ProtoMessage() {}
 
 func (x *ChromeServiceSnapshotResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_chrome_proto_msgTypes[3]
+	mi := &file_qrouton_v1_chrome_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -179,7 +91,7 @@ func (x *ChromeServiceSnapshotResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChromeServiceSnapshotResponse.ProtoReflect.Descriptor instead.
 func (*ChromeServiceSnapshotResponse) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_chrome_proto_rawDescGZIP(), []int{3}
+	return file_qrouton_v1_chrome_proto_rawDescGZIP(), []int{1}
 }
 
 func (x *ChromeServiceSnapshotResponse) GetFields() *ChromeFields {
@@ -194,16 +106,11 @@ var File_qrouton_v1_chrome_proto protoreflect.FileDescriptor
 const file_qrouton_v1_chrome_proto_rawDesc = "" +
 	"\n" +
 	"\x17qrouton/v1/chrome.proto\x12\n" +
-	"qrouton.v1\x1a\x17qrouton/v1/status.proto\"3\n" +
-	"\x1dChromeServiceAgentTreeRequest\x12\x12\n" +
-	"\x04slug\x18\x01 \x01(\tR\x04slug\"K\n" +
-	"\x1eChromeServiceAgentTreeResponse\x12)\n" +
-	"\x04tree\x18\x01 \x01(\v2\x15.qrouton.v1.AgentTreeR\x04tree\"\x1e\n" +
+	"qrouton.v1\x1a\x17qrouton/v1/status.proto\"\x1e\n" +
 	"\x1cChromeServiceSnapshotRequest\"Q\n" +
 	"\x1dChromeServiceSnapshotResponse\x120\n" +
-	"\x06fields\x18\x01 \x01(\v2\x18.qrouton.v1.ChromeFieldsR\x06fields2\xd4\x01\n" +
-	"\rChromeService\x12b\n" +
-	"\tAgentTree\x12).qrouton.v1.ChromeServiceAgentTreeRequest\x1a*.qrouton.v1.ChromeServiceAgentTreeResponse\x12_\n" +
+	"\x06fields\x18\x01 \x01(\v2\x18.qrouton.v1.ChromeFieldsR\x06fields2p\n" +
+	"\rChromeService\x12_\n" +
 	"\bSnapshot\x12(.qrouton.v1.ChromeServiceSnapshotRequest\x1a).qrouton.v1.ChromeServiceSnapshotResponseBDZBgithub.com/kieranajp/qrouton/internal/api/gen/qrouton/v1;qroutonv1b\x06proto3"
 
 var (
@@ -218,27 +125,21 @@ func file_qrouton_v1_chrome_proto_rawDescGZIP() []byte {
 	return file_qrouton_v1_chrome_proto_rawDescData
 }
 
-var file_qrouton_v1_chrome_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
+var file_qrouton_v1_chrome_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
 var file_qrouton_v1_chrome_proto_goTypes = []any{
-	(*ChromeServiceAgentTreeRequest)(nil),  // 0: qrouton.v1.ChromeServiceAgentTreeRequest
-	(*ChromeServiceAgentTreeResponse)(nil), // 1: qrouton.v1.ChromeServiceAgentTreeResponse
-	(*ChromeServiceSnapshotRequest)(nil),   // 2: qrouton.v1.ChromeServiceSnapshotRequest
-	(*ChromeServiceSnapshotResponse)(nil),  // 3: qrouton.v1.ChromeServiceSnapshotResponse
-	(*AgentTree)(nil),                      // 4: qrouton.v1.AgentTree
-	(*ChromeFields)(nil),                   // 5: qrouton.v1.ChromeFields
+	(*ChromeServiceSnapshotRequest)(nil),  // 0: qrouton.v1.ChromeServiceSnapshotRequest
+	(*ChromeServiceSnapshotResponse)(nil), // 1: qrouton.v1.ChromeServiceSnapshotResponse
+	(*ChromeFields)(nil),                  // 2: qrouton.v1.ChromeFields
 }
 var file_qrouton_v1_chrome_proto_depIdxs = []int32{
-	4, // 0: qrouton.v1.ChromeServiceAgentTreeResponse.tree:type_name -> qrouton.v1.AgentTree
-	5, // 1: qrouton.v1.ChromeServiceSnapshotResponse.fields:type_name -> qrouton.v1.ChromeFields
-	0, // 2: qrouton.v1.ChromeService.AgentTree:input_type -> qrouton.v1.ChromeServiceAgentTreeRequest
-	2, // 3: qrouton.v1.ChromeService.Snapshot:input_type -> qrouton.v1.ChromeServiceSnapshotRequest
-	1, // 4: qrouton.v1.ChromeService.AgentTree:output_type -> qrouton.v1.ChromeServiceAgentTreeResponse
-	3, // 5: qrouton.v1.ChromeService.Snapshot:output_type -> qrouton.v1.ChromeServiceSnapshotResponse
-	4, // [4:6] is the sub-list for method output_type
-	2, // [2:4] is the sub-list for method input_type
-	2, // [2:2] is the sub-list for extension type_name
-	2, // [2:2] is the sub-list for extension extendee
-	0, // [0:2] is the sub-list for field type_name
+	2, // 0: qrouton.v1.ChromeServiceSnapshotResponse.fields:type_name -> qrouton.v1.ChromeFields
+	0, // 1: qrouton.v1.ChromeService.Snapshot:input_type -> qrouton.v1.ChromeServiceSnapshotRequest
+	1, // 2: qrouton.v1.ChromeService.Snapshot:output_type -> qrouton.v1.ChromeServiceSnapshotResponse
+	2, // [2:3] is the sub-list for method output_type
+	1, // [1:2] is the sub-list for method input_type
+	1, // [1:1] is the sub-list for extension type_name
+	1, // [1:1] is the sub-list for extension extendee
+	0, // [0:1] is the sub-list for field type_name
 }
 
 func init() { file_qrouton_v1_chrome_proto_init() }
@@ -253,7 +154,7 @@ func file_qrouton_v1_chrome_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_qrouton_v1_chrome_proto_rawDesc), len(file_qrouton_v1_chrome_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   4,
+			NumMessages:   2,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

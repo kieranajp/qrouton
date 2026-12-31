@@ -26,7 +26,6 @@ const (
 	TerminalService_ReleaseControl_FullMethodName = "/qrouton.v1.TerminalService/ReleaseControl"
 	TerminalService_Write_FullMethodName          = "/qrouton.v1.TerminalService/Write"
 	TerminalService_Resize_FullMethodName         = "/qrouton.v1.TerminalService/Resize"
-	TerminalService_Session_FullMethodName        = "/qrouton.v1.TerminalService/Session"
 )
 
 // TerminalServiceClient is the client API for TerminalService service.
@@ -51,8 +50,6 @@ type TerminalServiceClient interface {
 	ReleaseControl(ctx context.Context, in *ReleaseControlRequest, opts ...grpc.CallOption) (*ReleaseControlResponse, error)
 	Write(ctx context.Context, in *WriteRequest, opts ...grpc.CallOption) (*WriteResponse, error)
 	Resize(ctx context.Context, in *ResizeRequest, opts ...grpc.CallOption) (*ResizeResponse, error)
-	// Session names the session a terminal belongs to.
-	Session(ctx context.Context, in *SessionRequest, opts ...grpc.CallOption) (*SessionResponse, error)
 }
 
 type terminalServiceClient struct {
@@ -133,16 +130,6 @@ func (c *terminalServiceClient) Resize(ctx context.Context, in *ResizeRequest, o
 	return out, nil
 }
 
-func (c *terminalServiceClient) Session(ctx context.Context, in *SessionRequest, opts ...grpc.CallOption) (*SessionResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(SessionResponse)
-	err := c.cc.Invoke(ctx, TerminalService_Session_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
 // TerminalServiceServer is the server API for TerminalService service.
 // All implementations must embed UnimplementedTerminalServiceServer
 // for forward compatibility.
@@ -165,8 +152,6 @@ type TerminalServiceServer interface {
 	ReleaseControl(context.Context, *ReleaseControlRequest) (*ReleaseControlResponse, error)
 	Write(context.Context, *WriteRequest) (*WriteResponse, error)
 	Resize(context.Context, *ResizeRequest) (*ResizeResponse, error)
-	// Session names the session a terminal belongs to.
-	Session(context.Context, *SessionRequest) (*SessionResponse, error)
 	mustEmbedUnimplementedTerminalServiceServer()
 }
 
@@ -197,9 +182,6 @@ func (UnimplementedTerminalServiceServer) Write(context.Context, *WriteRequest) 
 }
 func (UnimplementedTerminalServiceServer) Resize(context.Context, *ResizeRequest) (*ResizeResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Resize not implemented")
-}
-func (UnimplementedTerminalServiceServer) Session(context.Context, *SessionRequest) (*SessionResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "method Session not implemented")
 }
 func (UnimplementedTerminalServiceServer) mustEmbedUnimplementedTerminalServiceServer() {}
 func (UnimplementedTerminalServiceServer) testEmbeddedByValue()                         {}
@@ -348,24 +330,6 @@ func _TerminalService_Resize_Handler(srv interface{}, ctx context.Context, dec f
 	return interceptor(ctx, in, info, handler)
 }
 
-func _TerminalService_Session_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(SessionRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(TerminalServiceServer).Session(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: TerminalService_Session_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(TerminalServiceServer).Session(ctx, req.(*SessionRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
 // TerminalService_ServiceDesc is the grpc.ServiceDesc for TerminalService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -400,10 +364,6 @@ var TerminalService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Resize",
 			Handler:    _TerminalService_Resize_Handler,
-		},
-		{
-			MethodName: "Session",
-			Handler:    _TerminalService_Session_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

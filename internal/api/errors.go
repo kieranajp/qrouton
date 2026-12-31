@@ -101,7 +101,6 @@ var wireErrors = []struct {
 	{core.ErrSettingsRefused, codes.InvalidArgument, "SETTINGS_REFUSED"},
 	{core.ErrUIScaleAction, codes.InvalidArgument, "UI_SCALE_ACTION"},
 	{core.ErrAddRunning, codes.FailedPrecondition, "ADD_RUNNING"},
-	{core.ErrAddCancelled, codes.Aborted, "ADD_CANCELLED"},
 	{ErrOtherDraft, codes.FailedPrecondition, "OTHER_DRAFT"},
 	{core.ErrMissingHandoff, codes.FailedPrecondition, "MISSING_HANDOFF"},
 	{core.ErrPickerStale, codes.FailedPrecondition, "PICKER_STALE"},

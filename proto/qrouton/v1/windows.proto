@@ -38,8 +38,6 @@ service WindowService {
   rpc ListTerminals(ListTerminalsRequest) returns (ListTerminalsResponse);
   rpc OpenShell(WindowServiceOpenShellRequest) returns (WindowServiceOpenShellResponse);
   rpc OpenDocument(WindowServiceOpenDocumentRequest) returns (WindowServiceOpenDocumentResponse);
-  // OpenDocumentAt opens a session's document at a line from 1, or moves the tab already showing it there.
-  rpc OpenDocumentAt(WindowServiceOpenDocumentAtRequest) returns (WindowServiceOpenDocumentAtResponse);
   rpc Select(WindowServiceSelectRequest) returns (WindowServiceSelectResponse);
   rpc Reorder(WindowServiceReorderRequest) returns (WindowServiceReorderResponse);
   rpc Content(WindowServiceContentRequest) returns (WindowServiceContentResponse);
@@ -202,16 +200,6 @@ message WindowServiceSendAuditTriageRequest {
 }
 
 message WindowServiceSendAuditTriageResponse {}
-
-message WindowServiceOpenDocumentAtRequest {
-  string session = 1;
-  string name = 2;
-  int32 line = 3;
-}
-
-message WindowServiceOpenDocumentAtResponse {
-  string window_id = 1;
-}
 
 message WindowServiceSendTodoUpdateRequest {
   string window_id = 1;

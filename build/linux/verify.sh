@@ -66,7 +66,7 @@ tar -tf "$work/payload.tar" | sort > "$work/actual"
 		./usr/share/icons/hicolor/scalable/apps/ ./usr/share/icons/hicolor/scalable/apps/qrouton.svg \
 		./usr/share/doc/ ./usr/share/doc/qrouton/ ./usr/share/doc/qrouton/licenses/
 	printf './usr/bin/%s\n' $programs
-	printf './usr/share/doc/qrouton/licenses/%s\n' $notices
+	for notice in $notices; do printf './usr/share/doc/qrouton/licenses/%s\n' "$notice"; done
 } | sort > "$work/expected"
 diff -u "$work/expected" "$work/actual" || fail 'unexpected package contents'
 tar --numeric-owner -tvf "$work/payload.tar" > "$work/modes"

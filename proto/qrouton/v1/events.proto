@@ -53,6 +53,8 @@ message SubscribeResponse {
 }
 
 message Event {
+  reserved 13;
+  reserved "orgs_changed";
   uint64 seq = 1;
   oneof payload {
     OllamaStatus ollama = 2;
@@ -66,7 +68,6 @@ message Event {
     RepositoryRefresh repository_refresh = 10;
     AssemblyProgress assembly_progress = 11;
     AssemblyRequested assembly_requested = 12;
-    OrgsChanged orgs_changed = 13;
     UIScaleChanged ui_scale = 14;
     Resync resync = 15;
     DashboardStatus dashboard = 16;
@@ -93,10 +94,6 @@ message WindowDiagram {
 
 message AssemblyRequested {
   string ticket = 1;
-}
-
-message OrgsChanged {
-  repeated string orgs = 1;
 }
 
 message UIScaleChanged {

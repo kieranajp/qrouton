@@ -407,7 +407,6 @@ impl Session {
                 payload @ (Payload::CapabilityRequest(_)
                 | Payload::AssemblyRequested(_)
                 | Payload::RepositoryRefresh(_)
-                | Payload::OrgsChanged(_)
                 | Payload::AssemblyProgress(_)),
             ) if self.view.mode == Mode::Normal => {
                 if matches!(

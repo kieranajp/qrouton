@@ -45,7 +45,6 @@ const (
 	openedName          = "opened"
 	conversationName    = "conversation.json"
 
-
 	scratchDirName = "scratch"
 )
 

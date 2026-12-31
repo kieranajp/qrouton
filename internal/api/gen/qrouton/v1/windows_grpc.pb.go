@@ -22,7 +22,6 @@ const (
 	WindowService_ListTerminals_FullMethodName   = "/qrouton.v1.WindowService/ListTerminals"
 	WindowService_OpenShell_FullMethodName       = "/qrouton.v1.WindowService/OpenShell"
 	WindowService_OpenDocument_FullMethodName    = "/qrouton.v1.WindowService/OpenDocument"
-	WindowService_OpenDocumentAt_FullMethodName  = "/qrouton.v1.WindowService/OpenDocumentAt"
 	WindowService_Select_FullMethodName          = "/qrouton.v1.WindowService/Select"
 	WindowService_Reorder_FullMethodName         = "/qrouton.v1.WindowService/Reorder"
 	WindowService_Content_FullMethodName         = "/qrouton.v1.WindowService/Content"
@@ -48,8 +47,6 @@ type WindowServiceClient interface {
 	ListTerminals(ctx context.Context, in *ListTerminalsRequest, opts ...grpc.CallOption) (*ListTerminalsResponse, error)
 	OpenShell(ctx context.Context, in *WindowServiceOpenShellRequest, opts ...grpc.CallOption) (*WindowServiceOpenShellResponse, error)
 	OpenDocument(ctx context.Context, in *WindowServiceOpenDocumentRequest, opts ...grpc.CallOption) (*WindowServiceOpenDocumentResponse, error)
-	// OpenDocumentAt opens a session's document at a line from 1, or moves the tab already showing it there.
-	OpenDocumentAt(ctx context.Context, in *WindowServiceOpenDocumentAtRequest, opts ...grpc.CallOption) (*WindowServiceOpenDocumentAtResponse, error)
 	Select(ctx context.Context, in *WindowServiceSelectRequest, opts ...grpc.CallOption) (*WindowServiceSelectResponse, error)
 	Reorder(ctx context.Context, in *WindowServiceReorderRequest, opts ...grpc.CallOption) (*WindowServiceReorderResponse, error)
 	Content(ctx context.Context, in *WindowServiceContentRequest, opts ...grpc.CallOption) (*WindowServiceContentResponse, error)
@@ -97,16 +94,6 @@ func (c *windowServiceClient) OpenDocument(ctx context.Context, in *WindowServic
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(WindowServiceOpenDocumentResponse)
 	err := c.cc.Invoke(ctx, WindowService_OpenDocument_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *windowServiceClient) OpenDocumentAt(ctx context.Context, in *WindowServiceOpenDocumentAtRequest, opts ...grpc.CallOption) (*WindowServiceOpenDocumentAtResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(WindowServiceOpenDocumentAtResponse)
-	err := c.cc.Invoke(ctx, WindowService_OpenDocumentAt_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -244,8 +231,6 @@ type WindowServiceServer interface {
 	ListTerminals(context.Context, *ListTerminalsRequest) (*ListTerminalsResponse, error)
 	OpenShell(context.Context, *WindowServiceOpenShellRequest) (*WindowServiceOpenShellResponse, error)
 	OpenDocument(context.Context, *WindowServiceOpenDocumentRequest) (*WindowServiceOpenDocumentResponse, error)
-	// OpenDocumentAt opens a session's document at a line from 1, or moves the tab already showing it there.
-	OpenDocumentAt(context.Context, *WindowServiceOpenDocumentAtRequest) (*WindowServiceOpenDocumentAtResponse, error)
 	Select(context.Context, *WindowServiceSelectRequest) (*WindowServiceSelectResponse, error)
 	Reorder(context.Context, *WindowServiceReorderRequest) (*WindowServiceReorderResponse, error)
 	Content(context.Context, *WindowServiceContentRequest) (*WindowServiceContentResponse, error)
@@ -277,9 +262,6 @@ func (UnimplementedWindowServiceServer) OpenShell(context.Context, *WindowServic
 }
 func (UnimplementedWindowServiceServer) OpenDocument(context.Context, *WindowServiceOpenDocumentRequest) (*WindowServiceOpenDocumentResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method OpenDocument not implemented")
-}
-func (UnimplementedWindowServiceServer) OpenDocumentAt(context.Context, *WindowServiceOpenDocumentAtRequest) (*WindowServiceOpenDocumentAtResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "method OpenDocumentAt not implemented")
 }
 func (UnimplementedWindowServiceServer) Select(context.Context, *WindowServiceSelectRequest) (*WindowServiceSelectResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Select not implemented")
@@ -388,24 +370,6 @@ func _WindowService_OpenDocument_Handler(srv interface{}, ctx context.Context, d
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(WindowServiceServer).OpenDocument(ctx, req.(*WindowServiceOpenDocumentRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _WindowService_OpenDocumentAt_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(WindowServiceOpenDocumentAtRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(WindowServiceServer).OpenDocumentAt(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: WindowService_OpenDocumentAt_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(WindowServiceServer).OpenDocumentAt(ctx, req.(*WindowServiceOpenDocumentAtRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -644,10 +608,6 @@ var WindowService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "OpenDocument",
 			Handler:    _WindowService_OpenDocument_Handler,
-		},
-		{
-			MethodName: "OpenDocumentAt",
-			Handler:    _WindowService_OpenDocumentAt_Handler,
 		},
 		{
 			MethodName: "Select",

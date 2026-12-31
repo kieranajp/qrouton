@@ -193,21 +193,19 @@ impl Settings {
 
 #[test]
 fn palette_matches_go_config_across_the_language_boundary() {
-    let colours = include_str!("../../../internal/theme/theme.go")
-        .lines()
-        .filter_map(|line| line.trim().strip_prefix("{\"sticker-")?.split('"').next())
-        .collect::<Vec<_>>();
-    let symbols = include_str!("../../../internal/config/strings.go")
-        .split_once("var stickerSymbols = []string{")
-        .unwrap()
-        .1
-        .split_once('}')
-        .unwrap()
-        .0
-        .split('"')
-        .skip(1)
-        .step_by(2)
-        .collect::<Vec<_>>();
+    let list = |source: &'static str, name: &str| {
+        let (_, rest) = source.split_once(name).unwrap();
+        let (names, _) = rest.split_once('}').unwrap();
+        names.split('"').skip(1).step_by(2).collect::<Vec<_>>()
+    };
+    let colours = list(
+        include_str!("../../../internal/theme/theme.go"),
+        "var stickerColours = []string{",
+    );
+    let symbols = list(
+        include_str!("../../../internal/config/strings.go"),
+        "var stickerSymbols = []string{",
+    );
     assert_eq!(colours, COLOURS.map(|c| c.0));
     assert_eq!(symbols, SYMBOLS.map(|s| s.0));
 }

@@ -1864,13 +1864,27 @@ async fn diagram_replies_and_visible_lines_expire_with_their_request_and_epoch()
     client.shutdown().await;
 }
 
+/// Offers a ticket over the daemon's control socket, as a launch does.
+fn offer_ticket(grpc: &Path, url: &str) -> Result<String, String> {
+    use std::io::{BufRead, BufReader, Write};
+    let mut socket = std::os::unix::net::UnixStream::connect(grpc.with_extension("sock")).unwrap();
+    let request = serde_json::json!({"op": "open-ticket", "ticket": {"url": url}});
+    writeln!(socket, "{request}").unwrap();
+    let mut answer = String::new();
+    BufReader::new(socket).read_line(&mut answer).unwrap();
+    let answer: serde_json::Value = serde_json::from_str(&answer).unwrap();
+    match answer["error"].as_str() {
+        Some(error) => Err(error.into()),
+        None => Ok(answer["outcome"].as_str().unwrap_or_default().into()),
+    }
+}
+
 #[tokio::test]
 async fn first_run_ticket_ownership_empty_draft_refusal_clone_retry_roles_and_cleanup() {
     use v1::{
         assembly_service_client::AssemblyServiceClient,
         first_run_service_client::FirstRunServiceClient,
-        picker_service_client::PickerServiceClient, session_service_client::SessionServiceClient,
-        workbench_service_client::WorkbenchServiceClient,
+        session_service_client::SessionServiceClient,
     };
     let path = PathBuf::from(env::var_os("QROUTON_GPUI_SETUP").unwrap());
     let mut desktop = Desktop::dashboard("QROUTON_GPUI_SETUP", Mode::Normal).await;
@@ -1892,7 +1906,7 @@ async fn first_run_ticket_ownership_empty_draft_refusal_clone_retry_roles_and_cl
         .unwrap();
     desktop.wait(|v| !v.chrome.welcoming).await;
     let peer = Caller {
-        name: "wails",
+        name: "another",
         ..DESKTOP
     }
     .subscribe(&path, None, 0, "", &["window"], true)
@@ -1943,23 +1957,11 @@ async fn first_run_ticket_ownership_empty_draft_refusal_clone_retry_roles_and_cl
         assert!(!conflict.details().is_empty());
         assert_eq!(load().await.editor, original.editor);
     }
-    let mut workbench = WorkbenchServiceClient::new(chan.clone());
     let mut assembly = AssemblyServiceClient::new(chan.clone());
     let mut other = AssemblyServiceClient::new(peer.channel.clone());
     let ticket = "https://github.com/fixture/api/issues/42";
     for _ in 0..2 {
-        assert_eq!(
-            workbench
-                .offer(id.request(v1::WorkbenchServiceOfferRequest {
-                    url: ticket.into(),
-                    ..Default::default()
-                }))
-                .await
-                .unwrap()
-                .into_inner()
-                .outcome,
-            "queued"
-        );
+        assert_eq!(offer_ticket(&path, ticket).unwrap(), "queued");
     }
     assert!(
         assembly
@@ -2003,15 +2005,7 @@ async fn first_run_ticket_ownership_empty_draft_refusal_clone_retry_roles_and_cl
             .await
             .is_err()
     );
-    assert!(
-        workbench
-            .offer(id.request(v1::WorkbenchServiceOfferRequest {
-                url: ticket.into(),
-                ..Default::default()
-            }))
-            .await
-            .is_err()
-    );
+    assert!(offer_ticket(&path, ticket).is_err());
     let repo = |id: &str, role: &str| v1::RepoPick {
         id: format!("fixture/{id}"),
         role: role.into(),
@@ -2063,22 +2057,6 @@ async fn first_run_ticket_ownership_empty_draft_refusal_clone_retry_roles_and_cl
                     .any(|row| row.slug == scratch && row.profile == "offline")
         })
         .await;
-    let mut picker = PickerServiceClient::new(chan.clone());
-    picker
-        .escalate(id.request(v1::PickerServiceEscalateRequest {
-            slug: scratch.clone(),
-        }))
-        .await
-        .unwrap();
-    let request_id = desktop.wait(|v| v.chrome.picker).await.chrome.picker_id;
-    picker
-        .cancel(id.request(v1::PickerServiceCancelRequest {
-            slug: scratch.clone(),
-            request_id,
-        }))
-        .await
-        .unwrap();
-    desktop.wait(|v| !v.chrome.picker).await;
     let seed = assembly
         .begin(id.request(v1::AssemblyServiceBeginRequest {}))
         .await
@@ -2141,11 +2119,7 @@ async fn first_run_ticket_ownership_empty_draft_refusal_clone_retry_roles_and_cl
         .unwrap();
     assert!(!root.exists());
     assert!(path.parent().unwrap().join(&scratch).exists());
-    let request = v1::WorkbenchServiceOfferRequest {
-        url: ticket.into(),
-        ..Default::default()
-    };
-    workbench.offer(id.request(request)).await.unwrap();
+    offer_ticket(&path, ticket).unwrap();
     let interrupted = other
         .begin(peer.identity.request(v1::AssemblyServiceBeginRequest {}))
         .await

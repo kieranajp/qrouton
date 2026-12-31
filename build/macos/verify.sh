@@ -23,8 +23,7 @@ trap 'rm -rf "$work"' EXIT HUP INT TERM
 (cd "$app" && find . ! -type d) | sort > "$work/actual"
 {
 	printf './Contents/%s\n' Info.plist _CodeSignature/CodeResources Resources/qrouton.icns
-	# shellcheck disable=SC2086
-	printf './Contents/Resources/licenses/%s\n' $notices
+	for notice in $notices; do printf './Contents/Resources/licenses/%s\n' "$notice"; done
 	printf './Contents/MacOS/%s\n' "$@"
 } | sort > "$work/expected"
 diff -u "$work/expected" "$work/actual" || fail 'unexpected app contents'

@@ -13,10 +13,6 @@ type pickerService struct {
 	hub    *Hub
 }
 
-func (p *pickerService) Escalate(_ context.Context, req *qroutonv1.PickerServiceEscalateRequest) (*qroutonv1.PickerServiceEscalateResponse, error) {
-	return &qroutonv1.PickerServiceEscalateResponse{}, p.picker.Escalate(req.GetSlug())
-}
-
 func (p *pickerService) Load(_ context.Context, req *qroutonv1.PickerServiceLoadRequest) (*qroutonv1.PickerServiceLoadResponse, error) {
 	fields, err := p.picker.Load(req.GetSlug())
 	if err != nil {
@@ -36,12 +32,4 @@ func (p *pickerService) Confirm(ctx context.Context, req *qroutonv1.PickerServic
 
 func (p *pickerService) Cancel(_ context.Context, req *qroutonv1.PickerServiceCancelRequest) (*qroutonv1.PickerServiceCancelResponse, error) {
 	return &qroutonv1.PickerServiceCancelResponse{}, p.picker.Cancel(req.GetSlug(), req.GetRequestId())
-}
-
-func (p *pickerService) Abort(_ context.Context, req *qroutonv1.PickerServiceAbortRequest) (*qroutonv1.PickerServiceAbortResponse, error) {
-	running, err := p.picker.Abort(req.GetSlug())
-	if err != nil {
-		return nil, err
-	}
-	return &qroutonv1.PickerServiceAbortResponse{Running: running}, nil
 }

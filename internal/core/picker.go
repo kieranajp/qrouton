@@ -28,33 +28,14 @@ type Picker struct {
 	ctx       context.Context
 	mu        sync.Mutex
 	decisions sync.Mutex
-	adding    map[string]context.CancelCauseFunc
+	adding    map[string]context.CancelFunc
 	running   sync.WaitGroup
 }
 
 func newPicker(ctx context.Context, cfg *config.Config, reg *Sessions, repos *Repositories, events Events, signal func(string)) *Picker {
 	return &Picker{cfg: cfg, sessions: reg, repos: repos, events: events,
 		assembler: assembly.Assembler{Cfg: cfg, Signal: signal},
-		ctx:       ctx, adding: map[string]context.CancelCauseFunc{}}
-}
-
-// Escalate opens a persistent escalation picker from the session header. An
-// RPI session can race a stale page click and is already at the destination.
-func (p *Picker) Escalate(slug string) error {
-	state, root, err := p.root(slug)
-	if err != nil {
-		return err
-	}
-	m, err := session.Load(root)
-	if err != nil {
-		return err
-	}
-	if m.EffectiveMode() != session.ModeAssistant {
-		return nil
-	}
-	state.RequestPicker(workbench.PickerRequest{SessionRoot: root})
-	p.sessions.Touch()
-	return nil
+		ctx:       ctx, adding: map[string]context.CancelFunc{}}
 }
 
 // Load is what the picker draws itself from: the branch anything added joins,
@@ -167,13 +148,13 @@ func (p *Picker) begin(ctx context.Context, root string) (context.Context, func(
 	if err := p.ctx.Err(); err != nil {
 		return nil, nil, err
 	}
-	ctx, cancel := context.WithCancelCause(ctx)
-	unlink := context.AfterFunc(p.ctx, func() { cancel(nil) })
+	ctx, cancel := context.WithCancel(ctx)
+	unlink := context.AfterFunc(p.ctx, cancel)
 	p.adding[root] = cancel
 	p.running.Add(1)
 	return ctx, func() {
 		unlink()
-		cancel(nil)
+		cancel()
 		p.mu.Lock()
 		delete(p.adding, root)
 		p.mu.Unlock()
@@ -181,27 +162,11 @@ func (p *Picker) begin(ctx context.Context, root string) (context.Context, func(
 	}, nil
 }
 
-// Abort cancels slug's running add and reports whether one was running. That
-// add's Confirm returns after its cleanup.
-func (p *Picker) Abort(slug string) (bool, error) {
-	_, root, err := p.root(slug)
-	if err != nil {
-		return false, err
-	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	cancel, ok := p.adding[root]
-	if ok {
-		cancel(ErrAddCancelled)
-	}
-	return ok, nil
-}
-
 // stop cancels every running add and waits for each to return.
 func (p *Picker) stop() {
 	p.mu.Lock()
 	for _, cancel := range p.adding {
-		cancel(nil)
+		cancel()
 	}
 	p.mu.Unlock()
 	p.running.Wait()

@@ -19,7 +19,6 @@ type Events interface {
 	RepositoryRefresh(RefreshEvent)
 	AssemblyProgress(ProgressEvent)
 	AssemblyRequested(ticket string, pending func() string)
-	OrgsChanged(orgs []string)
 	UIScale(scale int)
 	Update(UpdateState)
 }

@@ -424,7 +424,7 @@ mod tests {
 
     /// Catches Alt+Enter submitting an unfinished prompt, and any other Alt key losing its Alt.
     #[test]
-    fn alt_keys_send_what_wails_sends() {
+    fn alt_keys_send_what_terminals_expect() {
         for (stroke, bytes) in [
             ("alt-enter", "\x1b\r"),
             ("alt-backspace", "\x1b\x7f"),

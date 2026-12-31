@@ -88,7 +88,7 @@ func TestUpdatesShareOneRequestBetweenClients(t *testing.T) {
 	})
 }
 
-// Catches a headless or Wails-only daemon contacting GitHub.
+// Catches a daemon that no window asks for updates contacting GitHub.
 func TestUpdatesNeverAskForAClientThatShowsNone(t *testing.T) {
 	t.Parallel()
 	watchUpdates(t, "1.7.0", func(t *testing.T, w *updateWatch) {

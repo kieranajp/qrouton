@@ -23,7 +23,6 @@ const (
 	RepositoryService_Select_FullMethodName   = "/qrouton.v1.RepositoryService/Select"
 	RepositoryService_Branches_FullMethodName = "/qrouton.v1.RepositoryService/Branches"
 	RepositoryService_Refresh_FullMethodName  = "/qrouton.v1.RepositoryService/Refresh"
-	RepositoryService_ListOrgs_FullMethodName = "/qrouton.v1.RepositoryService/ListOrgs"
 )
 
 // RepositoryServiceClient is the client API for RepositoryService service.
@@ -38,7 +37,6 @@ type RepositoryServiceClient interface {
 	Branches(ctx context.Context, in *RepositoryServiceBranchesRequest, opts ...grpc.CallOption) (*RepositoryServiceBranchesResponse, error)
 	// Refresh answers the generation its RepositoryRefresh events carry.
 	Refresh(ctx context.Context, in *RepositoryServiceRefreshRequest, opts ...grpc.CallOption) (*RepositoryServiceRefreshResponse, error)
-	ListOrgs(ctx context.Context, in *RepositoryServiceListOrgsRequest, opts ...grpc.CallOption) (*RepositoryServiceListOrgsResponse, error)
 }
 
 type repositoryServiceClient struct {
@@ -89,16 +87,6 @@ func (c *repositoryServiceClient) Refresh(ctx context.Context, in *RepositorySer
 	return out, nil
 }
 
-func (c *repositoryServiceClient) ListOrgs(ctx context.Context, in *RepositoryServiceListOrgsRequest, opts ...grpc.CallOption) (*RepositoryServiceListOrgsResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(RepositoryServiceListOrgsResponse)
-	err := c.cc.Invoke(ctx, RepositoryService_ListOrgs_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
 // RepositoryServiceServer is the server API for RepositoryService service.
 // All implementations must embed UnimplementedRepositoryServiceServer
 // for forward compatibility.
@@ -111,7 +99,6 @@ type RepositoryServiceServer interface {
 	Branches(context.Context, *RepositoryServiceBranchesRequest) (*RepositoryServiceBranchesResponse, error)
 	// Refresh answers the generation its RepositoryRefresh events carry.
 	Refresh(context.Context, *RepositoryServiceRefreshRequest) (*RepositoryServiceRefreshResponse, error)
-	ListOrgs(context.Context, *RepositoryServiceListOrgsRequest) (*RepositoryServiceListOrgsResponse, error)
 	mustEmbedUnimplementedRepositoryServiceServer()
 }
 
@@ -133,9 +120,6 @@ func (UnimplementedRepositoryServiceServer) Branches(context.Context, *Repositor
 }
 func (UnimplementedRepositoryServiceServer) Refresh(context.Context, *RepositoryServiceRefreshRequest) (*RepositoryServiceRefreshResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Refresh not implemented")
-}
-func (UnimplementedRepositoryServiceServer) ListOrgs(context.Context, *RepositoryServiceListOrgsRequest) (*RepositoryServiceListOrgsResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "method ListOrgs not implemented")
 }
 func (UnimplementedRepositoryServiceServer) mustEmbedUnimplementedRepositoryServiceServer() {}
 func (UnimplementedRepositoryServiceServer) testEmbeddedByValue()                           {}
@@ -230,24 +214,6 @@ func _RepositoryService_Refresh_Handler(srv interface{}, ctx context.Context, de
 	return interceptor(ctx, in, info, handler)
 }
 
-func _RepositoryService_ListOrgs_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(RepositoryServiceListOrgsRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(RepositoryServiceServer).ListOrgs(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: RepositoryService_ListOrgs_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(RepositoryServiceServer).ListOrgs(ctx, req.(*RepositoryServiceListOrgsRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
 // RepositoryService_ServiceDesc is the grpc.ServiceDesc for RepositoryService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -270,10 +236,6 @@ var RepositoryService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Refresh",
 			Handler:    _RepositoryService_Refresh_Handler,
-		},
-		{
-			MethodName: "ListOrgs",
-			Handler:    _RepositoryService_ListOrgs_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

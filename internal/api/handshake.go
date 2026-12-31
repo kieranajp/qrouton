@@ -273,14 +273,6 @@ func (i identified) NewStream(ctx context.Context, desc *grpc.StreamDesc, method
 	return i.conn.NewStream(metadata.AppendToOutgoingContext(ctx, ClientHeader, i.id()), desc, method, opts...)
 }
 
-func (w *workbenchService) Offer(ctx context.Context, req *qroutonv1.WorkbenchServiceOfferRequest) (*qroutonv1.WorkbenchServiceOfferResponse, error) {
-	outcome, err := w.core.Assembly.OfferFor(req.GetUrl(), req.GetPrompt(), w.hub.present(ctx))
-	if err != nil {
-		return nil, err
-	}
-	return &qroutonv1.WorkbenchServiceOfferResponse{Outcome: outcome}, nil
-}
-
 func (w *workbenchService) CurrentSession(ctx context.Context, _ *qroutonv1.WorkbenchServiceCurrentSessionRequest) (*qroutonv1.WorkbenchServiceCurrentSessionResponse, error) {
 	resp := &qroutonv1.WorkbenchServiceCurrentSessionResponse{}
 	shown := w.core.Sessions.Current()
@@ -291,13 +283,6 @@ func (w *workbenchService) CurrentSession(ctx context.Context, _ *qroutonv1.Work
 		resp.Root = []byte(shown.Root())
 	}
 	return resp, nil
-}
-
-func (w *workbenchService) OpenSession(ctx context.Context, req *qroutonv1.WorkbenchServiceOpenSessionRequest) (*qroutonv1.WorkbenchServiceOpenSessionResponse, error) {
-	if err := w.core.OpenSessionFor(string(req.GetRoot()), req.GetResume(), w.hub.present(ctx)); err != nil {
-		return nil, err
-	}
-	return &qroutonv1.WorkbenchServiceOpenSessionResponse{}, nil
 }
 
 func (w *workbenchService) CheckPlacement(context.Context, *qroutonv1.WorkbenchServiceCheckPlacementRequest) (*qroutonv1.WorkbenchServiceCheckPlacementResponse, error) {
