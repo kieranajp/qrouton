@@ -3495,7 +3495,7 @@ fn finding_numbers_stay_put_while_the_audit_scrolls(cx: &mut TestAppContext) {
     show_structured(&sender, cx, "AUDIT", &format!("{SCREENS}{rows}"));
     let index = cx.debug_bounds("finding-index").unwrap();
     let title = cx.debug_bounds("document-plan-0").unwrap();
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: title.center(),
         delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-30.))),
         ..Default::default()
@@ -3506,6 +3506,94 @@ fn finding_numbers_stay_put_while_the_audit_scrolls(cx: &mut TestAppContext) {
     click(cx, "plain-document");
     tree(cx);
     assert!(cx.debug_bounds("finding-index").is_none());
+}
+
+// Catches a key meant for a finding reaching the agent, and one meant for the agent moving a finding.
+#[gpui::test]
+fn finding_keys_step_and_escape_returns_to_the_list(cx: &mut TestAppContext) {
+    let (root, sender, cx) = review_spec(cx, "");
+    show_screens(&sender, cx);
+    let at = |cx: &mut VisualTestContext, place: &str| {
+        accessible(&tree(cx), "Status", place);
+    };
+    let listed = |cx: &mut VisualTestContext| cx.debug_bounds("review-index").is_none();
+    let quiet = |cx: &mut VisualTestContext| cx.debug_bounds("workbench-notice").is_none();
+    let (first, second) = (
+        "Menus · 1 of 2 · High impact",
+        "Menus · 2 of 2 · Low impact",
+    );
+    click(cx, "finding-0");
+    at(cx, first);
+    press(cx, "left");
+    at(cx, first);
+    press(cx, "right");
+    at(cx, second);
+    // A held key goes on to the last finding and stops there.
+    for _ in 0..5 {
+        cx.simulate_event(gpui::KeyDownEvent {
+            keystroke: Keystroke::parse("right").unwrap(),
+            is_held: true,
+            prefer_character_input: false,
+        });
+    }
+    at(cx, "Settings · 2 of 2");
+    press(cx, "ctrl-left");
+    at(cx, "Settings · 2 of 2");
+    for _ in 0..3 {
+        press(cx, "left");
+    }
+    at(cx, first);
+
+    // A note takes the arrows, and Escape leaves it before the finding.
+    click(cx, "review-note");
+    cx.simulate_input("ab");
+    press(cx, "left");
+    cx.simulate_input("c");
+    assert_eq!(note(&root, cx), "acb");
+    at(cx, first);
+    press(cx, "escape");
+    at(cx, first);
+    assert!(!listed(cx));
+
+    // So does Find.
+    search(cx, "high menu");
+    press(cx, "right");
+    press(cx, "escape");
+    assert!(!listed(cx));
+    assert_eq!(note(&root, cx), "");
+
+    // A key that has the focus does not cost Escape a second press.
+    cx.simulate_keystrokes("f6");
+    tab_to(cx, "Accept");
+    press(cx, "escape");
+    tree(cx);
+    assert!(listed(cx));
+    cx.simulate_input("q");
+    assert!(quiet(cx));
+
+    click(cx, "finding-0");
+    tree(cx);
+    press(cx, "escape");
+    tree(cx);
+    assert!(listed(cx));
+    cx.simulate_input("q");
+    assert!(quiet(cx));
+    // Escape in the list leaves the document. A repeat of it goes no further.
+    cx.simulate_keystrokes("escape");
+    cx.simulate_event(gpui::KeyDownEvent {
+        keystroke: Keystroke::parse("escape").unwrap(),
+        is_held: true,
+        prefer_character_input: false,
+    });
+    assert!(quiet(cx));
+
+    // The terminal has the keyboard now, so its arrows leave the finding alone.
+    click(cx, "finding-0");
+    tree(cx);
+    click(cx, "grid-provider");
+    press(cx, "right");
+    at(cx, first);
+    assert!(!quiet(cx));
 }
 
 // Catches a kept draft that is cut short, or named by the word the file uses.

@@ -420,6 +420,24 @@ impl Workspace {
                 .get(id)
                 .is_some_and(|r| r.review_enabled(scope, hash, op))
     }
+    /// What Left, Right or Escape does in document `id` when it shows one finding. Nothing is
+    /// before the first finding or after the last.
+    pub fn finding_step(&self, id: &str, key: &str) -> Option<Intent> {
+        let r = self.readers.get(id)?;
+        if r.structured() != Some(Kind::Audit) || r.drawings.full.is_some() {
+            return None;
+        }
+        r.on_screen()?;
+        let op = match key {
+            "left" => Op::At(r.review.index.checked_sub(1)?),
+            "right" => {
+                Op::At(Some(r.review.index + 1).filter(|n| *n < r.source.artifact.items.len())?)
+            }
+            "escape" => Op::List,
+            _ => return None,
+        };
+        Some(Intent::Review(id.into(), r.source.doc.hash.clone(), op))
+    }
     pub fn source(&self, id: &str) -> Option<Rc<Source>> {
         Some(self.readers.get(id)?.source.clone())
     }

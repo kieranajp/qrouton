@@ -946,6 +946,20 @@ impl Workbench {
             }
         }
     }
+    /// What a key does in the finding that has the keyboard.
+    fn finding_step(&self, stroke: &gpui::Keystroke, cx: &App) -> Option<Intent> {
+        let id = self.keyboard.document()?;
+        if self.layer() != Layer::Workbench
+            || self.searching()
+            || stroke.modifiers.modified()
+            || self.view.selected_tab() != Some(id)
+        {
+            return None;
+        }
+        let workspace = &self.reader.read(cx).workspace;
+        let step = workspace.finding_step(id, &stroke.key)?;
+        self.enabled(&step, cx).then_some(step)
+    }
     fn dismiss_diagram(&self, cx: &mut Context<Self>) -> bool {
         self.view.selected_tab().is_some_and(|id| {
             self.reader.update(cx, |pane, cx| {
@@ -1882,6 +1896,15 @@ impl Workbench {
         } else if key == "escape" && self.dismiss_diagram(cx) {
             self.focus.focus(window, cx);
             cx.notify();
+        } else if let Some(step) = self.finding_step(stroke, cx) {
+            self.focus.focus(window, cx);
+            self.navigating = false;
+            self.run(step, window, cx);
+            // The list gives its row the focus. Only someone moving by keyboard focus wants it.
+            if key == "escape" && !control {
+                self.focus.focus(window, cx);
+                self.navigating = false;
+            }
         } else if key == "escape" && control {
             self.focus.focus(window, cx);
             self.navigating = false;
