@@ -43,11 +43,6 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: internal/desktop/frontend/package-lock.json
       - uses: ./.github/actions/setup-linux
         with:
           packaging: 'true'
@@ -78,11 +73,6 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: internal/desktop/frontend/package-lock.json
       - name: Build and verify headless binaries
         run: make headless-check VERSION="$RELEASE_VERSION"
       - name: Upload headless release assets
@@ -116,13 +106,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: internal/desktop/frontend/package-lock.json
       - uses: ./.github/actions/setup-macos-gpui
-      - run: make front
       - run: go test ./...
 
       - name: Import Developer ID certificate

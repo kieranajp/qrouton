@@ -10,7 +10,7 @@ app=$1
 contents="$app/Contents"
 minimum=${MACOSX_DEPLOYMENT_TARGET:?run through make, or set MACOSX_DEPLOYMENT_TARGET}
 label=$(build_label)
-notices='OFL.txt LICENSE-NerdFonts README.md'
+notices=
 set -- qrouton
 if [ "${WITH_GPUI:-}" = 1 ]; then
 	set -- "$@" qrouton-gpui

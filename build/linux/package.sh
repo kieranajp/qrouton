@@ -16,9 +16,6 @@ fi
 if [ "${WITH_GPUI:-}" = 1 ]; then
 	require_shared_label
 fi
-if [ "${1:-}" = --check ]; then
-	exit 0
-fi
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/qrouton-deb.XXXXXX")
 trap 'rm -rf "$work"' EXIT HUP INT TERM
@@ -33,7 +30,7 @@ chmod 755 "$staged/usr/bin/qrouton"
 install -m 644 "$root/build/linux/qrouton.desktop" "$staged/usr/share/applications/qrouton.desktop"
 install -m 644 "$root/docs/brand/app-icon.svg" "$staged/usr/share/icons/hicolor/scalable/apps/qrouton.svg"
 notices="$staged/usr/share/doc/qrouton/licenses"
-install_font_notices "$notices"
+mkdir -p "$notices"
 set -- "-e$staged/usr/bin/qrouton"
 gpui_depends=
 gpui_recommends=

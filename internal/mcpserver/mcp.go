@@ -76,10 +76,6 @@ type showDiffInput struct {
 	Foreground *bool  `json:"foreground,omitempty" jsonschema:"Sparse logical-selection override: true selects this tab, false keeps it in the background, and omitted uses the tool default"`
 }
 
-type sharePageInput struct {
-	Path string `json:"path" jsonschema:"Path to a markdown document in the qrouton session, relative to its root"`
-}
-
 type createArtefactInput struct {
 	Kind  string `json:"kind"`
 	Title string `json:"title" jsonschema:"The document's title, a few plain words"`
@@ -208,10 +204,6 @@ func newMCPServer(root string, editor launch.EditorCommand, host workbench.Windo
 	AddWorkflowTools(server, root, prompts.Template, windows.openFile)
 	addTool(server, toolFocusAsset, descFocusAsset, keyMessage, messageOnly(windows.focusAsset))
 	addTool(server, toolOpenAssets, descOpenAssets, keyMessage, messageOnly(windows.openAssets))
-	addTool(server, toolSharePage, descSharePage, keyMessage,
-		messageOnly(func(_ context.Context, input sharePageInput) (string, error) {
-			return sharePage(root, input)
-		}))
 	addTool(server, toolRunCommand, descRunCommand, keyMessage, messageOnly(windows.run))
 	mcp.AddTool(server, &mcp.Tool{Name: toolReadWindow, Description: descReadWindow},
 		func(ctx context.Context, _ *mcp.CallToolRequest, input readWindowInput) (*mcp.CallToolResult, readWindowResult, error) {

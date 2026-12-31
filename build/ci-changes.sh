@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-browser=false
 go=false
 gpui=false
 headless=false
@@ -10,7 +9,6 @@ deb=false
 macos=false
 
 emit() {
-	printf 'browser=%s\n' "$browser"
 	printf 'go=%s\n' "$go"
 	printf 'gpui=%s\n' "$gpui"
 	printf 'headless=%s\n' "$headless"
@@ -20,7 +18,6 @@ emit() {
 }
 
 enable_all() {
-	browser=true
 	go=true
 	gpui=true
 	headless=true
@@ -29,12 +26,12 @@ enable_all() {
 	macos=true
 }
 
-enable_go_family() {
+# enable_go leaves out deb, whose build of the window is slow. Every push to main runs it.
+enable_go() {
 	go=true
 	gpui=true
 	headless=true
 	service=true
-	deb=true
 	macos=true
 }
 
@@ -66,11 +63,8 @@ while IFS= read -r path; do
 		deb=true
 		macos=true
 		;;
-	prompts/*.go)
-		enable_all
-		;;
 	prompts/*)
-		enable_go_family
+		enable_go
 		;;
 	docs/*|README.md|AGENTS.md|CLAUDE.md|comment-discipline.json|.github/workflows/release.yml)
 		;;
@@ -78,43 +72,27 @@ while IFS= read -r path; do
 		gpui=true
 		deb=true
 		;;
-	probe/*)
-		go=true
-		;;
 	rpc-rs/*)
 		go=true
 		gpui=true
 		deb=true
 		;;
 	proto/*|buf*.yaml)
-		enable_go_family
-		;;
-	internal/desktop/frontend/tests/*)
-		browser=true
-		;;
-	internal/desktop/frontend/src/tokens/nerd-font/*)
-		browser=true
-		go=true
-		headless=true
+		enable_go
 		deb=true
-		macos=true
-		;;
-	internal/desktop/frontend/src/share/*|internal/desktop/frontend/vite.share.config.js)
-		enable_all
-		;;
-	internal/desktop/frontend/*)
-		browser=true
-		go=true
 		;;
 	build/test-race.sh)
 		go=true
+		deb=true
 		;;
 	build/linux/*headless*)
 		headless=true
+		deb=true
 		;;
 	build/linux/verify-service.sh)
 		service=true
 		go=true
+		deb=true
 		;;
 	build/linux/startagent/*)
 		service=true
@@ -124,13 +102,15 @@ while IFS= read -r path; do
 	build/linux/package.sh|build/linux/verify.sh|build/linux/qrouton.desktop)
 		deb=true
 		;;
-	build/linux/upgrade-sandbox.sh|build/gpui-boundary.sh)
+	build/linux/upgrade-sandbox.sh)
 		go=true
 		gpui=true
+		deb=true
 		;;
 	build/macos/*)
 		macos=true
 		go=true
+		deb=true
 		;;
 	Casks/qrouton.rb)
 		macos=true
@@ -139,31 +119,15 @@ while IFS= read -r path; do
 		go=true
 		macos=true
 		;;
-	internal/desktop/bridge/*)
+	cmd/*|internal/*)
+		enable_go
+		;;
+	*/*)
 		enable_all
 		;;
-	internal/api/*.go|internal/config/*.go|internal/desktop/*.go|internal/core/*.go|internal/status/*.go|internal/kinds/*.go|internal/theme/*.go|internal/workbench/*.go|internal/session/*.go|internal/github/*.go|internal/assembly/*.go|internal/placement/*.go|internal/vault/*.go)
-		case "$path" in
-		*/*/*/*)
-			enable_go_family
-			;;
-		*)
-			enable_all
-			;;
-		esac
-		;;
-	*.go|cmd/*|internal/*)
-		case "$path" in
-		*/*.go)
-			case "$path" in
-			cmd/*|internal/*) enable_go_family ;;
-			*) enable_all ;;
-			esac
-			;;
-		*)
-			enable_go_family
-			;;
-		esac
+	*.go)
+		enable_go
+		deb=true
 		;;
 	*)
 		enable_all

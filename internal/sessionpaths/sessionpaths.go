@@ -45,9 +45,6 @@ const (
 	openedName          = "opened"
 	conversationName    = "conversation.json"
 
-	// sharePagesDirName holds rendered pages staged for the agent to publish.
-	// Distinct from thoughts/shared, which holds the documents themselves.
-	sharePagesDirName = "share"
 
 	scratchDirName = "scratch"
 )
@@ -160,12 +157,6 @@ func AgentNotice(root string) string {
 // AgentNoticeLock is the advisory lock every queue and take of AgentNotice holds.
 func AgentNoticeLock(root string) string {
 	return filepath.Join(Dir(root), agentNoticeLockName)
-}
-
-// SharePages stages the self-contained pages rendered from session documents,
-// each one waiting for the agent to hand it to somebody.
-func SharePages(root string) string {
-	return filepath.Join(Dir(root), sharePagesDirName)
 }
 
 // Scratch holds the agents' temporary files. Its contents belong to them.

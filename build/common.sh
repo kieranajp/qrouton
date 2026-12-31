@@ -44,14 +44,6 @@ build_gpui() (
 	install -m 755 "${CARGO_TARGET_DIR:-target}/$1/release/qrouton-gpui" "$2"
 )
 
-# The OFL obliges the bundled font's licence to travel with it.
-install_font_notices() {
-	mkdir -p "$1"
-	for notice in OFL.txt LICENSE-NerdFonts README.md; do
-		install -m 644 "$root/internal/desktop/frontend/src/tokens/nerd-font/$notice" "$1/$notice"
-	done
-}
-
 # install_gpui_notices DIR TARGET... writes what the crates and fonts in
 # qrouton-gpui oblige a package to carry.
 install_gpui_notices() (

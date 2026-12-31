@@ -19,7 +19,7 @@ for arch in amd64 arm64; do
 	mkdir "$work/$arch"
 	tar -xzf "$archive" -C "$work/$arch"
 	(cd "$work/$arch" && find . -type f | sort) > "$work/actual"
-	printf '%s\n' ./licenses/LICENSE-NerdFonts ./licenses/OFL.txt ./licenses/README.md ./qrouton > "$work/expected"
+	printf '%s\n' ./qrouton > "$work/expected"
 	diff -u "$work/expected" "$work/actual" || fail "unexpected contents in $archive"
 	binary="$work/$arch/qrouton"
 	[ -x "$binary" ] || fail "$arch binary is not executable"

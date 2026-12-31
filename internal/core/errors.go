@@ -121,7 +121,6 @@ var (
 	ErrNoOpenTextCommand  = Unavailable("workbench has no command to open a file in a text editor")
 	ErrNoCopyImageCommand = Unavailable("workbench has no command to copy an image to the clipboard with")
 	ErrNoCopyFileCommand  = Unavailable("workbench has no command to copy a file to the clipboard with")
-	ErrNoDirectoryPicker  = Unavailable("workbench has no directory picker to choose a sessions root with")
 )
 
 func noSuchWindow(id string) error {

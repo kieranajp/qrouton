@@ -30,7 +30,7 @@ depends=$(dpkg-deb --field "$package" Depends)
 printf '%s\n' "$depends" | grep -Eq '(^|, )git(,|$)' || fail 'git dependency is missing'
 printf '%s\n' "$depends" | grep -Eq '(^|, )ca-certificates(,|$)' || fail 'ca-certificates dependency is missing'
 programs=qrouton
-notices='OFL.txt LICENSE-NerdFonts README.md'
+notices=
 libraries=
 recommended='openssh-client gstreamer1.0-plugins-good gstreamer1.0-libav'
 if [ "${WITH_GPUI:-}" = 1 ]; then

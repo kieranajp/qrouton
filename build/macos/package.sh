@@ -69,8 +69,8 @@ for size in 16 32 128 256 512; do
 done
 iconutil -c icns "$iconset" -o "$contents/Resources/qrouton.icns"
 
-install_font_notices "$contents/Resources/licenses"
 if [ "${WITH_GPUI:-}" = 1 ]; then
+	mkdir -p "$contents/Resources/licenses"
 	install_gpui_notices "$contents/Resources/licenses" aarch64-apple-darwin x86_64-apple-darwin
 fi
 
