@@ -132,7 +132,7 @@ func TestAMisplacedSessionRaisesTheDialogAndLeavesTheFlagUnset(t *testing.T) {
 		t.Fatal("flag set before the user answered")
 	}
 	view := p.Report()
-	if len(view.Misplaced) != 1 || !view.Misplaced[0].Leaving || view.LeavingNote == "" {
+	if len(view.Misplaced) != 1 || !view.Misplaced[0].Leaving {
 		t.Fatalf("view = %+v", view)
 	}
 }

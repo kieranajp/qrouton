@@ -84,7 +84,7 @@ func (p *Placement) show(report placement.Report, manual bool) {
 	p.reg.SetPlacing(true)
 }
 
-// Report is what the dialog shows. Its notes are empty when they do not apply.
+// Report is what the dialog shows. Its note is empty when it does not apply.
 func (p *Placement) Report() *qroutonv1.PlacementView {
 	p.mu.Lock()
 	report := p.report
@@ -92,13 +92,9 @@ func (p *Placement) Report() *qroutonv1.PlacementView {
 	view := &qroutonv1.PlacementView{Misplaced: []*qroutonv1.PlacementRow{},
 		Skipped: placementItems(report.Skipped()), Pending: placementItems(report.PendingItems())}
 	for _, item := range report.Misplaced() {
-		leaving := item.From.ID != config.DefaultThoughtsID
 		view.Misplaced = append(view.Misplaced, &qroutonv1.PlacementRow{Slug: item.Slug, Name: item.Name,
 			State: string(item.State), Reason: string(item.Reason), Detail: item.Detail,
-			From: placementRoot(item.From), To: placementRoot(item.To), Leaving: leaving})
-		if leaving {
-			view.LeavingNote = placementLeavingNote
-		}
+			From: placementRoot(item.From), To: placementRoot(item.To), Leaving: item.From.ID != config.DefaultThoughtsID})
 	}
 	if p.relaunchPending() {
 		view.RelaunchNote = placementRelaunchNote
