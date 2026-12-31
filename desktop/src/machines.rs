@@ -15,8 +15,11 @@ use tokio::{
 };
 
 mod panel;
+mod restart;
 mod swap;
 pub(crate) use panel::{Press, Prompt, busy, failure, headline, question, said, told, well, yes};
+pub use restart::{Halt, Restart};
+use restart::{Restarted, Restarting};
 pub(crate) use swap::{Leave, Swapping};
 
 /// What a window needs to reach any machine.
@@ -27,7 +30,7 @@ pub struct Tools {
 }
 
 pub enum Order {
-    /// Sign in to a host, or open a window on this computer.
+    /// Sign in to a host, open a window on this computer, or restart its daemon first.
     Connect(Swap),
     /// Open the window that Ready waits with.
     Open,
@@ -40,27 +43,36 @@ pub enum Order {
 pub enum Step {
     Connecting,
     Asked(Question),
+    /// The daemon here is giving way to the installed build.
+    Restarting,
     /// Signed in. The window that is about to go has the last word.
     Ready,
     Opening,
     Opened,
     Failed(Down),
+    /// A restart that brought no new window.
+    Halted(Halt),
 }
 
 impl Step {
     pub(crate) fn busy(&self) -> bool {
-        matches!(self, Self::Connecting | Self::Ready | Self::Opening)
+        matches!(
+            self,
+            Self::Connecting | Self::Restarting | Self::Ready | Self::Opening
+        )
     }
 }
 
-/// One change of machine that the user asked for. Its number tells it from any other,
-/// even to the same machine.
+/// One change of window that the user asked for, to reach another machine or to finish
+/// an update. Its number tells it from any other, even to the same machine.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Swap {
     pub id: u64,
     pub machine: Machine,
     /// Settings asked for it, and shows how it goes.
     pub picked: bool,
+    /// The daemon here restarts before the new window opens.
+    pub restart: Option<Restart>,
 }
 
 /// How far a swap has come. It only opens a window. Nothing here touches the
@@ -127,6 +139,8 @@ pub(crate) fn desk() -> (Desk, Worker) {
 struct Current {
     attempt: Attempt,
     link: Option<Link>,
+    restarting: Option<Restarting>,
+    restarted: Option<Restarted>,
     launch: Option<Launch>,
 }
 
@@ -141,16 +155,30 @@ impl Current {
                 step: Step::Connecting,
             },
             link,
+            restarting: None,
+            restarted: None,
             launch: None,
         };
-        if current.link.is_none() {
-            current.open(tools);
+        match &current.attempt.swap.restart {
+            Some(restart) => match Restarting::start(&tools.launcher, restart) {
+                Ok(restarting) => {
+                    current.restarting = Some(restarting);
+                    current.attempt.step = Step::Restarting;
+                }
+                Err(halt) => current.attempt.step = Step::Halted(halt),
+            },
+            None if current.link.is_none() => current.open(tools),
+            None => (),
         }
         current
     }
 
     fn open(&mut self, tools: &Tools) {
-        match Launch::start(&tools.launcher, &self.attempt.swap.machine) {
+        let restarted = self.restarted.as_ref();
+        // This window's own qrouton may be the old one, which would bring its daemon back.
+        let program = restarted.and_then(|restarted| restarted.program.as_ref());
+        let launcher = program.unwrap_or(&tools.launcher);
+        match Launch::start(launcher, &self.attempt.swap.machine, restarted) {
             Ok(launch) => {
                 self.launch = Some(launch);
                 self.attempt.step = Step::Opening;
@@ -161,11 +189,27 @@ impl Current {
 
     fn fail(&mut self, down: Down) {
         (self.link, self.launch) = (None, None);
-        self.attempt.step = Step::Failed(down);
+        self.attempt.step = if self.attempt.swap.restart.is_some() {
+            Step::Halted(Halt::NoWindow(down.text))
+        } else {
+            Step::Failed(down)
+        };
     }
 
     /// Returns when the step may have changed. Dropping the future loses nothing.
-    async fn changed(&mut self) {
+    async fn changed(&mut self, tools: &Tools) {
+        if let Some(restarting) = &mut self.restarting {
+            let ended = restarting.ended().await;
+            self.restarting = None;
+            match ended {
+                Ok(restarted) => {
+                    self.restarted = Some(restarted);
+                    self.open(tools);
+                }
+                Err(halt) => self.attempt.step = Step::Halted(halt),
+            }
+            return;
+        }
         if let Some(launch) = &mut self.launch {
             let ended = launch.ended().await;
             self.launch = None;
@@ -193,9 +237,9 @@ impl Current {
     }
 }
 
-async fn changed(current: &mut Option<Current>) {
+async fn changed(current: &mut Option<Current>, tools: &Tools) {
     match current {
-        Some(current) => current.changed().await,
+        Some(current) => current.changed(tools).await,
         None => std::future::pending().await,
     }
 }
@@ -251,7 +295,7 @@ async fn attempts(
                     _ => (),
                 }
             }
-            () = changed(&mut current) => (),
+            () = changed(&mut current, tools) => (),
         }
         let attempt = current.as_ref().map(|current| current.attempt.clone());
         news.send_if_modified(|news| {
@@ -305,7 +349,11 @@ struct Launch {
 }
 
 impl Launch {
-    fn start(launcher: &Path, machine: &Machine) -> Result<Self, Down> {
+    fn start(
+        launcher: &Path,
+        machine: &Machine,
+        restarted: Option<&Restarted>,
+    ) -> Result<Self, Down> {
         if !trusted(launcher) {
             return Err(Down::said(Reason::Window, strings::BAD_LAUNCHER.into()));
         }
@@ -313,6 +361,12 @@ impl Launch {
         command.args(["--desktop", "gpui"]);
         if let Some(host) = machine.host() {
             command.arg(format!("--host={host}"));
+        }
+        if let Some(restarted) = restarted {
+            command.arg(format!("--session={}", restarted.session));
+            if let Some(notice) = &restarted.notice {
+                command.arg(format!("--notice={notice}"));
+            }
         }
         let mut child = command
             .stdin(Stdio::null())
@@ -352,4 +406,4 @@ impl Drop for Launch {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

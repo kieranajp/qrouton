@@ -14,10 +14,12 @@ import (
 	"testing"
 	"time"
 
+	v1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/config"
 	"github.com/kieranajp/qrouton/internal/launch"
 	"github.com/kieranajp/qrouton/internal/session"
 	"github.com/kieranajp/qrouton/internal/workbench"
+	"google.golang.org/grpc"
 )
 
 // upgrade is a host whose daemon runs 1.0.0 from a program that a test can
@@ -178,6 +180,24 @@ func TestRestartMovesABusyDaemonAndReopensItsSessions(t *testing.T) {
 		t.Fatalf("a refused restart left %s, %v, agent gone %v", found, ok, gone(before[1].pid))
 	}
 
+	conn := up.window(t, old)
+	rail := func(conn grpc.ClientConnInterface) (slugs []string) {
+		t.Helper()
+		snap, err := v1.NewEventServiceClient(conn).Snapshot(t.Context(), &v1.EventServiceSnapshotRequest{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range snap.GetChrome().GetSessions() {
+			slugs = append(slugs, row.GetSlug())
+		}
+		return slugs
+	}
+	eventually(t, "both sessions in the rail", func() bool { return len(rail(conn)) == 2 })
+	kept := rail(conn)
+	slices.Reverse(kept)
+	if _, err := v1.NewSessionServiceClient(conn).Reorder(t.Context(), &v1.SessionServiceReorderRequest{Slug: kept[0], TargetSlug: kept[1]}); err != nil {
+		t.Fatal(err)
+	}
 	report, out, err := up.restart(t, "--"+forceFlag)
 	if err != nil || report.Result != workbench.RestartDone || report.Build != "2.0.0" {
 		t.Fatalf("a forced restart = %+v, %v", report, err)
@@ -190,6 +210,8 @@ func TestRestartMovesABusyDaemonAndReopensItsSessions(t *testing.T) {
 		t.Fatalf("after the restart %s, %v is published and the old daemon answers %v", next, ok, workbench.Answered(old))
 	}
 	eventually(t, "the agents to come back", func() bool { return len(up.ran(t)) == 5 })
+	conn = up.window(t, next)
+	eventually(t, "the sessions in the order they were dragged to", func() bool { return slices.Equal(rail(conn), kept) })
 	for _, run := range up.since(t, before) {
 		if run.slug == "broken" || !strings.Contains(run.argv, "resume") || run.secret != secret {
 			t.Fatalf("%s came back with %q", run.slug, run.argv)
@@ -227,6 +249,27 @@ func TestRestartMovesABusyDaemonAndReopensItsSessions(t *testing.T) {
 			return err
 		}); err != nil {
 			t.Fatal(err)
+		}
+	}
+}
+
+// Catches a window sent back to the old install, which would replace the new daemon
+// with its own, because nothing said that the update went to another folder.
+func TestRestartNamesTheProgramThatTookOver(t *testing.T) {
+	up := newUpgrade(t)
+	up.start(t)
+	other := filepath.Join(t.TempDir(), appName)
+	if err := os.Link(up.bin, other); err != nil {
+		t.Fatal(err)
+	}
+	up.install(t, fmt.Sprintf("%s=2.0.0 exec %q \"$@\"", versionEnvVar, other))
+	want, err := filepath.EvalSymlinks(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, result := range []string{workbench.RestartDone, workbench.RestartNothing} {
+		if report, _, err := up.restart(t); err != nil || report.Result != result || report.Program != want {
+			t.Fatalf("restart = %+v, %v, not %s from %s", report, err, result, want)
 		}
 	}
 }
@@ -270,10 +313,14 @@ func TestRestartStopsNothingUnlessTheNewDaemonPublishes(t *testing.T) {
 	up.starts(t, socket, "later")
 }
 
-// Catches two restarts at once stopping the agents twice.
+// Catches two restarts at once stopping the agents twice, and the second one
+// answering while the first one's sessions still cannot be opened.
 func TestRestartsAtOnceHandOverOnce(t *testing.T) {
 	up := newUpgrade(t)
-	before := up.starts(t, up.start(t), "octopus")
+	before := up.starts(t, up.start(t), "broken", "octopus")
+	if err := os.Rename(filepath.Join(up.root, "broken", "qrouton.json"), filepath.Join(up.root, "broken", "gone")); err != nil {
+		t.Fatal(err)
+	}
 	up.installRelease(t, "2.0.0")
 	own, err := os.Executable()
 	if err != nil {
@@ -289,13 +336,16 @@ func TestRestartsAtOnceHandOverOnce(t *testing.T) {
 				t.Errorf("restart printed %q, %v", out, err)
 			}
 			results[i] = report.Result
+			if len(report.Unopened) != 1 {
+				t.Errorf("the restart that ended in %q waited for %q", report.Result, report.Unopened)
+			}
 		})
 	}
 	asking.Wait()
 	if got := strings.Join(results, " "); got != workbench.RestartDone+" "+workbench.RestartNothing && got != workbench.RestartNothing+" "+workbench.RestartDone {
 		t.Fatalf("two restarts at once = %s", got)
 	}
-	eventually(t, "the agent to come back", func() bool { return len(up.ran(t)) >= 2 })
+	eventually(t, "the agent to come back", func() bool { return len(up.ran(t)) >= 3 })
 	if runs := up.since(t, before); len(runs) != 1 || gone(runs[0].pid) {
 		t.Fatalf("the agent restarted %d times", len(runs))
 	}
@@ -349,8 +399,8 @@ func TestSessionsReopenOnlyInTheFolderTheyRanIn(t *testing.T) {
 	if err := workbench.SaveReopen(list); err != nil {
 		t.Fatal(err)
 	}
-	if unopened, known := awaitReopened(t.Context(), up.start(t)); !known || len(unopened) != 0 || len(up.ran(t)) != 0 || absent(up.reopenList()) {
-		t.Fatalf("another folder's list: unopened %q, %v, ran %v, list gone %v", unopened, known, up.ran(t), absent(up.reopenList()))
+	if status, known := awaitReopened(t.Context(), up.start(t)); !known || len(status.Unopened) != 0 || len(up.ran(t)) != 0 || absent(up.reopenList()) {
+		t.Fatalf("another folder's list: unopened %q, %v, ran %v, list gone %v", status.Unopened, known, up.ran(t), absent(up.reopenList()))
 	}
 	if _, err := up.run(possessStopName); err != nil {
 		t.Fatal(err)

@@ -192,12 +192,70 @@ fn paint(
 
 pub(crate) struct Selection {
     target: Target,
+    screen: Arc<Mutex<Screen>>,
     owner: Owner,
 }
 
 enum Owner {
     Local { click: Option<Point<Pixels>> },
-    Program(Arc<Mutex<Screen>>),
+    Program(MouseButton),
+}
+
+/// Whether a button coming up ends a press. A Mac calls the left button right while Ctrl is
+/// held, so pressing or letting go of Ctrl changes its name halfway.
+pub(crate) fn ends(held: MouseButton, up: MouseButton, mac: bool) -> bool {
+    let one_button = |button| matches!(button, MouseButton::Left | MouseButton::Right);
+    held == up || mac && one_button(held) && one_button(up)
+}
+
+/// Sends a press to the program in one terminal, and remembers the button until it comes up.
+#[derive(Clone)]
+struct Presses {
+    target: Target,
+    screen: Arc<Mutex<Screen>>,
+    writable: bool,
+    layout: Rc<Cell<Layout>>,
+    held: Rc<std::cell::RefCell<Option<Selection>>>,
+    reported: Rc<Cell<Option<(usize, usize)>>>,
+}
+
+impl Presses {
+    /// Whether the program asked for the mouse, even where this window cannot send it a press.
+    fn wanted(&self, modifiers: Modifiers) -> bool {
+        let screen = self.screen.lock().unwrap();
+        !modifiers.shift && screen.term.mode().intersects(TermMode::MOUSE_MODE)
+    }
+    fn reach_program(&self, modifiers: Modifiers) -> bool {
+        self.writable && self.wanted(modifiers) && self.screen.lock().unwrap().scrolled_back() == 0
+    }
+    fn send(&self, this: &mut Workbench, e: &gpui::MouseDownEvent, cx: &mut Context<Workbench>) {
+        let screen = self.screen.lock().unwrap();
+        let cell = self.layout.get().clamped(e.position, screen.size);
+        let report = Mouse::button(&screen, e.button, Gesture::Press, e.modifiers, cell);
+        drop(screen);
+        // A press the program never got must not be followed by a drag or release.
+        if report.is_some_and(|report| this.report(self.target.clone(), report, cx)) {
+            self.reported.set(Some(cell));
+            *self.held.borrow_mut() = Some(Selection {
+                target: self.target.clone(),
+                screen: self.screen.clone(),
+                owner: Owner::Program(e.button),
+            });
+        }
+    }
+    /// Gives a right or middle press to the program, along with the keyboard.
+    fn press(
+        &self,
+        this: &mut Workbench,
+        e: &gpui::MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Workbench>,
+    ) {
+        this.release_grids(None, e.position, e.modifiers, cx);
+        this.activate(self.target.clone(), window, cx);
+        cx.notify();
+        self.send(this, e, cx);
+    }
 }
 
 fn still(click: Option<Point<Pixels>>, position: Point<Pixels>) -> bool {
@@ -231,7 +289,7 @@ impl Grids {
                 }) {
                     if grid.read(cx).target != p.target {
                         grid.update(cx, |g, _| {
-                            g.selection.take();
+                            g.keep_selecting(&p.target);
                             g.wheel.take();
                             g.reported.take();
                             g.target.clone_from(&p.target);
@@ -268,8 +326,11 @@ impl Grids {
                 .is_some_and(|held| matches!(held.owner, Owner::Program(_)))
         })
     }
+    /// Ends the press that `up` belongs to, or any press when there is no button to name.
+    /// A button that ends a selection also shares its text.
     pub fn release(
         &self,
+        up: Option<MouseButton>,
         position: Point<Pixels>,
         modifiers: Modifiers,
         cx: &App,
@@ -277,18 +338,34 @@ impl Grids {
         let mut report = None;
         for grid in &self.0 {
             let grid = grid.read(cx);
-            if let Some(Selection {
+            let mut selection = grid.selection.borrow_mut();
+            let ended = selection.take_if(|held| {
+                let button = match held.owner {
+                    Owner::Local { .. } => MouseButton::Left,
+                    Owner::Program(button) => button,
+                };
+                up.is_none_or(|up| ends(button, up, cfg!(target_os = "macos")))
+            });
+            let Some(Selection {
                 target,
-                owner: Owner::Program(screen),
-            }) = grid.selection.take()
-            {
-                let screen = screen.lock().unwrap();
+                screen,
+                owner,
+            }) = ended
+            else {
+                continue;
+            };
+            let screen = screen.lock().unwrap();
+            if let Owner::Program(button) = owner {
                 let (col, row) = grid.layout.get().clamped(position, screen.size);
                 // The program only knows its live screen, which scrolling back moves down.
                 let cell = (col, row.saturating_sub(screen.scrolled_back()));
                 grid.reported.set(Some(cell));
-                report = Mouse::left(&screen, Gesture::Release, modifiers, cell)
+                report = Mouse::button(&screen, button, Gesture::Release, modifiers, cell)
                     .map(|report| (target, report));
+            } else if up.is_some()
+                && let Some(text) = screen.selected_text()
+            {
+                crate::platform::write_primary(text, cx);
             }
         }
         report
@@ -307,6 +384,25 @@ pub(crate) struct Grid {
     wheel: Rc<Cell<((u64, bool), f32)>>,
     reported: Rc<Cell<Option<(usize, usize)>>>,
     selection: Rc<std::cell::RefCell<Option<Selection>>>,
+}
+
+impl Grid {
+    /// The first press in a terminal can bring this window a new grant. A selection outlives that,
+    /// but a press the program holds does not, and nor does a click that would ask for control.
+    fn keep_selecting(&self, target: &Target) {
+        let mut selection = self.selection.borrow_mut();
+        match selection.as_mut() {
+            Some(Selection {
+                target: held,
+                owner: Owner::Local { click },
+                ..
+            }) => {
+                held.clone_from(target);
+                *click = None;
+            }
+            _ => *selection = None,
+        }
+    }
 }
 
 impl Render for Grid {
@@ -372,7 +468,6 @@ impl Grid {
         cx: &mut Context<Workbench>,
     ) -> impl IntoElement + use<> {
         let layout = self.layout.clone();
-        let down_state = self.selection.clone();
         let drag_state = self.selection.clone();
         let up_state = self.selection.clone();
         let scroll_state = self.selection.clone();
@@ -385,7 +480,6 @@ impl Grid {
         let epoch = workbench.view.epoch;
         let selection = workbench.view.selection;
         let target = pane.target.clone();
-        let menu_target = target.clone();
         let selecting_target = target.clone();
         let up_target = target.clone();
         let take = pane.ready() && !pane.writable();
@@ -397,7 +491,16 @@ impl Grid {
         let scroll_target = pane.target.clone();
         let wheel = self.wheel.clone();
         let writable = pane.writable();
-        let pressed_cell = self.reported.clone();
+        let left = Presses {
+            target: target.clone(),
+            screen: screen.clone(),
+            writable,
+            layout: layout.clone(),
+            held: self.selection.clone(),
+            reported: self.reported.clone(),
+        };
+        let right = left.clone();
+        let middle = left.clone();
         let moved_cell = self.reported.clone();
         let caret = self.caret.clone();
         div()
@@ -411,63 +514,69 @@ impl Grid {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, e: &gpui::MouseDownEvent, window, cx| {
-                    if !this.accepts_grid(epoch, selection, &target) {
+                    if !this.accepts_grid(epoch, selection, &left.target) {
                         return;
                     }
-                    this.release_grids(e.position, e.modifiers, cx);
-                    this.activate(target.clone(), window, cx);
+                    this.release_grids(None, e.position, e.modifiers, cx);
+                    this.activate(left.target.clone(), window, cx);
                     cx.notify();
-                    let mut current = screen.lock().unwrap();
-                    let program = writable
-                        && !e.modifiers.shift
-                        && current.scrolled_back() == 0
-                        && current.term.mode().intersects(TermMode::MOUSE_MODE);
-                    let owner = if program {
-                        current.term.selection = None;
-                        let cell = down.get().clamped(e.position, current.size);
-                        let report = Mouse::left(&current, Gesture::Press, e.modifiers, cell);
-                        drop(current);
-                        // A press the program never got must not be followed by a drag or release.
-                        if !report.is_some_and(|report| this.report(target.clone(), report, cx)) {
-                            return;
-                        }
-                        pressed_cell.set(Some(cell));
-                        Owner::Program(screen.clone())
-                    } else {
-                        let (col, row) = down.get().cell(e.position);
-                        current.select(col, row, e.click_count);
-                        Owner::Local {
+                    if left.reach_program(e.modifiers) {
+                        left.screen.lock().unwrap().term.selection = None;
+                        left.send(this, e, cx);
+                        return;
+                    }
+                    let (col, row) = down.get().cell(e.position);
+                    let mut current = left.screen.lock().unwrap();
+                    current.select(col, row, e.click_count);
+                    *left.held.borrow_mut() = Some(Selection {
+                        target: left.target.clone(),
+                        screen: left.screen.clone(),
+                        owner: Owner::Local {
                             click: (take && e.click_count == 1 && !e.modifiers.modified())
                                 .then_some(e.position),
-                        }
-                    };
-                    *down_state.borrow_mut() = Some(Selection {
-                        target: target.clone(),
-                        owner,
+                        },
                     });
                 }),
             )
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
+                cx.listener(move |this, e: &gpui::MouseDownEvent, window, cx| {
                     use crate::commands::{Address, Destination, Popup};
-                    if !this.accepts_grid(epoch, selection, &menu_target) {
+                    if !this.accepts_grid(epoch, selection, &right.target) {
                         return;
                     }
-                    let target = Destination::Terminal(menu_target.clone());
+                    if right.reach_program(e.modifiers) {
+                        right.press(this, e, window, cx);
+                        return;
+                    }
+                    let target = Destination::Terminal(right.target.clone());
                     this.menu_origin = None;
                     this.menu_scroll = Default::default();
                     this.popup = Some(Popup::Edit(e.position, Address::new(&this.view, target)));
                     cx.notify();
                 }),
             )
+            .on_mouse_down(
+                MouseButton::Middle,
+                cx.listener(move |this, e: &gpui::MouseDownEvent, window, cx| {
+                    if !this.accepts_grid(epoch, selection, &middle.target) {
+                        return;
+                    }
+                    if middle.reach_program(e.modifiers) {
+                        middle.press(this, e, window, cx);
+                    } else if !middle.wanted(e.modifiers) {
+                        this.paste_primary(&middle.target, window, cx);
+                    }
+                }),
+            )
             .on_mouse_move(cx.listener(move |this, e: &gpui::MouseMoveEvent, _, cx| {
                 this.release_missed(e, cx);
-                let gesture = match e.pressed_button {
-                    None if writable && !e.modifiers.shift => Gesture::Hover,
-                    Some(MouseButton::Left) => match &mut *drag_state.borrow_mut() {
+                let (button, gesture) = match e.pressed_button {
+                    None if writable && !e.modifiers.shift => (MouseButton::Left, Gesture::Hover),
+                    Some(pressed) => match &mut *drag_state.borrow_mut() {
                         Some(held) if held.target == selecting_target => match &mut held.owner {
-                            Owner::Program(_) => Gesture::Drag,
+                            Owner::Program(button) => (*button, Gesture::Drag),
+                            Owner::Local { .. } if pressed != MouseButton::Left => return,
                             Owner::Local { click } => {
                                 if !still(*click, e.position) {
                                     *click = None;
@@ -493,7 +602,7 @@ impl Grid {
                 if moved_cell.get() == Some(cell) {
                     return;
                 }
-                let report = Mouse::left(&current, gesture, e.modifiers, cell);
+                let report = Mouse::button(&current, button, gesture, e.modifiers, cell);
                 drop(current);
                 if report.is_some_and(|report| this.report(selecting_target.clone(), report, cx)) {
                     moved_cell.set(Some(cell));
@@ -507,6 +616,7 @@ impl Grid {
                         && let Some(Selection {
                             target: held,
                             owner: Owner::Local { click },
+                            ..
                         }) = &*up_state.borrow()
                         && *held == up_target
                         && still(*click, e.position)

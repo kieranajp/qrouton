@@ -150,7 +150,8 @@ build, with a copy for sessions in `~/.cache/qrouton/bin/` by default.
 Changes to the sessions root and thoughts folders also wait for an idle
 daemon. Closing the window alone won’t make a running agent idle.
 
-To move without finishing the work, run `qrouton possess restart --force`.
+To move without finishing the work, press **Restart to finish updating** above
+**New session**, or run `qrouton possess restart --force`.
 It checks and starts the new build first, and stops nothing if that fails.
 Then it stops the agents and reopens their sessions, waiting at the prompt.
 

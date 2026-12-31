@@ -3,6 +3,7 @@ use crate::{
     document::Op,
     link,
     machine::Machine,
+    machines::Halt,
     session::{self, ChoiceResult, Mode, Rpc, State, View},
     session_menu::{Operation, Request},
     settings::Settings,
@@ -461,6 +462,14 @@ fn audit() -> String {
     text
 }
 
+const CODE: &str = "# Retry rules\n\nThe worker sends each event again until it lands.\n\n\
+```go\n// Settle rounds once, at the end.\nfunc Settle(amount Money, tries int) (Money, error) {\n\tif tries > 24 {\n\t\treturn nil, errors.New(\"gave up\")\n\t}\n\n\treturn amount.RoundHalfEven(2), nil\n}\n```\n\n\
+The page asks for the same thing:\n\n\
+```ts\nexport interface Retry { id: string; tries: number }\n\nconst wait = async (retry: Retry): Promise<void> => {\n  await sleep(2 ** retry.tries * 1000); // doubles each time, and never waits longer than the merchant asked for\n};\n```\n\n\
+Then try it:\n\n\
+```sh\n# Send one event twice\nfor n in 1 2; do\n  curl -s \"$HOST/events\" --data @event.json | jq '.id'\ndone\n```\n\n\
+```wat-is-this\nif this is (code) { return \"plain\" } // 42\n```\n";
+
 const TODO_PATH: &str = "thoughts/shared/todos/T1-2026-12-24-webhook-retries.md";
 const AUDIT_PATH: &str = "thoughts/shared/audits/A1-2026-12-24-webhook-retries.md";
 const SPEC_PATH: &str = "thoughts/shared/specs/S4-2026-12-18-one-workbench-several-clients.md";
@@ -489,6 +498,54 @@ fn spec_question() {
     window(
         "spec-question",
         || reading("SPEC", "S4", SPEC_PATH, SPEC),
+        |this, window, cx| review(this, Op::At(1), window, cx),
+    );
+}
+
+/// Code in a page, in a spec's decision and in an open research section.
+#[test]
+#[ignore]
+fn code_blocks() {
+    let sizes = [(1440., 1100., 100), (640., 1100., 100), (640., 1100., 150)];
+    let page = || reading("", "", "docs/retries.md", CODE);
+    draw("code", &sizes, None, page, |_, _, _| ());
+    let pointed = || {
+        let mut view = page();
+        let doc = Arc::make_mut(view.documents.get_mut("page").unwrap());
+        (doc.line, doc.to) = (7, 8);
+        view
+    };
+    draw("code-pointed", &sizes[..1], None, pointed, |_, _, _| ());
+    for (name, text) in [("code-found", "return"), ("code-fence-found", "wat")] {
+        draw(name, &sizes[..1], None, page, |this, window, cx| {
+            this.run(Intent::Find("page".into()), window, cx);
+            this.paste_text(&this.address(), text, cx);
+        });
+    }
+    draw("code-selected", &sizes[..1], None, page, |this, _, cx| {
+        this.reader
+            .update(cx, |pane, cx| pane.change(cx, |ws| ws.select_all("page")));
+    });
+    let block = CODE.split("\n\n").skip(2).take(2).collect::<Vec<_>>();
+    let spec = SPEC.replace(
+        "Watching costs",
+        &format!("{}\n\nWatching costs", block.join("\n\n")),
+    );
+    draw(
+        "code-spec",
+        &sizes[..2],
+        None,
+        || reading("SPEC", "S4", SPEC_PATH, &spec),
+        |this, window, cx| review(this, Op::At(2), window, cx),
+    );
+    let research = RESEARCH
+        .replace("same key.", &format!("same key.\n\n{}", block.join("\n\n")))
+        .replace("In `webhooks/send.go`.", &block.join("\n\n"));
+    draw(
+        "code-research",
+        &sizes[..2],
+        None,
+        || reading("RESEARCH", "R1", "retries.md", &research),
         |this, window, cx| review(this, Op::At(1), window, cx),
     );
 }
@@ -548,6 +605,45 @@ fn failed_todo() {
         || reading("TODO", "T1", TODO_PATH, TODO),
         |this, window, cx| review(this, Op::Pick("done".into()), window, cx),
     );
+}
+
+/// A list whose rows name pull requests in each state, and one that nobody has reported.
+fn todo_pulls(finished: bool) -> View {
+    let mut text = TODO
+        .replace("signing change\n", "signing change\n  - Where: harbour/provider-sdk#140\n")
+        .replace("retry change\n", "retry change\n  - Where: harbour/webhooks#61\n")
+        .replace("Watch the error rate\n", "Watch the error rate\n- [ ] Merge the alert\n  - Where: https://github.com/harbour/infra/pull/77\n- [ ] Merge the runbook harbour/handbook#9\n");
+    if finished {
+        text = text
+            .replace("- [ ]", "- [x]")
+            .replace("[x] Merge the alert", "[-] Merge the alert");
+    }
+    let mut view = reading("TODO", "T1", TODO_PATH, &text);
+    let mut items = vec![
+        pull("provider-sdk", 140, "Sign every retry", "merged", ""),
+        pull("webhooks", 61, "Back off between retries", "open", ""),
+        pull("infra", 77, "Alert when a webhook gives up", "draft", ""),
+    ];
+    for pull in &mut items {
+        pull.repo = format!("harbour/{}", pull.repo);
+    }
+    view.chrome.pull_requests = Some(v1::PullRequestList {
+        items,
+        ..Default::default()
+    });
+    view
+}
+
+#[test]
+#[ignore]
+fn todos_with_pull_requests() {
+    window("todo-pulls", || todo_pulls(false), |_, _, _| ());
+    window(
+        "todo-pull-open",
+        || todo_pulls(false),
+        |this, window, cx| review(this, Op::At(4), window, cx),
+    );
+    window("todo-finished", || todo_pulls(true), |_, _, _| ());
 }
 
 /// Types into the note on screen, without leaving it.
@@ -1181,6 +1277,13 @@ fn overview() {
         view
     };
     window("overview-states", states, |_, _, _| ());
+    let three = || {
+        let mut view = states();
+        let pulls = view.chrome.pull_requests.as_mut().unwrap();
+        pulls.items.truncate(3);
+        view
+    };
+    window("overview-pulls", three, |_, _, _| ());
     draw(
         "overview-narrow",
         &[(386., 1100., 100)],
@@ -1310,13 +1413,13 @@ fn clean_up() {
         view
     };
     let many = || (1..=12).map(|n| format!("ledger-service-{n}")).collect();
-    let ask = |repos: Vec<String>| {
+    let ask = |check: Result<Vec<String>, String>| {
         move |this: &mut Workbench, _: &mut Window, cx: &mut Context<Workbench>| {
             this.confirm_action(
                 Decision::Session(Request {
                     slug: "webhook-retries".into(),
                     operation: Operation::Clean,
-                    check: Some(Ok(repos.clone())),
+                    check: Some(check.clone()),
                 }),
                 cx,
             )
@@ -1325,9 +1428,10 @@ fn clean_up() {
     window(
         "clean-up",
         view,
-        ask(vec!["webhooks".into(), "provider-sdk".into()]),
+        ask(Ok(vec!["webhooks".into(), "provider-sdk".into()])),
     );
-    window("clean-up-many", view, ask(many()));
+    window("clean-up-many", view, ask(Ok(many())));
+    window("clean-up-failed", view, ask(Err("offline".into())));
     let wheel = Pointer {
         x: 720.,
         y: 460.,
@@ -1341,7 +1445,7 @@ fn clean_up() {
         &SIZES[1..2],
         Some(wheel),
         view,
-        ask(many()),
+        ask(Ok(many())),
     );
 }
 
@@ -1736,6 +1840,97 @@ fn updates() {
     }
 }
 
+/// The key that finishes an update, its panel in each state, and the card that follows.
+#[test]
+#[ignore]
+fn restarts() {
+    let view = |problem: &'static str| {
+        move || {
+            let mut view = overview_view();
+            view.update = v1::UpdateState {
+                running: "1.7.0".into(),
+                installed: "1.8.0".into(),
+                problem: problem.into(),
+                ..Default::default()
+            };
+            let names = [
+                "Currency rounding audit",
+                "Upgrade Postgres",
+                "Rotate staging keys",
+            ];
+            for name in names {
+                let row = session(name, &["ledger"], "", ("idle", 0), 60, (0, 0));
+                view.chrome.sessions.push(row);
+            }
+            view
+        }
+    };
+    let held = |index: usize, agents, working, state: &str, shells, commands: &[&str]| {
+        v1::RunningSession {
+            slug: view("")().chrome.sessions[index].slug.clone(),
+            agents,
+            working,
+            state: state.into(),
+            shells,
+            commands: commands.iter().map(|&name| name.into()).collect(),
+        }
+    };
+    let last = view("")().chrome.sessions.len();
+    let several = vec![
+        held(0, 2, 2, "waiting_agents", 1, &["go test"]),
+        held(1, 1, 1, "working", 0, &[]),
+        held(2, 1, 1, "working", 0, &[]),
+        held(3, 1, 0, "needs_you", 0, &["npm run dev"]),
+        held(4, 1, 0, "needs_you", 0, &[]),
+    ];
+    let mut many = several.clone();
+    many.extend([
+        held(last - 3, 1, 0, "your_turn", 0, &[]),
+        held(last - 1, 1, 0, "idle", 0, &[]),
+        held(last - 2, 0, 0, "", 1, &[]),
+    ]);
+    let sizes = [SIZES[1], SIZES[3], SIZES[4], SIZES[5]];
+    draw("restart-key", &sizes, None, view(""), |_, _, _| ());
+    for (name, running) in [
+        ("several", several.clone()),
+        ("many", many),
+        ("waiting", vec![held(3, 1, 0, "needs_you", 0, &[])]),
+        ("shell", vec![held(last - 2, 0, 0, "", 1, &[])]),
+        ("nothing", Vec::new()),
+    ] {
+        let name = format!("restart-panel-{name}");
+        draw(&name, &sizes, None, view(""), |w, window, cx| {
+            w.run(Intent::Restart, window, cx);
+            w.found_running(w.offer.round, Some(running.clone()));
+        });
+    }
+    let reason = "qrouton 1.8.0: exec format error";
+    draw(
+        "restart-unfit",
+        &sizes,
+        None,
+        view(reason),
+        |w, window, cx| w.run(Intent::Restart, window, cx),
+    );
+    let refused = "systemd runs this daemon, which cannot restart with work running yet; finish the work, then run qrouton possess";
+    for (name, halt) in [
+        ("refused", Halt::Refused(refused.into())),
+        (
+            "unknown",
+            Halt::Unknown("workbench unreachable: EOF".into()),
+        ),
+    ] {
+        let name = format!("restart-{name}");
+        draw(&name, &sizes, None, view(""), |w, window, cx| {
+            w.found_running(w.offer.round, Some(Vec::new()));
+            w.halted(0, halt.clone(), window, cx)
+        });
+    }
+    draw("restart-card", &sizes, None, view(""), |w, window, cx| {
+        w.restart(window, cx)
+    });
+}
+
 #[test]
 #[ignore]
 fn machines() {
@@ -1775,6 +1970,7 @@ fn machines() {
                         id: 1,
                         machine: Machine::away("forge"),
                         picked: true,
+                        restart: None,
                     };
                     let step = step.clone();
                     settings.sample_machines(&["forge", "studio"], Some(Attempt { swap, step }));

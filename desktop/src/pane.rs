@@ -102,7 +102,12 @@ impl Controls {
         let stamp = self.stamp.clone();
         let editor = self.editor.filter(|_| intent.edits());
         let sink = self.sink.clone();
+        // The first click of two can move another to-do's box under the second.
+        let once = matches!(intent, Intent::Review(_, _, Op::Tick(..)));
         control.on_pane().on_activate(move |event, window, cx| {
+            if once && event.click_count() > 1 {
+                return;
+            }
             let press = Event::Press {
                 stamp: stamp.clone(),
                 editor,

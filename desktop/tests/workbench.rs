@@ -701,6 +701,7 @@ async fn remote_window_swaps_there_and_back() {
             id: 1,
             machine: next,
             picked: false,
+            restart: None,
         };
         assert!(desk.orders.send(Order::Connect(swap)).is_ok());
         loop {
@@ -2294,6 +2295,93 @@ fn dragging_a_session_asks_the_daemon_to_move_it(cx: &mut gpui::TestAppContext) 
     rt.block_on(other.shutdown());
 }
 
+// Catches files that appear after a failed check being deleted, and a check that keeps failing
+// leaving the session stuck.
+#[gpui::test]
+fn clean_up_after_a_failed_check_spares_files_it_then_finds(cx: &mut gpui::TestAppContext) {
+    use gpui::{Modifiers, MouseButton};
+    use qrouton_gpui::{strings, window::Workbench};
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let path = PathBuf::from(env::var_os("QROUTON_GPUI_CLEANUP").unwrap());
+    let sessions = path.parent().unwrap().canonicalize().unwrap();
+    let checkout = sessions.join("harbour/src/api");
+    let index = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&checkout)
+        .args(["rev-parse", "--path-format=absolute", "--git-path", "index"])
+        .output()
+        .unwrap();
+    let index = PathBuf::from(String::from_utf8(index.stdout).unwrap().trim());
+    assert!(index.starts_with(&sessions), "{index:?}");
+    let sound = std::fs::read(&index).unwrap();
+
+    let _guard = rt.enter();
+    let (commands, updates, task) = channels(path.into(), Mode::Normal);
+    let worker = rt.spawn(task);
+    let (_root, cx) =
+        cx.add_window_view(|window, cx| Workbench::new(commands, updates, window, cx));
+    cx.simulate_accessibility_activation();
+    let until = |cx: &mut gpui::VisualTestContext,
+                 what: &str,
+                 ready: &dyn Fn(&mut gpui::VisualTestContext) -> bool| {
+        let start = std::time::Instant::now();
+        loop {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            if ready(cx) {
+                return;
+            }
+            assert!(start.elapsed() < Duration::from_secs(8), "no {what}");
+            rt.block_on(async { tokio::time::sleep(Duration::from_millis(5)).await });
+        }
+    };
+    let says = |cx: &mut gpui::VisualTestContext, text: &str| {
+        cx.update(|window, _| window.debug_a11y_tree_json().unwrap())
+            .contains(text)
+    };
+    let fail_the_check = |cx: &mut gpui::VisualTestContext| {
+        std::fs::write(&index, "not an index").unwrap();
+        until(cx, "session", &|cx| {
+            cx.debug_bounds("session-harbour").is_some()
+        });
+        let row = cx.debug_bounds("session-harbour").unwrap().center();
+        cx.simulate_mouse_down(row, MouseButton::Right, Modifiers::default());
+        cx.simulate_mouse_up(row, MouseButton::Right, Modifiers::default());
+        until(cx, "menu", &|cx| {
+            cx.debug_bounds("session-Clean up…").is_some()
+        });
+        let clean = cx.debug_bounds("session-Clean up…").unwrap().center();
+        cx.simulate_click(clean, Modifiers::default());
+        until(cx, "warning", &|cx| says(cx, strings::CHANGES_UNKNOWN));
+    };
+    let press = |cx: &mut gpui::VisualTestContext| {
+        let clean = cx.debug_bounds("apply-session").unwrap().center();
+        cx.simulate_click(clean, Modifiers::default());
+    };
+
+    fail_the_check(cx);
+    std::fs::write(&index, &sound).unwrap();
+    let pending = checkout.join("pending");
+    std::fs::write(&pending, "local").unwrap();
+    press(cx);
+    until(cx, "refusal", &|cx| {
+        says(
+            cx,
+            "harbour/api has uncommitted changes, so nothing was deleted.",
+        )
+    });
+    assert_eq!(std::fs::read_to_string(&pending).unwrap(), "local");
+
+    fail_the_check(cx);
+    press(cx);
+    until(cx, "deletion", &|_| !sessions.join("harbour").exists());
+    assert!(sessions.join("orchard").exists());
+    worker.abort();
+}
+
 // Catches a report whose text changes on its way here, and a cancel that never reaches the daemon.
 #[gpui::test]
 fn a_queued_bug_report_can_be_read_and_cancelled(cx: &mut gpui::TestAppContext) {
@@ -3064,4 +3152,35 @@ async fn a_release_reaches_a_connected_window_and_one_that_reconnects() {
     let mut late = Session::default();
     let _late = late.connect(&socket).await.unwrap();
     assert_eq!(late.view.update.release, Some(release));
+}
+
+// Catches a window that forgets the session it was opened for or what it had to say, one
+// that stays shut over a session that has gone, and a panel with nothing to list.
+#[tokio::test]
+async fn a_window_opens_on_its_session_and_an_unknown_one_opens_the_dashboard() {
+    use qrouton_rpc::v1::update_service_client::UpdateServiceClient;
+    for (slug, shown) in [("harbour", "harbour"), ("missing", "")] {
+        let socket = PathBuf::from(env::var_os("QROUTON_GPUI_SESSION").unwrap());
+        let endpoint = Endpoint::launched(socket, Some("not reopened".into())).unwrap();
+        let (_commands, mut views, task) =
+            channels(endpoint.opening_on(Some(slug.into())), Mode::Normal);
+        let worker = tokio::spawn(task);
+        let first = timeout(
+            Duration::from_secs(20),
+            views.wait_for(|v| !matches!(v.status, State::Connecting)),
+        );
+        let view = first.await.unwrap().unwrap().as_ref().clone();
+        assert!(matches!(view.status, State::Connected), "{:?}", view.status);
+        assert_eq!(view.chrome.slug, shown);
+        assert_eq!(view.notice.as_deref(), Some("not reopened"));
+        let rpc = view.rpc.unwrap();
+        let running = UpdateServiceClient::new(rpc.channel.clone())
+            .running(rpc.identity.request(v1::UpdateServiceRunningRequest {}))
+            .await
+            .unwrap()
+            .into_inner();
+        let session = &running.sessions[0];
+        assert_eq!((session.slug.as_str(), session.agents), ("harbour", 1));
+        worker.abort();
+    }
 }

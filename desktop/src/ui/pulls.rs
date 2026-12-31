@@ -1,5 +1,5 @@
 use super::age;
-use crate::{commands::Intent, theme::*};
+use crate::{artifacts::PullRef, commands::Intent, theme::*};
 use gpui::{Div, FontWeight, SharedString, div, prelude::*, rgb};
 use qrouton_rpc::v1::GitHubPullRequest as Pull;
 use std::time::SystemTime;
@@ -22,12 +22,16 @@ pub(crate) enum PullState {
 
 impl PullState {
     pub(crate) fn of(pr: &Pull) -> Self {
-        match pr.state.as_str() {
+        Self::known(pr).unwrap_or(Self::Open)
+    }
+    pub(crate) fn known(pr: &Pull) -> Option<Self> {
+        Some(match pr.state.as_str() {
+            "open" => Self::Open,
             "draft" => Self::Draft,
             "merged" => Self::Merged,
             "closed" => Self::Closed,
-            _ => Self::Open,
-        }
+            _ => return None,
+        })
     }
     pub(crate) fn live(self) -> bool {
         matches!(self, Self::Open | Self::Draft)
@@ -89,9 +93,49 @@ pub(crate) fn pull_label(pr: &Pull) -> SharedString {
 
 /// Opens the pull request's page, if it has one on GitHub.
 pub(crate) fn pull_page(pr: &Pull) -> Option<Intent> {
-    pr.url
-        .starts_with("https://github.com/")
-        .then(|| Intent::PullRequest(pr.url.clone()))
+    page(&pr.url)
+}
+
+fn page(url: &str) -> Option<Intent> {
+    url.starts_with("https://github.com/")
+        .then(|| Intent::PullRequest(url.to_owned()))
+}
+
+/// A pull request that a to-do names, with its state if GitHub has given one.
+#[derive(Clone)]
+pub struct Reference {
+    pub(crate) pull: PullRef,
+    pub(crate) state: Option<PullState>,
+    /// The to-do is settled, so its reference is quiet whatever the state.
+    pub(crate) settled: bool,
+}
+
+impl Reference {
+    /// Everything the reference says, whether or not its colour can be seen.
+    pub(crate) fn label(&self) -> String {
+        let name = format!("{}#{}", self.pull.repo, self.pull.number);
+        match self.state {
+            Some(state) => format!("{name} · {}", state.look().2),
+            None => name,
+        }
+    }
+    pub(crate) fn page(&self) -> Option<Intent> {
+        let PullRef { repo, number } = &self.pull;
+        page(&format!("https://github.com/{repo}/pull/{number}"))
+    }
+    /// The short name in the colour of the state.
+    pub(crate) fn caption(&self) -> Div {
+        let name = self.pull.repo.rsplit('/').next().unwrap_or_default();
+        let colour = match self.state {
+            Some(state) if !self.settled => state.look().1,
+            _ => QUIET,
+        };
+        LABEL
+            .apply(mono(div()))
+            .truncate()
+            .text_color(rgb(colour))
+            .child(format!("{name}#{}", self.pull.number))
+    }
 }
 
 /// One pull request on one line. The Dashboard gives `light`, from 0 to 1, and its row has

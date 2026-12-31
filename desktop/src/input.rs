@@ -1,6 +1,6 @@
 use crate::terminal::{Screen, Target};
 use alacritty_terminal::term::TermMode;
-use gpui::{Keystroke, Modifiers};
+use gpui::{Keystroke, Modifiers, MouseButton};
 
 #[derive(Default)]
 pub struct Composition {
@@ -139,8 +139,9 @@ impl Mouse {
         })
     }
 
-    pub(crate) fn left(
+    pub(crate) fn button(
         screen: &Screen,
+        button: MouseButton,
         gesture: Gesture,
         modifiers: Modifiers,
         cell: (usize, usize),
@@ -148,27 +149,34 @@ impl Mouse {
         Some(Self {
             epoch: screen.mouse_epoch,
             motion: matches!(gesture, Gesture::Drag | Gesture::Hover),
-            data: encode_left(*screen.term.mode(), gesture, modifiers, cell)?,
+            data: encode_button(*screen.term.mode(), button, gesture, modifiers, cell)?,
         })
     }
 }
 
-fn encode_left(
+fn encode_button(
     mode: TermMode,
+    button: MouseButton,
     gesture: Gesture,
     modifiers: Modifiers,
     cell: (usize, usize),
 ) -> Option<Vec<u8>> {
-    let (wanted, button) = match gesture {
-        Gesture::Press | Gesture::Release => (TermMode::MOUSE_MODE, 0),
-        Gesture::Drag => (TermMode::MOUSE_DRAG | TermMode::MOUSE_MOTION, 32),
+    let button = match button {
+        MouseButton::Left => 0,
+        MouseButton::Middle => 1,
+        MouseButton::Right => 2,
+        MouseButton::Navigate(_) => return None,
+    };
+    let (wanted, code) = match gesture {
+        Gesture::Press | Gesture::Release => (TermMode::MOUSE_MODE, button),
+        Gesture::Drag => (TermMode::MOUSE_DRAG | TermMode::MOUSE_MOTION, 32 + button),
         Gesture::Hover => (TermMode::MOUSE_MOTION, 35),
     };
     let held = 4 * u8::from(modifiers.shift)
         + 8 * u8::from(modifiers.alt)
         + 16 * u8::from(modifiers.control);
     mode.intersects(wanted)
-        .then(|| report(mode, button + held, gesture == Gesture::Release, cell))?
+        .then(|| report(mode, code + held, gesture == Gesture::Release, cell))?
 }
 
 fn encode_wheel(mode: TermMode, steps: i32, cell: (usize, usize)) -> Option<Vec<u8>> {
@@ -254,6 +262,7 @@ mod tests {
     #[test]
     fn mouse_reports_match_each_encoding_and_only_a_release_clamps_to_its_limit() {
         use Gesture::*;
+        use MouseButton::Left;
         let click = TermMode::MOUSE_REPORT_CLICK;
         let drag = TermMode::MOUSE_DRAG;
         let any = TermMode::MOUSE_MOTION;
@@ -294,7 +303,7 @@ mod tests {
             (any | utf8, Hover, none, (0, 0), b"\x1b[MC!!"),
             (click | utf8, Release, alt, (2015, 0), b"\x1b[M+\xdf\xbf!"),
         ] {
-            let bytes = encode_left(mode, gesture, modifiers, cell).unwrap();
+            let bytes = encode_button(mode, Left, gesture, modifiers, cell).unwrap();
             assert_eq!(
                 bytes,
                 expected,
@@ -315,8 +324,47 @@ mod tests {
             (click | utf8, Press, (0, 2015)),
             (any | utf8, Hover, (2015, 0)),
         ] {
-            assert!(encode_left(mode, gesture, none, cell).is_none());
+            assert!(encode_button(mode, Left, gesture, none, cell).is_none());
         }
+    }
+
+    // Catches a right-click read as a left one.
+    #[test]
+    fn mouse_reports_name_the_button_in_each_encoding() {
+        use Gesture::*;
+        use MouseButton::{Middle, Right};
+        let all = TermMode::MOUSE_MOTION;
+        let held = Modifiers {
+            shift: true,
+            alt: true,
+            control: true,
+            ..Default::default()
+        };
+        let none = Modifiers::default();
+        for (button, gesture, modifiers, sgr, older) in [
+            (Middle, Press, none, "\x1b[<1;3;4M", "\x1b[M!#$"),
+            (Middle, Drag, none, "\x1b[<33;3;4M", "\x1b[MA#$"),
+            (Middle, Release, none, "\x1b[<1;3;4m", "\x1b[M##$"),
+            (Right, Press, none, "\x1b[<2;3;4M", "\x1b[M\"#$"),
+            (Right, Drag, none, "\x1b[<34;3;4M", "\x1b[MB#$"),
+            (Right, Release, none, "\x1b[<2;3;4m", "\x1b[M##$"),
+            (Right, Press, held, "\x1b[<30;3;4M", "\x1b[M>#$"),
+            (Right, Release, held, "\x1b[<30;3;4m", "\x1b[M?#$"),
+        ] {
+            for (mode, expected) in [
+                (TermMode::SGR_MOUSE, sgr),
+                (TermMode::empty(), older),
+                (TermMode::UTF8_MOUSE, older),
+            ] {
+                let bytes = encode_button(all | mode, button, gesture, modifiers, (2, 3)).unwrap();
+                assert_eq!(
+                    bytes.escape_ascii().to_string(),
+                    expected.as_bytes().escape_ascii().to_string()
+                );
+            }
+        }
+        let click = TermMode::MOUSE_REPORT_CLICK;
+        assert!(encode_button(click, Right, Drag, none, (2, 3)).is_none());
     }
 
     #[test]

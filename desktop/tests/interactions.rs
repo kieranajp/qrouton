@@ -8,7 +8,10 @@ use qrouton_gpui::{
     terminal::{Size, Terminal},
     window::Workbench,
 };
-use qrouton_rpc::v1::{AgentNode, ChromeFields, Document, RepoStat, SessionRow, Tab};
+use qrouton_rpc::v1::{
+    AgentNode, ChromeFields, Document, GitHubPullRequest, PullRequestList, RepoStat, SessionRow,
+    Tab,
+};
 use std::{path::PathBuf, sync::Arc};
 use tokio::sync::watch;
 
@@ -3315,6 +3318,75 @@ fn unchanged_tasks_disable_send_and_a_failed_choice_keeps_the_saved_progress(
     accessible(&tree(cx), "Button", "Save again");
 }
 
+// Catches the box acting as the row, or losing the keyboard.
+#[gpui::test]
+fn space_on_a_todo_checkbox_ticks_it_without_opening_it(cx: &mut TestAppContext) {
+    let (_root, sender, cx) = review_spec(cx, "");
+    let list = "# Tasks\n- [ ] Open\n- [ ] Closed\n- [-] Skipped\n";
+    show_structured(&sender, cx, "TODO", list);
+    cx.simulate_keystrokes("f6");
+    tab_to(cx, "Closed");
+    let role = |cx: &mut VisualTestContext| {
+        let t = tree(cx);
+        t["nodes"][t["gpui_focus"].as_str().unwrap()]["aria"]["role"].clone()
+    };
+    assert_eq!(role(cx), "CheckBox");
+    let first = tree(cx);
+    assert_eq!(accessible(&first, "CheckBox", "Closed")["toggled"], "False");
+    let skipped = accessible(&first, "CheckBox", "Skipped");
+    assert_eq!(skipped["description"], "Not needed");
+    press(cx, "space");
+    cx.run_until_parked();
+    let ticked = tree(cx);
+    assert_eq!(accessible(&ticked, "Button", "Open")["selected"], true);
+    let row = accessible(&ticked, "Button", "Closed");
+    assert_eq!(row["selected"], false);
+    assert_eq!(row["description"], "Not saved");
+    assert_eq!(
+        (focused(cx).as_str(), role(cx)),
+        ("Closed", "CheckBox".into())
+    );
+    let target = cx.debug_bounds("tick-2").unwrap().size;
+    assert!(target.width >= gpui::px(24.) && target.height >= gpui::px(24.));
+}
+
+// Catches a state made up for a pull request that GitHub has not described.
+#[gpui::test]
+fn an_unknown_pull_request_claims_no_state(cx: &mut TestAppContext) {
+    let (_root, sender, cx) = review_spec(cx, "");
+    let list = "- [ ] Mine\n- [ ] Known\n  - Where: Acme/web#12\n- [ ] Unknown\n  - Where: acme/web#13\n- [ ] Blank\n  - Where: acme/web#14\n";
+    show_structured(&sender, cx, "TODO", list);
+    let says = |cx: &mut VisualTestContext, title: &str| {
+        accessible(&tree(cx), "Button", title)["description"].clone()
+    };
+    assert_eq!(says(cx, "Known"), "Acme/web#12");
+    let known = |state: &str, number| GitHubPullRequest {
+        repo: "acme/web".into(),
+        number,
+        state: state.into(),
+        ..Default::default()
+    };
+    sender.send_modify(|v| {
+        v.chrome.pull_requests = Some(PullRequestList {
+            items: vec![known("merged", 12), known("", 14)],
+            ..Default::default()
+        });
+    });
+    cx.run_until_parked();
+    assert_eq!(says(cx, "Known"), "Acme/web#12 · Merged");
+    assert_eq!(says(cx, "Unknown"), "acme/web#13");
+    assert_eq!(says(cx, "Blank"), "acme/web#14");
+    // The open item's reference is a key of its own.
+    click(cx, "review-line-3");
+    assert!(says(cx, "Unknown").is_null());
+    accessible(&tree(cx), "Button", "acme/web#13");
+    click(cx, "task-pull");
+    assert_eq!(
+        cx.opened_url().unwrap(),
+        "https://github.com/acme/web/pull/13"
+    );
+}
+
 const LIST: &str = "# Tasks\n- [ ] Mine\n- [ ] Theirs\n";
 
 /// Opens a to-do list with a note open on its first item, beside a terminal that takes keys.
@@ -3486,6 +3558,8 @@ fn two_failed_items_each_keep_their_own_way_to_save(cx: &mut TestAppContext) {
     cx.run_until_parked();
     cx.simulate_keystrokes("f6");
     tab_to(cx, "Two");
+    // Past the box, which has the same name.
+    cx.simulate_keystrokes("tab");
     press(cx, "space");
     tree(cx);
     click(cx, "done");
@@ -4423,6 +4497,53 @@ fn overview_and_dashboard_describe_a_pull_request_alike(cx: &mut TestAppContext)
                 words,
                 "{slug:?} at {width}"
             );
+        }
+    }
+}
+
+/// Catches the heading repeating beside each pull request, or missing.
+#[gpui::test]
+fn overview_puts_its_pull_requests_under_one_heading(cx: &mut TestAppContext) {
+    use qrouton_rpc::v1::{GitHubPullRequest, PullRequestList};
+    let (_, sender, cx) = setup(cx);
+    show_overview(&sender, cx);
+    let rows = ["pr-harbour/web-1", "pr-harbour/web-2", "pr-harbour/web-3"];
+    for (count, heading) in [
+        (0, None),
+        (1, Some("tier-Pull request")),
+        (3, Some("tier-Pull requests")),
+    ] {
+        sender.send_modify(|v| {
+            v.chrome.pull_requests = Some(PullRequestList {
+                items: (1..=count)
+                    .map(|number| GitHubPullRequest {
+                        repo: "harbour/web".into(),
+                        number,
+                        title: "Fix totals".into(),
+                        ..Default::default()
+                    })
+                    .collect(),
+                ..Default::default()
+            })
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        for name in ["tier-Pull request", "tier-Pull requests"] {
+            let shown = cx.debug_bounds(name).is_some();
+            assert_eq!(shown, heading == Some(name), "{name} with {count}");
+        }
+        let rows: Vec<_> = rows[..count as usize]
+            .iter()
+            .map(|id| cx.debug_bounds(id).unwrap())
+            .collect();
+        // A repeated heading would report the place of its last copy.
+        if let Some(heading) = heading.map(|name| cx.debug_bounds(name).unwrap()) {
+            assert!(heading.right() <= rows[0].center().x);
+            assert!((rows[0].top()..rows[0].center().y).contains(&heading.top()));
+        }
+        for pair in rows.windows(2) {
+            assert_eq!(pair[0].left(), pair[1].left());
+            assert_eq!(pair[0].bottom(), pair[1].top());
         }
     }
 }
@@ -6566,4 +6687,90 @@ fn a_start_with_no_display_says_so_to_its_launcher() {
     let said = std::fs::read_to_string(ready.path()).unwrap();
     assert_eq!(status.code(), Some(1));
     assert!(said.starts_with("cannot draw: "), "{said}");
+}
+
+fn show_markdown(sender: &Views, cx: &mut VisualTestContext, text: &str, lines: (i32, i32)) {
+    sender.send_modify(|view| {
+        let doc = Arc::make_mut(view.documents.get_mut("plan").unwrap());
+        doc.text = text.into();
+        (doc.line, doc.to) = lines;
+    });
+    cx.run_until_parked();
+}
+
+// A gap between rows cuts the block into strips, and an overlap hides a line the agent pointed at.
+#[gpui::test]
+fn code_rows_touch_and_the_lines_an_agent_points_at_stay_whole(cx: &mut TestAppContext) {
+    let (_root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    let text = "```go\na\n\nb\nc\n```\nafter";
+    for lines in [(0, 0), (4, 5)] {
+        show_markdown(&sender, cx, text, lines);
+        tree(cx);
+        assert!(cx.debug_bounds("document-plan-0").is_none());
+        let rows = ["code-row-1", "code-row-2", "code-row-3", "code-row-4"]
+            .map(|id| cx.debug_bounds(id).unwrap());
+        for pair in rows.windows(2) {
+            let apart = pair[1].top() - pair[0].bottom();
+            assert!(apart >= gpui::px(0.), "{lines:?} {apart}");
+            assert!(lines.0 > 0 || apart == gpui::px(0.), "{apart}");
+        }
+    }
+}
+
+// Find would count a match that nobody can see.
+#[gpui::test]
+fn find_still_reveals_a_match_on_the_fence_line(cx: &mut TestAppContext) {
+    let (_root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    show_markdown(&sender, cx, "one\n\n```typescript\nlet a;\n```", (0, 0));
+    tree(cx);
+    assert!(cx.debug_bounds("document-plan-2").is_none());
+    cx.simulate_keystrokes(FIND);
+    cx.simulate_input("typescript");
+    accessible(&tree(cx), "Paragraph", "```typescript");
+    let fence = cx.debug_bounds("document-plan-2").unwrap();
+    let code = cx.debug_bounds("document-plan-3").unwrap();
+    assert_eq!(fence.bottom(), code.top());
+}
+
+// Without the space, the next rule touches the last line of the section.
+#[gpui::test]
+fn an_open_research_section_leaves_room_before_the_next(cx: &mut TestAppContext) {
+    let (_root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    let text = "# Research\n## Input\nFirst\n## Output\nSecond";
+    show_structured(&sender, cx, "RESEARCH", text);
+    let apart = |cx: &mut VisualTestContext, above| {
+        let above = cx.debug_bounds(above).unwrap();
+        cx.debug_bounds("section-1").unwrap().top() - above.bottom()
+    };
+    let closed = apart(cx, "section-0");
+    click(cx, "section-0");
+    tree(cx);
+    let open = apart(cx, "document-plan-2");
+    assert!(
+        (open - closed - gpui::px(18.)).abs() < gpui::px(1.),
+        "{closed} {open}"
+    );
+}
+
+// The bar that stands in for a diagram would float above its source.
+#[gpui::test]
+fn a_diagram_that_is_not_drawn_yet_touches_its_source(cx: &mut TestAppContext) {
+    let (_root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    // A blank line opens a gap above the code, unless the bar is there.
+    let gap = |cx: &mut VisualTestContext, language: &str| {
+        let [tight, loose] = ["", "\n"].map(|blank| {
+            let text = format!("one\n{blank}```{language}\na -> b\n```");
+            show_markdown(&sender, cx, &text, (0, 0));
+            tree(cx);
+            let row = ["code-row-2", "code-row-3"][blank.len()];
+            cx.debug_bounds(row).unwrap().top()
+        });
+        loose - tight
+    };
+    assert_eq!(gap(cx, "d2"), gpui::px(0.));
+    assert!(gap(cx, "sh") > gpui::px(0.));
 }

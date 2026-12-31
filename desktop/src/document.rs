@@ -1,5 +1,5 @@
 mod diff;
-use crate::markdown::{Block, Marks, Page, Sheet, page_row};
+use crate::markdown::{Block, Inks, Marks, Page, Sheet, Snippet, WELL_ABOVE, page_row};
 pub(crate) use diff::Patch;
 mod controls;
 pub use controls::{answer_option, finding_row, task_row};
@@ -19,7 +19,10 @@ use crate::{
     strings,
     terminal::Target,
     theme::*,
-    ui::{self, ActionIcon, Button, Control, Tip as _},
+    ui::{
+        self, ActionIcon, Button, Control, Tip as _,
+        pulls::{PullState, Reference},
+    },
 };
 use gpui::{
     Context, Div, EventEmitter, FontWeight, ListAlignment, ListOffset, ListState, MouseButton,
@@ -55,6 +58,8 @@ pub(crate) struct Source {
     blocks: Vec<Block>,
     decision_details: Vec<String>,
     decision_count: usize,
+    /// Whether its code has been coloured, or is waiting to be.
+    coloured: Cell<bool>,
     files: Vec<diff::File>,
     additions: usize,
     deletions: usize,
@@ -158,6 +163,7 @@ impl Source {
             blocks,
             decision_details,
             decision_count,
+            coloured: Default::default(),
             doc,
             lines,
             artifact,
@@ -370,6 +376,10 @@ impl Reader {
             offset_in_item: px(0.),
         });
     }
+    /// Whether a line has a match or the agent's mark on it, which shows a hidden delimiter.
+    fn exposed(&self, line: usize) -> bool {
+        self.pointed(line) || !overlapping(&self.matches, &self.source.lines[line].span).is_empty()
+    }
     pub fn page(&mut self, dir: f32) {
         self.scroll
             .scroll_by(self.scroll.viewport_bounds().size.height * dir * 0.85)
@@ -508,6 +518,8 @@ struct Shown {
     /// The current request for each document's diagrams, and whether it failed.
     diagrams: HashMap<String, (u32, bool)>,
     links: Arc<LinkTargets>,
+    /// The state of each pull request GitHub has given, by its repository and number.
+    pulls: HashMap<(String, i32), PullState>,
 }
 
 impl Shown {
@@ -539,6 +551,16 @@ impl Shown {
                 .map(|(id, d)| (id.clone(), (d.request, d.failed)))
                 .collect(),
             links: links.clone(),
+            pulls: view
+                .chrome
+                .pull_requests
+                .iter()
+                .flat_map(|list| &list.items)
+                .filter_map(|pr| {
+                    let name = (pr.repo.to_lowercase(), pr.number);
+                    Some((name, PullState::known(pr)?))
+                })
+                .collect(),
         }
     }
 }
@@ -602,10 +624,38 @@ impl DocumentPane {
     ) {
         let shown = Shown::new(view, companion, links);
         let changed = self.workspace.sync(view, companion);
+        self.colour(cx);
         if changed || self.shown != shown {
             self.shown = shown;
             cx.notify();
         }
+    }
+    /// Colours the code in documents that are new or have changed. Code that has
+    /// not been read before shows in one colour until it has.
+    fn colour(&mut self, cx: &mut Context<Self>) {
+        let unread = self.workspace.colour();
+        if unread.is_empty() {
+            return;
+        }
+        let read = cx.background_spawn(async move {
+            unread
+                .into_iter()
+                .map(|snippet| {
+                    let lines = crate::syntax::read(&snippet.0, &snippet.1);
+                    (snippet, lines.unwrap_or_default())
+                })
+                .collect()
+        });
+        cx.spawn(async move |this, cx| {
+            let read = read.await;
+            let _ = this.update(cx, |pane, cx| {
+                if pane.workspace.inks.learn(read) {
+                    pane.workspace.paint();
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
     pub fn reset(&mut self, cx: &mut Context<Self>) {
         self.workspace = Workspace::default();
@@ -707,6 +757,9 @@ pub(crate) struct Workspace {
     readers: HashMap<String, Reader>,
     /// The document whose text the pointer is selecting.
     dragging: Option<String>,
+    inks: Inks,
+    /// A document has closed since `inks` was last sorted.
+    closed: bool,
 }
 
 impl Workspace {
@@ -736,6 +789,7 @@ impl Workspace {
         self.readers.retain(|id, _| {
             let keep = view.document_tab(id) && view.documents.contains_key(id);
             changed |= !keep && shown(id);
+            self.closed |= !keep;
             keep
         });
         for (id, doc) in &view.documents {
@@ -748,6 +802,26 @@ impl Workspace {
             }
         }
         changed
+    }
+    /// Returns the code that has to be read before it can be coloured.
+    fn colour(&mut self) -> Vec<Snippet> {
+        let changed = self
+            .readers
+            .values()
+            .filter(|r| !r.source.coloured.replace(true))
+            .count();
+        if changed == 0 && !std::mem::take(&mut self.closed) {
+            return Vec::new();
+        }
+        let pages = self.readers.values().map(|r| &*r.source.blocks);
+        let unread = self.inks.want(pages);
+        self.paint();
+        unread
+    }
+    fn paint(&self) {
+        for reader in self.readers.values() {
+            self.inks.paint(&reader.source.blocks);
+        }
     }
     pub fn begin_drag(&mut self, id: &str, edge: Range<usize>) {
         if let Some(reader) = self.readers.get_mut(id) {
@@ -797,6 +871,7 @@ pub(crate) fn short_path(path: &str) -> String {
     }
 }
 
+const SECTION_AFTER: f32 = 18.;
 const PATCH_GROW: f32 = 1.3;
 
 impl DocumentPane {
@@ -999,6 +1074,13 @@ impl DocumentPane {
                     .child(div().w_full().px(units(margin)).child(lost))
                     .into_any_element();
             }
+            if this.ends_open_section(&id, i) {
+                item = column()
+                    .w_full()
+                    .pb(units(SECTION_AFTER))
+                    .child(item)
+                    .into_any_element();
+            }
             if markdown && (i == 0 || i == last) {
                 column()
                     .w_full()
@@ -1021,6 +1103,21 @@ impl DocumentPane {
                     .children(observer)
                     .children(footer),
             )
+    }
+
+    fn ends_open_section(&self, id: &str, i: usize) -> bool {
+        let reader = &self.workspace.readers[id];
+        self.selected(id)
+            && reader.structured() == Some(crate::artifacts::Kind::Research)
+            && reader
+                .source
+                .artifact
+                .sections
+                .iter()
+                .enumerate()
+                .any(|(n, s)| {
+                    !s.summary() && s.lines.end == i + 1 && reader.review.expanded.contains(&n)
+                })
     }
 
     fn source_row(
@@ -1089,8 +1186,10 @@ impl DocumentPane {
 
         let mut literal;
         let parsed = source.blocks.get(i);
+        let opens =
+            parsed.is_some_and(|b| b.fence) && source.blocks.get(i + 1).is_some_and(|b| b.top);
         let block = if let Some(block) = parsed
-            && (!marked || !block.empty())
+            && (!marked || !block.empty() && !block.fence)
             && hits.iter().all(|hit| block.shows(hit, &doc.text))
         {
             if block.empty() {
@@ -1099,10 +1198,23 @@ impl DocumentPane {
             block
         } else {
             literal = Block::literal(text, span.end - text.len());
-            literal.level = parsed.map_or(0, |b| b.level);
-
+            if let Some(parsed) = parsed {
+                literal.level = parsed.level;
+                literal.well = parsed.well || parsed.fence;
+                literal.top = parsed.top || opens;
+                literal.bottom = parsed.bottom || parsed.fence && !opens;
+            }
             &literal
         };
+        let shown = |i: usize| {
+            parsed.is_some_and(|b| b.well)
+                && source.blocks.get(i).is_some_and(|b| b.fence)
+                && reader.exposed(i)
+        };
+        let joined = (
+            block.top && i > 0 && shown(i - 1),
+            block.bottom && shown(i + 1),
+        );
         row = if markdown {
             PROSE
                 .apply(row)
@@ -1170,7 +1282,13 @@ impl DocumentPane {
             }
         } else {
             let width = if compact { 24. } else { 30. };
-            let number = if markdown { READER_NUMBER } else { SIDEBAR };
+            let number = if block.well {
+                Metrics(READER_NUMBER.0, CODE_BLOCK.1)
+            } else if markdown {
+                READER_NUMBER
+            } else {
+                SIDEBAR
+            };
             row = row.pr(units(margin)).child(
                 number
                     .apply(mono(div()))
@@ -1187,6 +1305,9 @@ impl DocumentPane {
                             .h_full()
                     })
                     .when(block.level == 1, |d| d.pt(units(6.)))
+                    .when(block.well && block.top && !joined.0, |d| {
+                        d.pt(units(WELL_ABOVE))
+                    })
                     .child(n.to_string()),
             );
         }
@@ -1243,10 +1364,30 @@ impl DocumentPane {
                 pointed: marked,
                 plan: structured == Some(crate::artifacts::Kind::Plan),
                 tight: false,
+                joined,
             },
             cx,
         );
+        // A list measures a row without its margins.
+        let content = if marked {
+            column().w_full().child(content).into_any_element()
+        } else {
+            content
+        };
         let Some(parsed) = parsed else { return content };
+        // What stands in for a diagram touches the first line of its source.
+        let under_status = source
+            .artifact
+            .diagrams
+            .iter()
+            .any(|d| d.start + 1 == i && !d.clone().any(|line| reader.exposed(line)));
+        let above = if joined.0 || under_status {
+            0.
+        } else if opens {
+            source.blocks[i + 1].gap
+        } else {
+            parsed.gap
+        };
         if selected
             && reader.structured() == Some(crate::artifacts::Kind::Research)
             && let Some(n) = source
@@ -1324,8 +1465,12 @@ impl DocumentPane {
                         column()
                             .w_full()
                             .bg(rgb(SHELL))
-                            .pt(units(if first { 14. } else { parsed.gap }))
-                            .pb(units(if last { 16. } else { 3. }))
+                            .pt(units(if first { 14. } else { above }))
+                            .pb(units(match (last, parsed.well && !parsed.bottom) {
+                                (true, _) => 16.,
+                                (_, true) => 0.,
+                                _ => 3.,
+                            }))
                             .child(content),
                     )
                     .into_any_element();
@@ -1348,7 +1493,7 @@ impl DocumentPane {
         ) {
             if parsed.level >= 3 {
                 SUBSECTION_BEFORE
-            } else if parsed.gap > 0.
+            } else if above > 0.
                 && source.blocks[..i]
                     .iter()
                     .rev()
@@ -1357,10 +1502,10 @@ impl DocumentPane {
             {
                 SUBSECTION_AFTER
             } else {
-                parsed.gap
+                above
             }
         } else {
-            parsed.gap
+            above
         };
         if gap == 0. {
             return content;
@@ -1624,6 +1769,92 @@ mod tests {
             });
             assert_eq!(root.read_with(cx, |w, _| w.searching()), reopened);
         }
+    }
+
+    fn show_code(root: &Entity<Workbench>, text: &str, cx: &mut VisualTestContext) {
+        root.update(cx, |w, cx| {
+            let mut next = w.view.clone();
+            let doc = Arc::make_mut(next.documents.get_mut("plan").unwrap());
+            doc.hash = text.into();
+            doc.text = text.into();
+            doc.kind = None;
+            w.receive(Arc::new(next), cx);
+        });
+    }
+
+    // Colour comes back while someone is reading, so a jump would lose their place.
+    #[gpui::test]
+    fn colour_arriving_late_moves_no_line_and_keeps_the_selection(cx: &mut TestAppContext) {
+        let (root, _worker, cx) = open(cx);
+        let code = "// a comment that is long enough to wrap in a narrow pane, twice over if need be\nlet a = \"b\";\n"
+            .repeat(30);
+        let text = format!("one\n\n```rs\n{code}```\n\nlast");
+        show_code(&root, &text, cx);
+        root.update(cx, |w, cx| {
+            w.reader.update(cx, |pane, cx| {
+                pane.change(cx, |ws| {
+                    let reader = ws.readers.get_mut("plan").unwrap();
+                    reader.at(10, true);
+                    reader.at(90, false);
+                    reader.scroll.scroll_to(ListOffset {
+                        item_ix: 5,
+                        offset_in_item: px(7.),
+                    });
+                })
+            })
+        });
+        let state = |cx: &mut VisualTestContext| {
+            let rows: Vec<_> = (3..20)
+                .map(|i| cx.debug_bounds(Box::leak(format!("document-plan-{i}").into_boxed_str())))
+                .collect();
+            root.read_with(cx, |w, cx| {
+                let reader = &w.reader.read(cx).workspace.readers["plan"];
+                let top = reader.scroll.logical_scroll_top();
+                let kept = (reader.selection(), top.item_ix, top.offset_in_item, rows);
+                (reader.source.blocks[5].cells[0].tokens().len(), kept)
+            })
+        };
+        let (plain, before) = state(cx);
+        assert_eq!(plain, 0);
+        assert!(before.3.iter().flatten().count() > 5);
+        cx.run_until_parked();
+        let (coloured, after) = state(cx);
+        assert!(coloured > 0);
+        assert_eq!(after, before);
+    }
+
+    // The daemon sends the whole file each time, so an edit elsewhere must not drop the colours.
+    #[gpui::test]
+    fn an_edit_recolours_only_the_code_that_changed(cx: &mut TestAppContext) {
+        let (root, _worker, cx) = open(cx);
+        let text =
+            |word: &str, b: &str| format!("{word}\n\n```go\nfunc a() {{}}\n```\n\n```go\n{b}\n```");
+        let coloured = |cx: &mut VisualTestContext| {
+            root.read_with(cx, |w, cx| {
+                let blocks = &w.reader.read(cx).workspace.readers["plan"].source.blocks;
+                [3, 7].map(|i| !blocks[i].cells[0].tokens().is_empty())
+            })
+        };
+        show_code(&root, &text("one", "var b = 1"), cx);
+        assert_eq!(coloured(cx), [false, false]);
+        // This version is gone before its colours arrive.
+        show_code(&root, &text("two", "var c = 2"), cx);
+        cx.run_until_parked();
+        assert_eq!(coloured(cx), [true, true]);
+        show_code(&root, &text("three", "var d = 3"), cx);
+        assert_eq!(coloured(cx), [true, false]);
+        cx.run_until_parked();
+        assert_eq!(coloured(cx), [true, true]);
+        root.read_with(cx, |w, cx| {
+            assert_eq!(w.reader.read(cx).workspace.inks.len(), 2)
+        });
+        // Closing the only document with code forgets its colours.
+        root.update(cx, |w, cx| {
+            let mut next = w.view.clone();
+            next.documents.remove("plan");
+            w.receive(Arc::new(next), cx);
+            assert_eq!(w.reader.read(cx).workspace.inks.len(), 0);
+        });
     }
 
     // The pointer can reach the field before the frame that shows the last keystroke.

@@ -595,7 +595,7 @@ printf '%s' "$QROUTON_GPUI_REPLACE.next.grpc"
 	}
 	tests := exec.CommandContext(ctx, client, append([]string{"--format", "pretty", "--skip", gpuiRemotePrefix}, apart...)...)
 	tests.Env = append(os.Environ(), "QROUTON_GPUI_SOCKET="+path)
-	for _, name := range []string{"OTHER", "SCALE", "VANISHED", "TERMINALS", "IDLE", "HANDOFF", "FOCUS", "RETRY", "REPLACE", "NEXT"} {
+	for _, name := range []string{"OTHER", "SCALE", "VANISHED", "TERMINALS", "IDLE", "HANDOFF", "FOCUS", "RETRY", "REPLACE", "NEXT", "SESSION"} {
 		endpoint := gpuiDaemon(t, ctx)
 		if name == "TERMINALS" {
 			script := filepath.Join(filepath.Dir(endpoint), "orchard", "burst.sh")
@@ -616,6 +616,7 @@ printf '%s' "$QROUTON_GPUI_REPLACE.next.grpc"
 		tests.Env = append(tests.Env, "QROUTON_GPUI_"+name+"="+endpoint)
 	}
 	tests.Env = append(tests.Env, gpuiSaves(t)...)
+	tests.Env = append(tests.Env, "QROUTON_GPUI_CLEANUP="+gpuiCleanup(t))
 	tests.Env = append(tests.Env, "QROUTON_GPUI_MOVE="+gpuiSettings(t, "jetty", "lantern"))
 	t.Setenv(fixtureReleaseEnv, "1")
 	tests.Env = append(tests.Env, "QROUTON_GPUI_UPDATES="+gpuiDaemon(t, ctx))
@@ -628,9 +629,11 @@ printf '%s' "$QROUTON_GPUI_REPLACE.next.grpc"
 	for _, name := range append(append(chimes, gpuiSaveCases...),
 		"incompatible_protocol_stops_before_registration",
 		"a_release_reaches_a_connected_window_and_one_that_reconnects",
+		"a_window_opens_on_its_session_and_an_unknown_one_opens_the_dashboard",
 		"first_run_ticket_ownership_empty_draft_refusal_clone_retry_roles_and_cleanup",
 		"picker_enter_replaces_query_and_retains_role_after_resize",
 		"dragging_a_session_asks_the_daemon_to_move_it",
+		"clean_up_after_a_failed_check_spares_files_it_then_finds",
 		settings,
 		"vanished_tab_keeps_provider_writable",
 		"a_clicked_command_takes_the_keyboard_and_overview_gives_it_back",
@@ -864,6 +867,41 @@ func gpuiSetup(t *testing.T) string {
 	}
 	ports := fixturePorts{workbenchPorts{cfg: cfg}}
 	server, err := api.Start(core.Options{Root: cfg.Root, Config: cfg, Launcher: ports}, socket, "fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(server.Close)
+	path := workbench.GRPCPath(socket)
+	if err := server.ServeUnix(path); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// gpuiCleanup serves a session whose repository is a real worktree of a mirror.
+func gpuiCleanup(t *testing.T) string {
+	t.Helper()
+	socket := fixtureSocket(t)
+	cfg := &config.Config{Root: filepath.Dir(socket), Welcomed: true, ThoughtsPlacementChecked: true}
+	const branch = "fix/refund-retries"
+	mirror := filepath.Join(cfg.Root, ".mirrors", "harbour", "api.git")
+	gittest.Run(t, "", "clone", "--bare", gittest.Origin(t, "api"), mirror)
+	for slug, repos := range map[string][]session.ManifestRepo{
+		"harbour": {{Org: "harbour", Name: "api", Role: session.RepoRoleEditing, WorktreePath: "src/api", Branch: branch, DefaultBranch: "main"}},
+		"orchard": nil,
+	} {
+		root := filepath.Join(cfg.Root, slug)
+		if err := os.Mkdir(root, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if repos != nil {
+			gittest.Run(t, mirror, "worktree", "add", "-b", branch, filepath.Join(sessionpaths.Src(root), "api"), "main")
+		}
+		if err := session.WriteManifest(root, session.Manifest{Name: slug, Slug: slug, Mode: session.ModeAssistant, Repos: repos}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	server, err := api.Start(core.Options{Root: cfg.Root, Config: cfg, Launcher: fixturePorts{workbenchPorts{cfg: cfg}}}, socket, "fixture")
 	if err != nil {
 		t.Fatal(err)
 	}

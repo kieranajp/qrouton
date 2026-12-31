@@ -462,7 +462,7 @@ One component for every menu: Documents, more tabs, the session’s name, right-
 
 - **Confirmation:** `raised` fill, 3 px corners. The title asks the question by name, “Clean up Settle ledger rounding?”. The text says what goes and what stays. The safe key is on the right, stronger, and has the focus.
 - **Tasks,** such as New session: a window-like panel with 10 px corners, over a dimmed window. The work behind stays visible, because people check it while filling the form in.
-- A dialog opens at once. If it has to look something up, it says so and keeps the risky key disabled until it knows.
+- A dialog opens at once. If it has to look something up, it says so and keeps the risky key disabled until it knows. If the lookup fails, it warns about what may be lost and enables the key.
 - Long lists inside a dialog fold. Up to about eight files, show them all. Beyond that, show one line per repo with a count, and open it to scroll its files.
 
 ## Slides
@@ -1049,9 +1049,9 @@ Where the current app does something different, follow this table.
 | To-dos | Finished items stay in place. If the agent rewrites the list while you’re typing, your note is kept |
 | Audits | A list, then one finding at a time, with a number index above and no charts. Findings are grouped by impact, or by section in an audit that names its own sections. Planning needs at least one accepted finding |
 | Find | Searches the whole document, including closed sections, other questions and every finding, and opens what holds the match |
-| Clean up | Lists the uncommitted files under their repos. The safe key has the focus, so Enter never deletes. The dialog opens while it is still checking |
+| Clean up | Lists the uncommitted files under their repos. The safe key has the focus, so Enter never deletes. The dialog opens while it is still checking. If the check fails, it says so in butter and allows Clean up. If a second check then finds changes, nothing is deleted |
 | Open-ended sessions | The three stages are replaced by “Open-ended” and a Switch to guided key. Switching opens the repos dialog, where adding repos is optional. The old agent writes a summary first, whoever asked for the switch, and the new one starts from it |
-| Updates | A key above New session, shown only when there is a newer version. On macOS it opens a panel with the Homebrew command. On Linux it opens the release page |
+| Updates | A key above New session, shown only when there is a newer version. On macOS it opens a panel with the Homebrew command. On Linux it opens the release page. A restart that is waiting takes its place |
 | Gallery | The same viewer as slides. There is no thumbnail strip, because All does that job. Copy and Show file are keys as well as menu items |
 | Moving documents | When the thoughts folders change, the next launch asks once about sessions whose documents are in the wrong one. Leave them means it doesn’t ask again until the folders change. Settings shows the same thing under Thoughts folder, checked each time it opens, so there is no Check key |
 | Documents and diagrams | Text is in the system font with mono kept for code. Diagram keys are always visible, in a row under the drawing |
@@ -1059,6 +1059,24 @@ Where the current app does something different, follow this table.
 | Bug reports | When an agent proposes one, a Review bug report key takes a row under the Agent header. It never opens by itself or takes the keyboard. The form shows the whole title and body as plain mono text, because creating it makes a public issue. Cancel has the focus, and Create issue waits until the end has been on screen. This does not wait for telemetry, because agents already tell people to choose that key |
 | Session menu | “Show files” opens the session’s folder, with the same wording on both platforms |
 | Sidebar | Each session is marked by its crumb, never by initials |
+
+## Finishing an update
+
+Installing a new version and switching to it are two moments, and they never look alike. “Update to 1.8” means it’s out. “Restart to finish updating” means it’s installed, but qrouton is still running the old one.
+
+- Both sit above New session, and only one shows at a time. If a restart is waiting, it wins, even when a newer version is out.
+- The restart key has its own icon and the line “1.8 is installed” above it. It opens a panel when pressed, never by itself. On macOS it is also in the qrouton menu, and on Linux in the main menu.
+- The panel lists every session with something open: working first, then those that need you, then the rest. It stays up to date while it’s open. Pressing a row goes to that session. If nothing is running, there is no list.
+- Under the list are at most two lines of consequences. Agents are stopped, and their sessions reopen where they left off. Those that were working wait for you to continue. Shells and commands close for good. Leave out a line that has nothing to count, and mention cut-off work only when an agent is working.
+- Later is the stronger key and has the focus. It closes the panel, and the restart key stays. Enter never restarts.
+
+| Moment | What to show |
+|---|---|
+| After Restart now | The window dims behind one card, with nothing to press. The new version is checked first, and nothing stops until it has started |
+| The new version won’t start | Nothing has been stopped, and the panel says so, with the reason in mono, Try again and Close |
+| The daemon refuses | The same panel, titled “qrouton didn’t restart”, with the daemon’s own reason |
+| Nobody knows how it ended | The panel says that agents may have been stopped. Never say that nothing was |
+| Coming back | A new window opens on the same session, without its shells and commands, and the old one closes after it. A line at the bottom names any session that did not reopen |
 
 ## What GPUI affects
 

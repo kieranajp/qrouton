@@ -13,6 +13,7 @@ import (
 	"github.com/kieranajp/qrouton/internal/config"
 	"github.com/kieranajp/qrouton/internal/core"
 	"github.com/kieranajp/qrouton/internal/workbench"
+	"google.golang.org/protobuf/proto"
 )
 
 type gitHub chan string
@@ -75,5 +76,17 @@ func TestUpdatesReachOnlyAWindowThatAsksForThem(t *testing.T) {
 		if state.GetRunning() != "1.7.0" || state.GetRelease().GetVersion() != "1.8.0" || state.GetRelease().GetUrl() != "https://example.com/v1.8.0" {
 			t.Errorf("%s = %v", name, state)
 		}
+	}
+}
+
+// Catches a panel told of the wrong session, or of a number in another's place.
+func TestRunningTellsAWindowWhatARestartWouldStop(t *testing.T) {
+	service := &updateService{running: func() []core.RunningSession {
+		return []core.RunningSession{{Slug: "octopus", Agents: 4, Working: 3, State: "working", Shells: 2, Commands: []string{"go test"}}}
+	}}
+	reply, err := service.Running(context.Background(), &qroutonv1.UpdateServiceRunningRequest{})
+	want := &qroutonv1.RunningSession{Slug: "octopus", Agents: 4, Working: 3, State: "working", Shells: 2, Commands: []string{"go test"}}
+	if err != nil || len(reply.GetSessions()) != 1 || !proto.Equal(reply.GetSessions()[0], want) {
+		t.Fatalf("running = %v, %v", reply, err)
 	}
 }

@@ -23,6 +23,9 @@ uncommitted changes. It deletes worktrees and session files, keeping documents a
 Use a matching daemon and desktop for session creation. Older daemons can
 broadcast a ticket to several windows or refuse setup without GitHub.
 Cleanup shows repository names only and rechecks them before deletion.
+If the check fails, the dialog warns that uncommitted files will be lost
+and you can still clean up. If the recheck then finds changes, nothing is
+deleted. Choose **Clean up** again to see which repositories have them.
 It cannot detect a change to the files within an already dirty repository.
 
 **Switch to guided** needs a matching, identified build and a fresh summary
@@ -37,9 +40,13 @@ control of either terminal independently.
 A plain click takes control on release. Double-click selects a word or a web
 address, and triple-click a line. Drag to select, copy, scroll or
 hold a modifier while clicking to leave the other window in control.
-In a terminal you control, a program that asks for the mouse receives left
-clicks, drags and hover. Hold Shift while dragging to select text locally.
+In a terminal you control, a program that asks for the mouse receives left,
+middle and right clicks, drags and hover. Hold Shift while dragging to select
+text locally, and use Shift+right-click for the terminal’s menu.
 While you are scrolled back, the mouse and wheel stay local.
+On Linux, text you select in a terminal is ready to paste with a middle-click,
+here or in another program. The paste goes to the terminal under the pointer
+and gives it the keyboard. Hold Shift if a program there uses the mouse.
 Confirming **Send** also takes control of the active provider and presses
 Enter. Clear any unfinished terminal input first.
 
@@ -75,6 +82,21 @@ another machine shows no updates for it, because the command would run here.
 The daemon looks for a release when the first GPUI window connects, then every
 six hours while one stays open. With no GPUI window open it doesn’t look. A
 build without a release version never does, so a source build shows no key.
+
+### Finish an update
+
+Once a new version is installed, but qrouton still runs the old one, **Restart to
+finish updating** takes the place of that key. It opens a panel that lists every
+session with an agent, a shell or a command in it, and says what will stop. The
+main menu has it too, or the qrouton menu on macOS.
+
+**Restart now** first asks about unsaved answers and settings. Then it runs
+`qrouton possess restart --force` from the `qrouton` beside the window, which goes
+on even if you close the window. A new window opens on the same session, and this
+one closes once that is up. It names any session that did not reopen.
+
+If the new version cannot start, or the daemon refuses, the panel says why and
+the window stays as it was. Other open windows reconnect to the new daemon.
 
 ## Review a bug report
 
@@ -256,6 +278,11 @@ immediately. A note saves when you leave its field or press Enter.
 Shift+Enter starts a second line. Choosing a decision while editing a
 note saves both together. Only a saved decision moves you to the next
 unanswered item.
+
+Tick a to-do’s box to finish it without opening it. Untick a finished one
+to reopen it. Its note stays. A to-do that names a pull request, as
+`owner/repo#12` or by its GitHub address, shows it at the right in the
+colour of its state. Open the to-do to press it and see the page.
 
 If saving fails, the item shows its last saved choice and names yours
 beside **Save again**. A change elsewhere in the file leaves your edit

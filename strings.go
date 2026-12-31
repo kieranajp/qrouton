@@ -19,6 +19,8 @@ const (
 	gpuiEndpointFlag = "gpui-endpoint"
 	gpuiReviveFlag   = "gpui-revive"
 	hostFlag         = "host"
+	sessionFlag      = "session"
+	noticeFlag       = "notice"
 	gpuiName         = "qrouton-gpui"
 	gpuiSubject      = "the GPUI desktop"
 

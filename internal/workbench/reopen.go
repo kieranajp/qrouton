@@ -20,6 +20,8 @@ type ReopenList struct {
 	Root     string    `json:"root"`
 	Written  time.Time `json:"written"`
 	Sessions []string  `json:"sessions"`
+	// Rail is the order the user keeps every session in.
+	Rail []string `json:"rail,omitempty"`
 }
 
 func SaveReopen(list ReopenList) error {

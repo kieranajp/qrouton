@@ -65,6 +65,29 @@ pub struct Field {
     pub lines: Range<usize>,
 }
 
+/// A pull request on GitHub, by its full name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PullRef {
+    pub repo: String,
+    pub number: i32,
+}
+
+impl PullRef {
+    /// A bare number names no repository, so it finds nothing.
+    fn find(text: &str) -> Option<Self> {
+        PULL.captures_iter(text).find_map(|m| {
+            let repo = m.name("path").or(m.name("short"))?.as_str();
+            let number = m.name("page").or(m.name("number"))?.as_str();
+            let name = repo.split_once('/')?.1;
+            Some(Self {
+                repo: repo.into(),
+                number: number.parse().ok()?,
+            })
+            .filter(|_| !matches!(name, "." | ".."))
+        })
+    }
+}
+
 #[derive(Debug)]
 pub struct Item {
     pub key: String,
@@ -75,6 +98,8 @@ pub struct Item {
     pub group: String,
     pub impact: Option<&'static str>,
     pub fields: Vec<Field>,
+    /// The first pull request that a to-do names in its title, or else in its place.
+    pub pull: Option<PullRef>,
     pub options: Vec<(usize, String)>,
     option_text: Vec<String>,
     pub saved: Answer,
@@ -263,6 +288,14 @@ static ITEM: LazyLock<Regex> =
 static ANSWER: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^Answer(?:\s*\([^)]*\))?:[ \t]?(.*)$").unwrap());
 static OPTION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*[-+*]\s+([A-Z])\.\s+").unwrap());
+/// `owner/repo#12`, or the address of a pull request on GitHub.
+static PULL: LazyLock<Regex> = LazyLock::new(|| {
+    let repo = "[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+";
+    let address =
+        format!(r"(?i:(?:https?://)?(?:www\.)?github\.com)/(?<path>{repo})/pull/(?<page>[0-9]+)\b");
+    let short = format!(r"(?<short>{repo})#(?<number>[0-9]+)\b");
+    Regex::new(&format!(r"(?:^|[^\w./#@-])(?:{address}|{short})")).unwrap()
+});
 static BOX: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^\s*(?:[-+*]|\d+[.)])\s+(\[([^\]])\])\s+(\S.*)$").unwrap());
 
@@ -714,6 +747,7 @@ impl Markdown<'_> {
                 key: m[1].to_owned(),
                 id: m[1].to_owned(),
                 impact: None,
+                pull: None,
                 title: m[2].to_owned(),
                 lines: h.at..last + 1,
                 options: vec![],
@@ -847,6 +881,12 @@ impl Markdown<'_> {
                 id: String::new(),
                 impact: None,
                 title: title.into(),
+                pull: PullRef::find(title).or_else(|| {
+                    fields
+                        .iter()
+                        .filter(|f: &&Field| f.name == "Where")
+                        .find_map(|f| PullRef::find(&f.value))
+                }),
                 lines: b.clone(),
                 options: vec![],
                 option_text: vec![],
@@ -863,5 +903,51 @@ impl Markdown<'_> {
                 },
             });
         }
+    }
+}
+
+// Catches a link to the wrong repository.
+#[test]
+fn a_todo_finds_its_pull_request_but_not_a_bare_number() {
+    let find = |title: &str, place: &str| {
+        let doc = Document {
+            format: "markdown".into(),
+            kind: Some("TODO".into()),
+            text: format!("- [ ] {title}\n  - Where: {place}\n  - Run: `open acme/run#5`\n"),
+            ..Default::default()
+        };
+        let pull = Artifact::parse(&doc).items.remove(0).pull;
+        pull.map(|p| format!("{} {}", p.repo, p.number))
+    };
+    for (title, place, expected) in [
+        ("Merge acme/web#12", "GitHub", Some("acme/web 12")),
+        (
+            "Merge it",
+            "acme/web.go#12, then acme/api#3",
+            Some("acme/web.go 12"),
+        ),
+        ("Merge acme/web#12", "acme/api#3", Some("acme/web 12")),
+        ("Merge #7, then acme/web#12", "", Some("acme/web 12")),
+        (
+            "Merge it",
+            "https://github.com/acme/web/pull/12/files",
+            Some("acme/web 12"),
+        ),
+        (
+            "Merge it",
+            "(github.com/acme/web/pull/12)",
+            Some("acme/web 12"),
+        ),
+        ("Merge #12", "web#12", None),
+        ("Merge it", "https://github.com/acme/web/issues/12", None),
+        ("Merge it", "https://example.com/acme/web/pull/12", None),
+        ("Merge it", "https://notgithub.com/acme/web/pull/12", None),
+        ("Merge it", "https://example.com/team/acme/web#12", None),
+        ("Merge it", "group/acme/web#12", None),
+        ("Merge it", "acme/..#12", None),
+        ("Merge it", "acme/web#12abc", None),
+        ("Merge it", "acme/web#99999999999", None),
+    ] {
+        assert_eq!(find(title, place).as_deref(), expected, "{title}, {place}");
     }
 }

@@ -21,6 +21,9 @@ func DetachGPUI(ctx context.Context, bin, endpoint string, spec WorkbenchSpec, e
 		if spec.Host != "" {
 			argv = append(argv, "--host", spec.Host)
 		}
+		if spec.Session != "" {
+			argv = append(argv, "--session", spec.Session)
+		}
 		if spec.Scoped {
 			return userscope.Wrap(argv, userscope.WorkbenchUnit(), userscope.AvoidOOMKill)
 		}

@@ -275,48 +275,61 @@ impl Crumb {
         } else {
             (RAISED, CRUMB_EDGE)
         };
+        self.block((TILE, 28.), face, (4., edge)).child(
+            div()
+                .size(units(20.))
+                .when(idle, |d| {
+                    d.opacity(0.5).group_hover("session", |s| s.opacity(1.))
+                })
+                .child(self.pattern()),
+        )
+    }
+
+    fn block(self, (width, height): (f32, f32), face: u32, (depth, edge): (f32, u32)) -> Div {
         row()
             .flex_none()
-            .w(units(TILE))
-            .h(units(28.))
+            .w(units(width))
+            .h(units(height))
             .rounded(units(2.))
             .justify_center()
             .bg(rgb(face))
-            .shadow(vec![gpui::BoxShadow::new(px(0.), px(4.), rgb(edge).into())])
-            .child(
-                div()
-                    .size(units(20.))
-                    .when(idle, |d| {
-                        d.opacity(0.5).group_hover("session", |s| s.opacity(1.))
-                    })
-                    .child(
-                        canvas(
-                            |_, _, _| (),
-                            move |bounds, _, window, _| {
-                                let scale = window.scale_factor();
-                                let step = (bounds.size.width * scale / 5.).round();
-                                let origin = (bounds.center() * scale
-                                    - point(step * 2.5, step * 2.5))
-                                .map(|p| p.round());
-                                for i in 0..25 {
-                                    if self.cells & (1 << i) != 0 {
-                                        let top = origin
-                                            + point(step * (i % 5) as f32, step * (i / 5) as f32);
-                                        window.paint_quad(fill(
-                                            Bounds::new(
-                                                top / scale,
-                                                size(step / scale, step / scale),
-                                            ),
-                                            rgb(self.ink),
-                                        ));
-                                    }
-                                }
-                            },
-                        )
-                        .size_full(),
-                    ),
-            )
+            .shadow(vec![gpui::BoxShadow::new(
+                px(0.),
+                px(depth),
+                rgb(edge).into(),
+            )])
     }
+
+    fn pattern(self) -> impl IntoElement {
+        canvas(
+            |_, _, _| (),
+            move |bounds, _, window, _| {
+                let scale = window.scale_factor();
+                let step = (bounds.size.width * scale / 5.).round();
+                let origin =
+                    (bounds.center() * scale - point(step * 2.5, step * 2.5)).map(|p| p.round());
+                for i in 0..25 {
+                    if self.cells & (1 << i) != 0 {
+                        let top = origin + point(step * (i % 5) as f32, step * (i / 5) as f32);
+                        window.paint_quad(fill(
+                            Bounds::new(top / scale, size(step / scale, step / scale)),
+                            rgb(self.ink),
+                        ));
+                    }
+                }
+            },
+        )
+        .size_full()
+    }
+}
+
+/// A session's crumb on a menu, whose colour would hide the usual tile.
+pub(crate) fn small_crumb(slug: &str) -> Div {
+    let crumb = Crumb::new(slug);
+    crumb
+        .block((24., 23.), EDGE, (KEY_DEPTH, STANDARD.edge))
+        .mb(units(3.))
+        .child(div().size(units(16.)).child(crumb.pattern()))
 }
 
 #[derive(Clone, Default)]

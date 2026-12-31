@@ -12,6 +12,7 @@ actions!(
     qrouton,
     [
         About,
+        Restart,
         Settings,
         Quit,
         CloseWindow,
@@ -45,6 +46,7 @@ actions!(
 
 pub(crate) const ACTIONS: &[(Shortcut, &dyn gpui::Action)] = &[
     (Shortcut::About, &About),
+    (Shortcut::Restart, &Restart),
     (Shortcut::Settings, &Settings),
     (Shortcut::Quit, &Quit),
     (Shortcut::CloseWindow, &CloseWindow),
@@ -94,20 +96,35 @@ pub fn install_menus(cx: &mut App) {
         })
         .collect::<Vec<_>>();
     cx.bind_keys(bindings);
-    cx.set_menus([
-        Menu::new("qrouton").items([
-            MenuItem::action("About qrouton", About),
-            MenuItem::separator(),
-            MenuItem::action("Settings…", Settings),
-            MenuItem::separator(),
-            MenuItem::os_submenu("Services", SystemMenuType::Services),
-            MenuItem::separator(),
-            MenuItem::action("Hide qrouton", Hide),
-            MenuItem::action("Hide others", HideOthers),
-            MenuItem::action("Show all", ShowAll),
-            MenuItem::separator(),
-            MenuItem::action("Quit qrouton", Quit),
-        ]),
+    cx.set_menus(menus(false));
+}
+
+/// Puts the restart in the qrouton menu while one is waiting, and takes it out after.
+pub(crate) fn offer_restart(waits: bool, cx: &mut App) {
+    if cx.has_global::<NativeMenus>() {
+        cx.set_menus(menus(waits));
+    }
+}
+
+fn menus(restart: bool) -> [Menu; 7] {
+    let mut own = vec![MenuItem::action("About qrouton", About)];
+    if restart {
+        own.push(MenuItem::action(crate::strings::restart::MENU, Restart));
+    }
+    own.extend([
+        MenuItem::separator(),
+        MenuItem::action("Settings…", Settings),
+        MenuItem::separator(),
+        MenuItem::os_submenu("Services", SystemMenuType::Services),
+        MenuItem::separator(),
+        MenuItem::action("Hide qrouton", Hide),
+        MenuItem::action("Hide others", HideOthers),
+        MenuItem::action("Show all", ShowAll),
+        MenuItem::separator(),
+        MenuItem::action("Quit qrouton", Quit),
+    ]);
+    [
+        Menu::new("qrouton").items(own),
         Menu::new("File").items([
             MenuItem::action("New session…", NewSession),
             MenuItem::action(crate::strings::NEW_SHELL, NewShell),
@@ -146,7 +163,19 @@ pub fn install_menus(cx: &mut App) {
             MenuItem::action("Zoom", Maximize),
         ]),
         Menu::new("Help").items([MenuItem::action("qrouton on GitHub", Help)]),
-    ]);
+    ]
+}
+
+// Catches a menu that offers a restart with nothing installed, or never offers one.
+#[test]
+fn the_menu_offers_a_restart_only_while_one_waits() {
+    let offered = |waits| {
+        let [own, ..] = menus(waits);
+        own.items.iter().any(
+            |item| matches!(item, MenuItem::Action { action, .. } if action.partial_eq(&Restart)),
+        )
+    };
+    assert!(offered(true) && !offered(false));
 }
 
 impl Workbench {
@@ -179,3 +208,19 @@ impl Workbench {
         root
     }
 }
+
+/// The primary selection, which holds the last text selected in any program. Only Linux has one.
+#[cfg(target_os = "linux")]
+pub(crate) fn read_primary(cx: &App) -> Option<String> {
+    cx.read_from_primary()?.text()
+}
+#[cfg(target_os = "linux")]
+pub(crate) fn write_primary(text: String, cx: &App) {
+    cx.write_to_primary(gpui::ClipboardItem::new_string(text));
+}
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn read_primary(_: &App) -> Option<String> {
+    None
+}
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn write_primary(_: String, _: &App) {}
