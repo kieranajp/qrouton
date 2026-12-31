@@ -2053,3 +2053,109 @@ fn bug_reports() {
         });
     }
 }
+
+const REFUNDS: &str = "# Prevent duplicate refunds\n\n\
+A second tap, or a retry after a timeout, must never pay a customer twice.\n\n\
+## Phase 1 — Give each refund one key\n### Verify\n- [x] A refund keeps its key after a restart\n- [x] Two refunds never share a key\n\
+## Phase 2 — Send the same key on every retry\n\n\
+The app makes the key when the customer taps **Refund**. The service passes it to the provider, which drops a repeat.\n\n\
+```go\nreq.IdempotencyKey = refund.Key\n```\n\n\
+### Verify\n- [x] A retry after a timeout sends the first key\n- [x] The provider’s sandbox pays out once\n\
+- [ ] The button stays disabled until the service replies\n- [ ] The refund tests pass in both repos\n\
+## Phase 3 — Show what happened\n### Verify\n- [ ] The customer sees one refund\n- [ ] Support can see each attempt\n";
+
+const REFUNDS_AGENT: &str = "\x1b[90m>\x1b[0m \x1b[1mRun the refund test. Show me what happens when the first\r\n  request succeeds but the response times out.\x1b[0m\r\n\r\n\
+\x1b[32m●\x1b[0m \x1b[1mRan\x1b[0m go test ./refunds -run Timeout\r\n\
+\x1b[90m  └\x1b[0m \x1b[31mFAIL\x1b[0m TestTimeout: paid 2 times, want 1\r\n\r\n\
+\x1b[34m●\x1b[0m The first request pays the customer. The app never hears\r\n  back, so it tries again with a new key and the provider\r\n  pays a second time.\r\n\r\n\
+\x20 The provider’s SDK drops a repeat with the same key, so\r\n  both attempts need to send the one the app made.\r\n\r\n\
+\x1b[90m>\x1b[0m \x1b[1mGo ahead with phase 2.\x1b[0m\r\n\r\n\
+\x1b[32m●\x1b[0m \x1b[1mEdited\x1b[0m payments-service/refunds/retry.go\r\n\
+\x1b[90m    41\x1b[0m \x1b[31m- req.IdempotencyKey = NewKey()\x1b[0m\r\n\
+\x1b[90m    41\x1b[0m \x1b[32m+ req.IdempotencyKey = refund.Key\x1b[0m\r\n\r\n\
+\x1b[32m●\x1b[0m \x1b[1mEdited\x1b[0m storefront-app/src/refund.ts\r\n\
+\x1b[90m    18\x1b[0m \x1b[32m+ const key = refund.key ?? newKey();\x1b[0m\r\n\
+\x1b[90m    19\x1b[0m \x1b[32m+ await send(refund, { key });\x1b[0m\r\n\r\n\
+\x1b[32m●\x1b[0m \x1b[1mRan\x1b[0m go test ./refunds\r\n\
+\x1b[90m  └\x1b[0m \x1b[32mok\x1b[0m   payments-service/refunds   0.84s\r\n\r\n\
+\x1b[34m●\x1b[0m The service now pays once. I’ve ticked the first two\r\n  checks in the plan. Next is the button in the app.\r\n\r\n\
+\x1b[33m✱\x1b[0m \x1b[33mDisabling the button while a refund is sent…\x1b[0m\r\n\r\n\
+\x1b[90m─────────────────────────────────────────────────────────────\x1b[0m\r\n\
+> ";
+
+/// The picture in the repository’s README. Copy `readme-1440@2x.png` to `docs/images/workbench.png`.
+#[test]
+#[ignore]
+fn readme() {
+    let path = "thoughts/shared/plans/P1-2026-12-19-prevent-duplicate-refunds.md";
+    let view = || {
+        let mut view = reading("PLAN", "P1", path, REFUNDS);
+        let size = Size { cols: 61, rows: 42 };
+        let mut provider = Terminal::new("provider".into(), "one".into(), size);
+        provider.output(&v1::TerminalOutput {
+            terminal_id: "provider".into(),
+            lifetime: "one".into(),
+            replay: true,
+            data: REFUNDS_AGENT.into(),
+            ..Default::default()
+        });
+        provider.pane.target.generation = 1;
+        view.panes = vec![provider.pane];
+        let title = "Prevent duplicate refunds";
+        view.surfaces.tabs[1].label = title.into();
+        let chrome = &mut view.chrome;
+        chrome.slug = "prevent-duplicate-refunds".into();
+        chrome.identity = title.into();
+        chrome.branch = "fix/prevent-duplicate-refunds".into();
+        chrome.stages.as_mut().unwrap().implement = true;
+        chrome.documents[0].title = title.into();
+        chrome.documents.push(v1::SessionDocument {
+            name: "R1".into(),
+            path: "thoughts/shared/research/R1-2026-12-18-refund-timeouts.md".into(),
+            kind: "research".into(),
+            id: "R1".into(),
+            at: ago(50),
+            title: "Refund timeouts".into(),
+        });
+        let refunds = ["payments-service", "storefront-app", "provider-sdk"];
+        let app = ["storefront-app"];
+        let service = ["payments-service"];
+        chrome.sessions = vec![
+            session(title, &refunds, "star", ("working", 1), 20, (2, 0)),
+            session(
+                "Invoice PDF layout",
+                &app,
+                "ask",
+                ("needs_you", 1),
+                45,
+                (2, 0),
+            ),
+            session(
+                "Webhook retries",
+                &service,
+                "star",
+                ("working", 3),
+                60,
+                (3, 2),
+            ),
+            session("Faster search", &app, "", ("your_turn", 1), 90, (1, 0)),
+            session(
+                "Rotate staging keys",
+                &service,
+                "mark",
+                ("", 0),
+                180,
+                (1, 2),
+            ),
+            session("Checkout copy", &app, "mark", ("", 0), 20_160, (2, 0)),
+        ];
+        view
+    };
+    draw(
+        "readme",
+        &[(1440., 760., 100)],
+        None,
+        view,
+        |this, window, cx| review(this, Op::At(1), window, cx),
+    );
+}
