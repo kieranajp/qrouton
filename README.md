@@ -17,7 +17,7 @@ service and a pinned commit for the SDK.
 [Install qrouton](docs/install.md) for macOS or Ubuntu ·
 [Download a release](https://github.com/kieranajp/qrouton/releases/latest)
 
-![The session list on the left, Codex CLI in the centre and a plan with its checks open on the right](docs/images/workbench.png)
+![The session list on the left, Claude Code fixing a duplicate refund in the centre and the plan on the right with two of its four checks ticked](docs/images/workbench.png)
 
 ## Try it with your own agent
 
