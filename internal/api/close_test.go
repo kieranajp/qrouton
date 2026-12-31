@@ -66,7 +66,7 @@ func holdClones(t *testing.T) string {
 // serveHeldClones serves a core that knows acme/api and can never finish cloning it.
 func serveHeldClones(t *testing.T) (*bench, string) {
 	t.Helper()
-	b := serveBench(t, func(b *bench, _ *core.Options, _ *session.Manifest) {
+	b := serveBench(t, func(b *bench, _ *session.Manifest) {
 		if err := github.WriteRepoCache(b.cfg.Orgs, []github.Repo{
 			{Org: "acme", Name: "api", SSHURL: "git@example.invalid:acme/api.git", DefaultBranch: "main"},
 		}); err != nil {
@@ -148,7 +148,7 @@ func TestClosingDuringAnAccountSwitchWaitsForTheSwitch(t *testing.T) {
 	const conversation = "b8aaffa4-120a-4a6d-bf40-cc703dc147b8"
 	signalled := filepath.Join(t.TempDir(), "signalled")
 	profiles := map[string]string{"a": t.TempDir(), "b": t.TempDir()}
-	b := serveBench(t, func(b *bench, _ *core.Options, m *session.Manifest) {
+	b := serveBench(t, func(b *bench, m *session.Manifest) {
 		b.launcher.argv = []string{"/bin/sh", "-c",
 			`trap 'echo signalled > "$0"' HUP TERM; echo ready > "$0"; while :; do sleep 0.05; done`, signalled}
 		b.cfg.Profiles = map[string][]config.RunnerProfile{"claude": {{ID: "a", Label: "a", Dir: profiles["a"]}, {ID: "b", Label: "b", Dir: profiles["b"]}}}
@@ -164,7 +164,7 @@ func TestClosingDuringAnAccountSwitchWaitsForTheSwitch(t *testing.T) {
 	if err := session.RecordConversation(b.dir, session.Conversation{ID: conversation, Transcript: transcript}); err != nil {
 		t.Fatal(err)
 	}
-	w := watch(t, b.p, nil)
+	w := watch(t, b.p)
 	w.drive(t, b.conversation())
 	holds(t, signalled, "ready")
 

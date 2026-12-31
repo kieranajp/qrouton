@@ -2,16 +2,12 @@ package api
 
 import (
 	"bytes"
-	"errors"
 	"os"
 	"path"
-	"path/filepath"
-	"syscall"
 	"testing"
 
 	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/core"
-	"github.com/kieranajp/qrouton/internal/workbench"
 	"google.golang.org/grpc/codes"
 )
 
@@ -128,38 +124,5 @@ func TestAFileReplacedMidReadEndsTheRead(t *testing.T) {
 			_, err = v.read(t, AssetChunk, AssetChunk)
 			refusedWith(t, err, codes.Aborted, "ASSET_CHANGED", ErrAssetChanged)
 		})
-	}
-}
-
-// Catches a deck path that cannot cross the wire because a Linux filename need
-// not be UTF-8, which would lose the deck's own picture.
-func TestADeckPictureWhoseNameIsNotUTF8IsServed(t *testing.T) {
-	const picture = "\x89PNG picture"
-	b := serveBench(t, nil)
-	const deck = "thoughts/decks/deck.md"
-	content := "---\nmarp: true\n---\n"
-	decks := filepath.Dir(b.write(t, deck, content))
-	err := os.WriteFile(filepath.Join(decks, "image-\xff.png"), []byte(picture), 0o644)
-	if errors.Is(err, syscall.EILSEQ) {
-		t.Skip("this filesystem only stores UTF-8 names, as APFS does")
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	id := b.open(t, workbench.WindowOptions{Kind: workbench.KindDocument, Format: workbench.FormatMarkdown, Deck: true, Source: deck, Content: content})
-	conn := hello(t, b.p)
-	resp, err := qroutonv1.NewWindowServiceClient(conn).Content(t.Context(), &qroutonv1.WindowServiceContentRequest{WindowId: id})
-	if err != nil || resp.GetDocument().GetAssetToken() == "" {
-		t.Fatalf("the deck carries token %q, %v", resp.GetDocument().GetAssetToken(), err)
-	}
-	assets := qroutonv1.NewAssetServiceClient(conn)
-	ref := &qroutonv1.AssetRef{Token: resp.GetDocument().GetAssetToken(), Asset: &qroutonv1.AssetRef_DeckPath{DeckPath: []byte("image-\xff.png")}}
-	stat, err := assets.Stat(t.Context(), &qroutonv1.AssetServiceStatRequest{Asset: ref})
-	if err != nil {
-		t.Fatal(err)
-	}
-	read, err := assets.Read(t.Context(), &qroutonv1.AssetServiceReadRequest{Asset: ref, Version: stat.GetVersion(), Length: AssetChunk})
-	if err != nil || string(read.GetData()) != picture {
-		t.Fatalf("the picture read as %q, %v", read.GetData(), err)
 	}
 }

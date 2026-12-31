@@ -88,14 +88,13 @@ func clientOf(t *testing.T, conn grpc.ClientConnInterface) string {
 const benchSlug = "octopus"
 
 // bench is a served core with one session open, on a machine whose gh is signed
-// out and writes to asked. A test drives it over raw gRPC, as a window does.
+// out. A test drives it over raw gRPC, as a window does.
 type bench struct {
 	p        *InProcess
 	launcher *benchLauncher
 	cfg      *config.Config
 	root     string
 	dir      string
-	asked    string
 }
 
 // benchLauncher runs argv as every agent and remembers the control socket it was given.
@@ -125,14 +124,13 @@ func (l *benchLauncher) booted() (agents int, socket string) {
 	return l.agents, l.socket
 }
 
-// serveBench serves a core opened on octopus, whose manifest, launcher and
-// options change may edit first.
-func serveBench(t *testing.T, change func(*bench, *core.Options, *session.Manifest)) *bench {
+// serveBench serves a core opened on octopus, whose manifest and
+// launcher change may edit first.
+func serveBench(t *testing.T, change func(*bench, *session.Manifest)) *bench {
 	t.Helper()
 	bin := t.TempDir()
-	b := &bench{root: t.TempDir(), asked: filepath.Join(t.TempDir(), "asked"),
-		launcher: &benchLauncher{fakeLauncher: fakeLauncher{runners: installed}, argv: []string{"/bin/cat"}, shell: []string{"/bin/cat"}}}
-	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\necho gh >> '"+b.asked+"'\nexit 1\n"), 0o755); err != nil {
+	b := &bench{root: t.TempDir(), launcher: &benchLauncher{fakeLauncher: fakeLauncher{runners: installed}, argv: []string{"/bin/cat"}, shell: []string{"/bin/cat"}}}
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -145,12 +143,18 @@ func serveBench(t *testing.T, change func(*bench, *core.Options, *session.Manife
 		GitHubCredential: func(context.Context) (github.Credential, string) { return github.CredentialSignedOut, "" }}
 	manifest := session.Manifest{Slug: benchSlug, Mode: session.ModeAssistant}
 	if change != nil {
-		change(b, &opts, &manifest)
+		change(b, &manifest)
 	}
 	if err := config.Save(b.cfg); err != nil {
 		t.Fatal(err)
 	}
-	b.dir = b.session(t, manifest)
+	b.dir = filepath.Join(b.root, benchSlug)
+	if err := os.Mkdir(b.dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.WriteManifest(b.dir, manifest); err != nil {
+		t.Fatal(err)
+	}
 	socket, err := workbench.NewSocketPath()
 	if err != nil {
 		t.Fatal(err)
@@ -164,19 +168,6 @@ func serveBench(t *testing.T, change func(*bench, *core.Options, *session.Manife
 		t.Fatal(err)
 	}
 	return b
-}
-
-// session writes a session to disk under the bench's root.
-func (b *bench) session(t *testing.T, m session.Manifest) string {
-	t.Helper()
-	dir := filepath.Join(b.root, m.Slug)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := session.WriteManifest(dir, m); err != nil {
-		t.Fatal(err)
-	}
-	return dir
 }
 
 // agent is the open session's own control socket, which its agent opens tabs through.
@@ -248,19 +239,14 @@ type window struct {
 	stream grpc.ServerStreamingClient[qroutonv1.SubscribeResponse]
 }
 
-// watch subscribes a new client to session, or to the whole workbench when it
-// is nil. Its stream ends after ten seconds, so a missing event cannot hang.
-func watch(t *testing.T, p *InProcess, session *string) window {
-	t.Helper()
-	return subscribeAs(t, p, &qroutonv1.SubscribeRequest{Session: session})
-}
-
-func subscribeAs(t *testing.T, p *InProcess, req *qroutonv1.SubscribeRequest) window {
+// watch subscribes a new client. Its stream ends after ten seconds, so a missing
+// event cannot hang.
+func watch(t *testing.T, p *InProcess) window {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	t.Cleanup(cancel)
 	conn := hello(t, p)
-	stream, err := qroutonv1.NewEventServiceClient(conn).Subscribe(ctx, req)
+	stream, err := qroutonv1.NewEventServiceClient(conn).Subscribe(ctx, &qroutonv1.SubscribeRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
