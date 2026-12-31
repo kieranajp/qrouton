@@ -113,7 +113,7 @@ fn descending_wrap_points_preserve_graphemes_in_source_order() {
 impl Layout {
     fn shape(
         text: &str,
-        label: &'static str,
+        label: &str,
         kind: FieldKind,
         width: Pixels,
         window: &gpui::Window,
@@ -577,6 +577,7 @@ impl DrawnField {
         self,
         embedded: bool,
         label: &'static str,
+        hint: Option<gpui::SharedString>,
         matches: Option<(usize, usize)>,
         input: Option<Register>,
     ) -> gpui::Stateful<gpui::Div> {
@@ -587,22 +588,31 @@ impl DrawnField {
             FieldKind::Secret => "secret",
             _ => "input",
         };
-        let placeholder = if embedded && self.kind == FieldKind::Note {
-            "Add a note"
-        } else {
-            label
-        };
+        let placeholder = hint.unwrap_or(gpui::SharedString::new_static(
+            if embedded && self.kind == FieldKind::Note {
+                "Add a note"
+            } else {
+                label
+            },
+        ));
         let (kind, text, focused) = (self.kind, self.text.clone(), input.is_some());
         let hint = if kind == FieldKind::Secret {
-            ""
+            Default::default()
         } else {
-            placeholder
+            placeholder.clone()
         };
         let editor = gpui::div().size_full().child(self.canvas(hint, input));
         ui::field_frame(kind, id, label, text, editor, matches, focused)
+            .when(kind != FieldKind::Secret && placeholder != label, |el| {
+                el.aria_placeholder(placeholder)
+            })
     }
 
-    pub fn canvas(self, label: &'static str, input: Option<Register>) -> impl IntoElement + use<> {
+    pub fn canvas(
+        self,
+        label: gpui::SharedString,
+        input: Option<Register>,
+    ) -> impl IntoElement + use<> {
         let Self {
             kind,
             text,
@@ -618,7 +628,7 @@ impl DrawnField {
                 if let Some(register) = input {
                     register(bounds, window, cx);
                 }
-                let Some(rows) = Layout::shape(&text, label, kind, bounds.size.width, window)
+                let Some(rows) = Layout::shape(&text, &label, kind, bounds.size.width, window)
                 else {
                     return;
                 };

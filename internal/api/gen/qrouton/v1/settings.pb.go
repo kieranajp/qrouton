@@ -231,11 +231,13 @@ func (x *LinearView) GetError() string {
 }
 
 type RunnerLegend struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Label         string                 `protobuf:"bytes,2,opt,name=label,proto3" json:"label,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Label string                 `protobuf:"bytes,2,opt,name=label,proto3" json:"label,omitempty"`
+	// What starts this runner without an override, quoted as in a shell.
+	DefaultCommand string `protobuf:"bytes,3,opt,name=default_command,json=defaultCommand,proto3" json:"default_command,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *RunnerLegend) Reset() {
@@ -278,6 +280,13 @@ func (x *RunnerLegend) GetId() string {
 func (x *RunnerLegend) GetLabel() string {
 	if x != nil {
 		return x.Label
+	}
+	return ""
+}
+
+func (x *RunnerLegend) GetDefaultCommand() string {
+	if x != nil {
+		return x.DefaultCommand
 	}
 	return ""
 }
@@ -1326,10 +1335,11 @@ const file_qrouton_v1_settings_proto_rawDesc = "" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x18\n" +
 	"\asnippet\x18\x02 \x01(\tR\asnippet\x12\x1a\n" +
 	"\breplaces\x18\x03 \x01(\bR\breplaces\x12\x14\n" +
-	"\x05error\x18\x04 \x01(\tR\x05error\"4\n" +
+	"\x05error\x18\x04 \x01(\tR\x05error\"]\n" +
 	"\fRunnerLegend\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
-	"\x05label\x18\x02 \x01(\tR\x05label\"8\n" +
+	"\x05label\x18\x02 \x01(\tR\x05label\x12'\n" +
+	"\x0fdefault_command\x18\x03 \x01(\tR\x0edefaultCommand\"8\n" +
 	"\x0eSettingsPinned\x12\x12\n" +
 	"\x04root\x18\x01 \x01(\bR\x04root\x12\x12\n" +
 	"\x04orgs\x18\x02 \x01(\bR\x04orgs\"v\n" +

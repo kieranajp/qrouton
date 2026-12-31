@@ -47,6 +47,8 @@ message LinearView {
 message RunnerLegend {
   string id = 1;
   string label = 2;
+  // What starts this runner without an override, quoted as in a shell.
+  string default_command = 3;
 }
 
 // SettingsPinned names the fields an environment variable overrides.

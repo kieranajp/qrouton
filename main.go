@@ -493,7 +493,7 @@ func (p workbenchPorts) Runners() ([]assembly.Runner, error) {
 	}
 	out := make([]assembly.Runner, 0, len(runners))
 	for _, r := range runners {
-		out = append(out, assembly.Runner{ID: r.ID, Label: r.Label, Installed: r.Path != ""})
+		out = append(out, assembly.Runner{ID: r.ID, Label: r.Label, Installed: r.Path != "", DefaultCommand: launch.DefaultCommand(r.ID)})
 	}
 	return assembly.WithProfiles(out, cfg.Profiles), nil
 }

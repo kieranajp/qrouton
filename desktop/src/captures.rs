@@ -1761,6 +1761,7 @@ fn away(machine: &Machine, view: View) -> View {
     View {
         machine: machine.clone(),
         ..view
+                    default_command: "claude --dangerously-skip-permissions".into(),
     }
 }
 
@@ -1849,6 +1850,7 @@ fn daemon_gone() {
     let reason = "qrouton: the workbench process exited before it was ready — see /tmp/qrouton-sock/1000/workbench-1.log";
     for (name, status) in [
         ("restarting", State::Restarting),
+                        default_command: "claude --dangerously-skip-permissions".into(),
         ("stopped", State::Error(strings::DAEMON_STOPPED.into())),
         (
             "keeps-stopping",

@@ -723,7 +723,7 @@ impl DocumentPane {
         let ready = controls.top && self.workspace.enabled(&self.scope(), &intent);
         let editor = div()
             .size_full()
-            .child(preview.clone().canvas("Add a note", None))
+            .child(preview.clone().canvas("Add a note".into(), None))
             .when(ready, |el| {
                 let stamp = controls.stamp.clone();
                 let sink = controls.sink.clone();
@@ -764,7 +764,7 @@ impl DocumentPane {
         editing
             .field
             .clone()
-            .frame(true, label, matches, input)
+            .frame(true, label, None, matches, input)
             .on_mouse_down(MouseButton::Left, move |e, window, cx| {
                 window.prevent_default();
                 if writable {

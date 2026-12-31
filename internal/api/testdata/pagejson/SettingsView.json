@@ -18,6 +18,7 @@
   "root": "root",
   "runners": [
     {
+      "defaultCommand": "runners.defaultCommand",
       "id": "runners.id",
       "label": "runners.label"
     }

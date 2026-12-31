@@ -160,6 +160,12 @@ func RunnerLabel(id string) string {
 	return spec.Label
 }
 
+// DefaultCommand is what starts a runner that has no configured override.
+func DefaultCommand(id string) []string {
+	spec, _ := specFor(id)
+	return slices.Clone(spec.Command)
+}
+
 func specFor(id string) (runnerSpec, bool) {
 	for _, spec := range runnerSpecs {
 		if spec.ID == id {
