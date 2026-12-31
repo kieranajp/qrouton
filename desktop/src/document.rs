@@ -758,6 +758,8 @@ pub(crate) struct Workspace {
     /// The document whose text the pointer is selecting.
     dragging: Option<String>,
     inks: Inks,
+    /// A document has closed since `inks` was last sorted.
+    closed: bool,
 }
 
 impl Workspace {
@@ -787,6 +789,7 @@ impl Workspace {
         self.readers.retain(|id, _| {
             let keep = view.document_tab(id) && view.documents.contains_key(id);
             changed |= !keep && shown(id);
+            self.closed |= !keep;
             keep
         });
         for (id, doc) in &view.documents {
@@ -807,7 +810,7 @@ impl Workspace {
             .values()
             .filter(|r| !r.source.coloured.replace(true))
             .count();
-        if changed == 0 {
+        if changed == 0 && !std::mem::take(&mut self.closed) {
             return Vec::new();
         }
         let pages = self.readers.values().map(|r| &*r.source.blocks);
@@ -1844,6 +1847,13 @@ mod tests {
         assert_eq!(coloured(cx), [true, true]);
         root.read_with(cx, |w, cx| {
             assert_eq!(w.reader.read(cx).workspace.inks.len(), 2)
+        });
+        // Closing the only document with code forgets its colours.
+        root.update(cx, |w, cx| {
+            let mut next = w.view.clone();
+            next.documents.remove("plan");
+            w.receive(Arc::new(next), cx);
+            assert_eq!(w.reader.read(cx).workspace.inks.len(), 0);
         });
     }
 
