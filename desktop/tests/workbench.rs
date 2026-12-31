@@ -2040,7 +2040,7 @@ async fn first_run_ticket_ownership_empty_draft_refusal_clone_retry_roles_and_cl
             .await
             .unwrap_err();
         assert_eq!(refused.code(), Code::InvalidArgument);
-        assert!(refused.message().contains("At least one editing repo"));
+        assert!(refused.message().contains("Pick a repository"));
     }
     assembly
         .create(id.request(v1::AssemblyServiceCreateRequest {
