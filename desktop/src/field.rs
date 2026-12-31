@@ -124,7 +124,7 @@ impl Layout {
             font: window.text_style().font(),
             color: rgb(if text.is_empty() {
                 QUIET
-            } else if kind == FieldKind::Name {
+            } else if matches!(kind, FieldKind::Name | FieldKind::Ticket) {
                 BRIGHT
             } else {
                 TEXT
@@ -245,6 +245,8 @@ pub(crate) enum FieldKind {
     MenuSearch,
     Note,
     Name,
+    /// A name's type with no frame, for a field drawn inside a group.
+    Ticket,
     Description,
 }
 
@@ -253,7 +255,7 @@ const DOT: char = '•';
 impl FieldKind {
     pub fn metrics(self) -> Metrics {
         match self {
-            Self::Name => Metrics(21., 27.),
+            Self::Name | Self::Ticket => Metrics(21., 27.),
             Self::Description => Metrics(14., 21.),
             _ => SEARCH,
         }
@@ -275,7 +277,7 @@ impl FieldKind {
         match self {
             Self::MenuSearch => 32.,
             Self::Setting | Self::Secret => 30.,
-            Self::Name => 50.,
+            Self::Name | Self::Ticket => 50.,
             Self::Description => 12. + self.rows() as f32 * self.metrics().1 + 10.,
             Self::Note => SEARCH_HEIGHT + self.metrics().1,
             _ => SEARCH_HEIGHT,

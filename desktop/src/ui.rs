@@ -232,38 +232,74 @@ pub fn checkbox(state: TaskState) -> Div {
         })
 }
 
+/// Two views of one thing.
 pub fn segmented(
     first: &'static str,
     second: &'static str,
     second_active: bool,
+    bind: impl FnMut(Control, bool) -> Action,
+) -> Stateful<Div> {
+    let side = |id: &'static str, label: &'static str| Side {
+        id: id.into(),
+        label,
+        name: label.into(),
+        ink: BRIGHT,
+    };
+    let sides = [
+        side("structured-document", first),
+        side("plain-document", second),
+    ];
+    switch(
+        "view-switch",
+        "View",
+        (Role::TabList, Role::Tab),
+        sides,
+        second_active,
+        bind,
+    )
+}
+
+/// One half of a switch. `ink` colours its label while it is chosen.
+pub(crate) struct Side {
+    pub id: ElementId,
+    pub label: &'static str,
+    pub name: gpui::SharedString,
+    pub ink: u32,
+}
+
+pub(crate) fn switch(
+    id: impl Into<ElementId>,
+    name: impl Into<gpui::SharedString>,
+    (group, part): (Role, Role),
+    sides: [Side; 2],
+    second_active: bool,
     mut bind: impl FnMut(Control, bool) -> Action,
 ) -> Stateful<Div> {
     let mut group = row()
-        .id("view-switch")
-        .role(Role::TabList)
-        .aria_label("View")
+        .id(id)
+        .role(group)
+        .aria_label(name)
         .flex_none()
         .gap(units(2.))
         .p(units(2.))
         .bg(rgb(SWITCH_WELL))
         .rounded(units(RADIUS));
-    for (second_tab, label) in [(false, first), (true, second)] {
+    for (second_tab, side) in [false, true].into_iter().zip(sides) {
         let active = second_tab == second_active;
-        let id = if second_tab {
-            "plain-document"
-        } else {
-            "structured-document"
-        };
-        let mut tab = Control::new(id, label, Role::Tab);
+        let mut tab = Control::new(side.id, side.name, part);
         if active {
             tab.hover = None;
         }
         tab = tab.content(|el| {
-            el.aria_selected(active)
-                .h(units(26.))
+            let el = if part == Role::Tab {
+                el.aria_selected(active)
+            } else {
+                el.aria_toggled(active.into())
+            };
+            el.h(units(26.))
                 .px(units(10.))
-                .child(label)
-                .text_color(rgb(if active { BRIGHT } else { SOFT }))
+                .child(side.label)
+                .text_color(rgb(if active { side.ink } else { SOFT }))
                 .border_b(units(3.))
                 .when(active, |el| el.bg(rgb(SWITCH_FACE)).border_color(rgb(BLUE)))
                 .on_key_down(move |event, window, cx| {
@@ -1928,6 +1964,32 @@ pub fn search_frame(
 ) -> impl IntoElement {
     field_frame(FieldKind::Search, id, label, value, editor, matches, true)
 }
+/// The shadow along the top of a field.
+fn shade() -> Div {
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
+        .h(units(2.))
+        .bg(rgb(STRIP))
+}
+
+/// Holds a `FieldKind::Ticket` field and the controls beside it, drawn as one field.
+pub(crate) fn field_group(focused: bool) -> Div {
+    row()
+        .w_full()
+        .flex_none()
+        .h(units(FieldKind::Ticket.height()))
+        .rounded(units(2.))
+        .bg(rgb(WELL))
+        .pl(units(14.))
+        .pr(units(10.))
+        .gap(units(10.))
+        .child(shade())
+        .when(focused, |el| el.child(ring()))
+}
+
 pub(crate) fn field_frame(
     kind: FieldKind,
     id: impl Into<ElementId>,
@@ -1943,10 +2005,13 @@ pub(crate) fn field_frame(
     let search = kind == FieldKind::Search || menu_search;
     let metrics = kind.metrics();
     let wide = matches!(kind, FieldKind::Name | FieldKind::Description);
+    let bare = kind == FieldKind::Ticket;
     let secret = kind == FieldKind::Secret;
     metrics
         .apply(row())
-        .when(kind == FieldKind::Name, |el| tight(heading_text(el)))
+        .when(matches!(kind, FieldKind::Name | FieldKind::Ticket), |el| {
+            tight(heading_text(el))
+        })
         .debug_selector(|| id.to_string())
         .id(id)
         .role(if kind.multiline() {
@@ -1958,11 +2023,13 @@ pub(crate) fn field_frame(
         } else {
             Role::TextInput
         })
-        .bg(rgb(if search && !menu_search {
-            WELL_DEEP
-        } else {
-            WELL
-        }))
+        .when(!bare, |el| {
+            el.bg(rgb(if search && !menu_search {
+                WELL_DEEP
+            } else {
+                WELL
+            }))
+        })
         .aria_label(label)
         .when(!secret, |d| d.aria_placeholder(label).aria_value(value))
         .flex_1()
@@ -1971,20 +2038,13 @@ pub(crate) fn field_frame(
         .rounded(units(2.))
         .pl(units(if wide { 14. } else { 11. }))
         .pr(units(if wide { 14. } else { 10. }))
-        .when(wide, |d| d.pt(units(2.)))
+        .when(bare, |d| d.px_0())
+        .when(wide || bare, |d| d.pt(units(2.)))
         .gap(units(MAIN_GAP))
-        .child(
-            div()
-                .absolute()
-                .top_0()
-                .left_0()
-                .right_0()
-                .h(units(2.))
-                .bg(rgb(STRIP)),
-        )
+        .when(!bare, |d| d.child(shade()))
         .when(search, |d| d.child(icon(Icon::Find, DIM).flex_none()))
         .when(menu_search, |d| d.pl(units(10.)).gap(units(7.)))
-        .when(focused && !menu_search, |el| el.child(ring()))
+        .when(focused && !menu_search && !bare, |el| el.child(ring()))
         .cursor(gpui::CursorStyle::IBeam)
         .child(
             div()

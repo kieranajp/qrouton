@@ -17,30 +17,16 @@ impl Dialog {
             }
         };
         let mut line = row().flex_wrap();
-        let mut name = row().mt(units(14.)).h(units(50.)).flex_none();
-        if self.source != Source::Name {
-            if self.source == Source::GitHub {
-                let caption = self.issue_repo().unwrap_or(strings::CHOOSE_REPO).to_owned();
-                line = line.child(button(cx, "choose-github", caption, |d, cx| {
-                    d.choose_github = true;
-                    d.clear_query(cx);
-                }));
-            }
-            name = name.child(small().text_color(rgb(LAVENDER)).child(
-                if self.source == Source::Linear {
-                    strings::LINEAR
-                } else {
-                    strings::GITHUB
-                },
-            ));
-        }
-        name = name.child(
-            column()
-                .min_w_0()
-                .flex_1()
-                .h_full()
-                .child(self.name.clone()),
-        );
+        let name = column()
+            .min_w_0()
+            .flex_1()
+            .h_full()
+            .child(self.name.clone());
+        let name = if self.source == Source::Name {
+            row().h(units(50.)).flex_none().child(name)
+        } else {
+            self.ticket_field(name, window, cx)
+        };
         let mut form = column().gap(units(12.)).child(title(strings::WHAT));
         if !self.ticket.is_empty() {
             let (key, source) = ticket_info(&self.ticket);
@@ -49,7 +35,7 @@ impl Dialog {
                 line = line.child(strings::LOADING);
             } else {
                 if self.ticket_error.is_empty() {
-                    line = line.child(secondary().child(strings::filled_from(source)));
+                    line = line.child(secondary().flex_1().child(strings::filled_from(source)));
                 } else {
                     line = line
                         .child(icon(Icon::Warning, GOLD))
@@ -77,14 +63,6 @@ impl Dialog {
                     ));
                 }
             }
-        } else if self.source != Source::Name {
-            name = name
-                .child(button(cx, "load", strings::LOAD, Self::resolve))
-                .child(bind(
-                    cx,
-                    symbol("as-name", strings::AS_NAME, Icon::Close),
-                    |d, cx| d.choose_source(Source::Name, cx),
-                ));
         } else if self.suggest_ticket(cx) {
             let text = self.name.read(cx).text().trim();
             let url = Source::Name.resolve(text, Some("owner/repo")).unwrap();
@@ -111,9 +89,8 @@ impl Dialog {
                 }));
             }
         }
-        form = form.child(name);
+        form = form.child(name.mt(units(14.)));
         if !self.ticket.is_empty()
-            || self.source == Source::GitHub
             || self.suggest_ticket(cx)
             || self.source == Source::Name && self.name.read(cx).text().is_empty()
         {
@@ -163,6 +140,64 @@ impl Dialog {
                 .child(field("branch", &self.branch, cx));
         }
         form
+    }
+
+    /// One field that holds the ticket's source, repository and number with their controls.
+    fn ticket_field(&self, number: Div, window: &Window, cx: &mut Context<Self>) -> Div {
+        let github = self.source == Source::GitHub;
+        let tag = SIDEBAR
+            .apply(mono(div()))
+            .flex_none()
+            .px(units(7.))
+            .py(units(2.))
+            .rounded(units(BADGE_RADIUS))
+            .bg(rgb(BLUE))
+            .text_color(rgb(ON_TAG))
+            .font_weight(FontWeight::BOLD)
+            .child(if github {
+                strings::GITHUB
+            } else {
+                strings::LINEAR
+            });
+        ui::field_group(self.name.read(cx).focus.is_focused(window))
+            .child(tag)
+            .when(github, |el| el.child(self.issue_menu(cx)))
+            .child(number)
+            .child(button(cx, "load", strings::LOAD, Self::resolve))
+            .child(bind(
+                cx,
+                symbol("as-name", strings::AS_NAME, Icon::Close),
+                |d, cx| d.choose_source(Source::Name, cx),
+            ))
+    }
+
+    fn issue_menu(&self, cx: &mut Context<Self>) -> Div {
+        let chosen = self.issue_repo();
+        let short = chosen.map_or(strings::CHOOSE_REPO, |id| self.repos.display_name(id));
+        let name = chosen.unwrap_or(strings::CHOOSE_REPO).to_owned();
+        let open = matches!(self.menu, Some(Menu::Issue(_)));
+        let key = ui::MenuKey::default();
+        let caption = BODY.apply(div()).text_color(rgb(TEXT));
+        let opener = dropdown("issue-repo", name, caption.child(short.to_owned()), open)
+            .content(|el| el.aria_description(strings::ISSUE_REPO))
+            .track(&self.issue_focus)
+            .menu_key(&key);
+        let mut menu = column()
+            .flex_none()
+            .max_w(units(150.))
+            .child(bind(cx, opener, |d, cx| {
+                d.choose_issue_repo(d.issue_focus.clone(), cx)
+            }));
+        if open {
+            let mut items: Vec<ControlAction> = Vec::new();
+            for id in self.issue_repos(cx) {
+                let row = Control::menu(format!("issue-{id}"), id.clone(), ui::MenuItem::Action)
+                    .selected(chosen == Some(&*id));
+                items.push((row, Box::new(move |d, cx| d.choose_issue(id.clone(), cx))));
+            }
+            menu = menu.child(self.popup(key, cx, items));
+        }
+        menu
     }
 
     pub(super) fn agent(&self, cx: &mut Context<Self>) -> Div {

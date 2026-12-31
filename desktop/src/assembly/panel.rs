@@ -69,6 +69,15 @@ fn title(text: &str) -> Div {
     tight(heading(Metrics(27., 32.))).child(text.to_owned())
 }
 
+fn repo_name(name: &str) -> Div {
+    div()
+        .min_w_0()
+        .truncate()
+        .text_color(rgb(BRIGHT))
+        .font_weight(FontWeight::MEDIUM)
+        .child(name.to_owned())
+}
+
 type ControlAction = (Control, Box<dyn Fn(&mut Dialog, &mut Context<Dialog>)>);
 
 pub(super) struct Movement {
@@ -101,6 +110,16 @@ impl Dialog {
         if self.menu.is_some() {
             if key == "escape" || key == "tab" {
                 self.dismiss_menu(cx);
+            } else if matches!(self.menu, Some(Menu::Issue(_)))
+                && self.issue_search.read(cx).focus.is_focused(window)
+                && !matches!(key, "up" | "down" | "home" | "end")
+            {
+                if key != "enter" || event.is_held {
+                    return;
+                }
+                if let Some(id) = self.issue_repos(cx).into_iter().next() {
+                    self.choose_issue(id, cx);
+                }
             } else if !self.menu_focus.navigate(&event.keystroke, window, cx) {
                 return;
             }
@@ -121,9 +140,6 @@ impl Dialog {
             "escape" if !event.is_held => {
                 if !self.query.is_empty() {
                     self.clear_query(cx);
-                } else if self.choose_github {
-                    self.choose_github = false;
-                    self.focus = Some(self.name.read(cx).focus.clone());
                 } else if self.source != Source::Name && self.name.read(cx).focus.is_focused(window)
                 {
                     self.choose_source(Source::Name, cx);
@@ -148,16 +164,13 @@ impl Dialog {
             }
             "enter" if !event.is_held && self.busy.is_none() => {
                 if search
-                    && (self.choose_github || !self.query.trim().is_empty())
+                    && !self.query.trim().is_empty()
                     && !event.keystroke.modifiers.control
                     && !event.keystroke.modifiers.platform
                 {
                     if let Some(id) = self.highlight() {
-                        let issue = self.choose_github;
                         self.toggle(id, cx);
-                        if !issue {
-                            self.search.update(cx, |input, cx| input.select_all(cx));
-                        }
+                        self.search.update(cx, |input, cx| input.select_all(cx));
                     }
                 } else if self.name.read(cx).focus.is_focused(window)
                     && self.ticket.is_empty()
@@ -189,8 +202,7 @@ impl Dialog {
     }
 
     fn candidates(&self) -> Vec<String> {
-        self.repos
-            .candidates(&self.query, self.picker.is_some() || self.choose_github)
+        self.repos.candidates(&self.query, self.picker.is_some())
     }
 
     pub(super) fn highlight(&self) -> Option<String> {
@@ -209,13 +221,10 @@ impl Dialog {
     }
 
     fn show_tray(&self) -> bool {
-        self.picker.is_none()
-            && !self.choose_github
-            && self.query.trim().is_empty()
-            && !self.repos.input.repos.is_empty()
+        self.picker.is_none() && self.query.trim().is_empty() && !self.repos.input.repos.is_empty()
     }
 
-    fn open_menu(&mut self, menu: Menu) {
+    pub(super) fn open_menu(&mut self, menu: Menu) {
         self.menu = Some(menu);
         self.menu_scroll.set_offset(Default::default());
         self.focus = Some(self.first_item.clone());
@@ -225,6 +234,7 @@ impl Dialog {
         self.focus = match self.menu.take() {
             Some(Menu::Owners) => Some(self.owners_focus.clone()),
             Some(Menu::Runners) => Some(self.agent_focus.clone()),
+            Some(Menu::Issue(origin)) => Some(origin),
             Some(Menu::Bases(id, ..)) => self
                 .base_focus
                 .borrow()
@@ -243,13 +253,12 @@ impl Dialog {
     ) -> impl IntoElement + use<> {
         let mut menu = column().flex_none();
         if items.is_empty() {
-            menu = menu.child(
-                small().child(if matches!(self.menu, Some(Menu::Bases(_, None))) {
-                    strings::FINDING_BRANCHES
-                } else {
-                    strings::NO_BRANCHES
-                }),
-            );
+            menu = menu.child(small().child(match self.menu {
+                Some(Menu::Bases(_, None)) => strings::FINDING_BRANCHES,
+                Some(Menu::Issue(_)) if self.repos.available.is_empty() => strings::NO_REPOS,
+                Some(Menu::Issue(_)) => strings::NO_MATCHES,
+                _ => strings::NO_BRANCHES,
+            }));
         }
         for (i, (mut control, activate)) in items.into_iter().enumerate() {
             if i == 0 {
@@ -261,16 +270,20 @@ impl Dialog {
         }
         let owner = cx.weak_entity();
         let scroll = self.menu_scroll.clone();
+        let issue = matches!(self.menu, Some(Menu::Issue(_)));
+        let search = (issue && self.searches_issues()).then(|| self.issue_search.clone());
         ui::floating_menu(
             "picker-menu",
             ui::Placement::Below(key),
-            224.,
+            if issue { 276. } else { 224. },
             move |panel| {
                 panel
-                    .track_scroll(&scroll)
-                    .max_h(units(178.))
-                    .overflow_y_scroll()
-                    .child(menu)
+                    .children(
+                        search.map(|field| {
+                            div().flex_none().h(units(32.)).mb(units(GAP)).child(field)
+                        }),
+                    )
+                    .child(ui::menu_list(&scroll, 166.).child(menu))
             },
             move |_, cx| {
                 let _ = owner.update(cx, |this, cx| {
@@ -282,14 +295,6 @@ impl Dialog {
     }
 
     fn toggle(&mut self, id: String, cx: &mut Context<Self>) {
-        if self.choose_github {
-            self.error.clear();
-            self.github = Some(id);
-            self.clear_query(cx);
-            self.choose_github = false;
-            self.focus = Some(self.name.read(cx).focus.clone());
-            return;
-        }
         if self.repos.held.iter().any(|r| r.id == id) {
             return;
         }

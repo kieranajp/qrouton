@@ -312,8 +312,8 @@ pub const READ_ONLY: &str = "Read only";
 pub const DEFAULT_BASE: &str = "Base";
 pub const FINDING_BRANCHES: &str = "Looking for branches…";
 pub const NO_BRANCHES: &str = "No branches found";
-pub const CHOOSE_REPO: &str = "Choose repository";
-pub const CHOOSE_ISSUE: &str = "Choose the GitHub issue repository";
+pub const CHOOSE_REPO: &str = "Choose a repository";
+pub const ISSUE_REPO: &str = "Repository of the issue";
 pub const WHAT: &str = "What are you working on?";
 pub const WHO: &str = "Who runs it, and how?";
 pub const CHOOSE_AGENT: &str = "Choose an agent";
@@ -361,6 +361,15 @@ pub fn base_for(id: &str, branch: &str) -> String {
 }
 pub fn picked_count(n: usize) -> String {
     format!("{n} picked")
+}
+pub fn picked_names(count: &str, names: &str) -> String {
+    format!("{count}: {names}")
+}
+pub fn cloning(percent: i32) -> String {
+    format!("{CLONING}, {percent}%")
+}
+pub fn access_to(id: &str) -> String {
+    format!("Access to {id}")
 }
 pub fn role_for(id: &str, editing: bool) -> String {
     if editing {

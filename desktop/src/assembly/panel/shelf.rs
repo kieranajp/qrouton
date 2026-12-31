@@ -164,15 +164,7 @@ impl Dialog {
                 row()
                     .h(units(ROW))
                     .px(units(8.))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .flex_1()
-                            .truncate()
-                            .text_color(rgb(BRIGHT))
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(self.repos.display_name(id).to_owned()),
-                    )
+                    .child(repo_name(self.repos.display_name(id)).flex_1())
                     .child(self.base(pick, cx))
                     .child(bind(cx, edit, move |d, _| d.repos.flip(&target)).reveal(&self.scroll))
                     .child(self.remove(id, cx)),
@@ -189,9 +181,9 @@ impl Dialog {
 
     pub(super) fn picker(&self, cx: &mut Context<Self>) -> Div {
         let mut form = column()
-            .gap(units(8.))
+            .gap(units(9.))
             .child(title(self.label()))
-            .child(secondary().mb(units(10.)).child(self.session_name.clone()));
+            .child(secondary().mb(units(9.)).child(self.session_name.clone()));
         if self.ask_for_summary {
             return form.child(strings::COPY_GUIDED);
         }
@@ -210,11 +202,10 @@ impl Dialog {
             .iter()
             .map(|p| (&p.id, p.role == "editing", Some(p)));
         for (id, editable, pick) in held.chain(proposed) {
-            let mut info = column().min_w_0().flex_1().child(
-                div()
-                    .truncate()
-                    .child(self.repos.display_name(id).to_owned()),
-            );
+            let mut info = column()
+                .min_w_0()
+                .flex_1()
+                .child(repo_name(self.repos.display_name(id)));
             if let Some(p) = pick {
                 info = info.child(row().child(self.base(p, cx)));
             } else {
@@ -222,54 +213,90 @@ impl Dialog {
             }
             let mut line = row()
                 .bg(rgb(RAISED))
-                .rounded(units(3.))
-                .px(units(10.))
-                .min_h(units(52.))
+                .rounded_t(units(RADIUS))
+                .pl(units(12.))
+                .pr(units(8.))
+                .py(units(4.))
+                .min_h(units(48.))
                 .child(info);
-            let editing = editable || self.repos.input.upgrades.contains(id);
-            for (edit, label) in [(true, strings::EDIT_REPO), (false, strings::READ_ONLY)] {
-                let target = id.clone();
-                let selected = editing == edit;
-                let control = Control::button(
-                    format!("{label}-{id}"),
-                    label,
-                    match (selected, edit) {
-                        (true, true) => Button::Editing,
-                        (true, false) => Button::Selected,
-                        _ => Button::Neutral,
-                    },
-                )
-                .size(KeySize::Small)
-                .content(|el| el.aria_toggled(selected.into()))
-                .named(format!("{id}, {label}"));
-                line = line.child(if pick.is_none() && editable {
-                    control.disabled()
-                } else {
-                    bind(cx, control, move |d, _| {
-                        if !selected {
-                            d.repos.flip(&target)
-                        }
-                    })
-                    .reveal(&self.body_scroll)
-                });
+            if pick.is_some() || !editable {
+                let editing = editable || self.repos.input.upgrades.contains(id);
+                line = line.child(self.role(id, editing, cx));
             }
             if pick.is_some() {
                 line = line.child(self.remove(id, cx));
             }
+            let crust = div()
+                .h(units(EDGE_HEIGHT))
+                .rounded_b(units(RADIUS))
+                .bg(rgb(FOOTER));
             form = form
-                .child(line)
+                .child(column().flex_none().child(line).child(crust))
                 .when_some(self.progress.failure(id), |el, message| {
                     el.child(secondary().text_color(rgb(RED)).child(message.to_owned()))
                 });
         }
         form
     }
+
+    fn role(&self, id: &str, editing: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let side = |label: &'static str, ink| ui::Side {
+            id: format!("{label}-{id}").into(),
+            label,
+            name: format!("{id}, {label}").into(),
+            ink,
+        };
+        ui::switch(
+            format!("role-{id}"),
+            strings::access_to(id),
+            (gpui::Role::RadioGroup, gpui::Role::RadioButton),
+            [
+                side(strings::EDIT_REPO, GREEN),
+                side(strings::READ_ONLY, READING),
+            ],
+            !editing,
+            |control, read| {
+                let target = id.to_owned();
+                bind(cx, control, move |d, _| {
+                    if read == editing {
+                        d.repos.flip(&target)
+                    }
+                })
+                .reveal(&self.body_scroll)
+            },
+        )
+    }
+
+    fn picked_summary(&self, cx: &mut Context<Self>) -> Div {
+        let picks = &self.repos.input.repos;
+        let names: Vec<_> = picks
+            .iter()
+            .map(|pick| self.repos.display_name(&pick.id))
+            .collect();
+        let (count, names) = (strings::picked_count(picks.len()), names.join(", "));
+        let summary =
+            Control::feature("picked", strings::picked_names(&count, &names)).content(|el| {
+                el.w_full()
+                    .h(units(ROW))
+                    .px(units(12.))
+                    .justify_start()
+                    .gap(units(10.))
+                    .child(repo_name(&count).flex_none())
+                    .child(secondary().min_w_0().flex_1().truncate().child(names))
+            });
+        column()
+            .flex_none()
+            .mr(units(10.))
+            .bg(rgb(HOVER))
+            .child(bind(cx, summary, Self::clear_query))
+            .child(div().h(units(EDGE_HEIGHT)).bg(rgb(BLUE)))
+    }
+
     fn moving(&self, id: &str, i: usize, child: Div, cx: &gpui::App) -> AnyElement {
         if let Some(m) = &self.movement
             && !cx.reduce_motion()
             && self.query.is_empty()
             && let Some(&from) = m.before.get(id)
-            && !self.choose_github
         {
             let dy = row_top(from, m.picked) - row_top(i, self.repos.input.repos.len());
             if dy == 0. {
@@ -354,13 +381,6 @@ impl Dialog {
                         })
                     }),
             );
-        if self.choose_github {
-            content = content.child(
-                secondary()
-                    .text_color(rgb(GOLD))
-                    .child(strings::CHOOSE_ISSUE),
-            );
-        }
         if !self.repos.refresh_error.is_empty() {
             content = content.child(
                 secondary()
@@ -377,7 +397,7 @@ impl Dialog {
             .flex_1()
             .overflow_y_scroll();
         let mut picked = 0;
-        if self.picker.is_none() && !picks.is_empty() && !self.choose_github {
+        if self.picker.is_none() && !picks.is_empty() {
             if self.show_tray() {
                 for (i, pick) in picks.iter().enumerate() {
                     list = list.child(self.moving(&pick.id, i, self.picked(pick, cx), cx));
@@ -401,12 +421,7 @@ impl Dialog {
                     crust.into_any_element()
                 });
             } else {
-                content = content.child(button(
-                    cx,
-                    "picked",
-                    strings::picked_count(picks.len()),
-                    Self::clear_query,
-                ));
+                content = content.child(self.picked_summary(cx));
             }
         }
         let available = self.candidates();
@@ -422,13 +437,8 @@ impl Dialog {
 
             let (owner, name) = id.split_once('/').unwrap_or(("", &id));
             let held = self.repos.held.iter().any(|r| r.id == id);
-            let checked = if self.choose_github {
-                self.github.as_ref() == Some(&id)
-            } else {
-                held || picks.iter().any(|p| p.id == id)
-            };
-            let active =
-                Some(i) == self.highlighted && (self.choose_github || !self.query.is_empty());
+            let checked = held || picks.iter().any(|p| p.id == id);
+            let active = Some(i) == self.highlighted && !self.query.is_empty();
             let control = Control::feature(format!("pick-{id}"), id.clone())
                 .hovered(rgb(SESSION_SELECTED))
                 .content(|el| {
@@ -451,8 +461,7 @@ impl Dialog {
                                 .min_w_0()
                                 .flex_1()
                                 .truncate()
-                                .text_color(rgb(BRIGHT))
-                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(rgb(if checked { QUIET } else { TEXT }))
                                 .child(name.to_owned()),
                         )
                         .child(
@@ -463,8 +472,11 @@ impl Dialog {
                             .size(units(14.)),
                         )
                 });
-            let link = if held && !self.choose_github {
-                control.disabled()
+            let link = if held {
+                control
+                    .quiet_when(true)
+                    .content(|el| el.aria_description(strings::HELD))
+                    .inert()
             } else {
                 bind(cx, control, move |d, cx| d.toggle(target.clone(), cx)).reveal(&self.scroll)
             };

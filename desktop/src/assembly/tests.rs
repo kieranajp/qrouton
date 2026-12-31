@@ -831,6 +831,131 @@ fn click(cx: &mut VisualTestContext, id: &'static str) {
     cx.simulate_click(at, Default::default());
 }
 
+fn repositories(count: usize) -> Vec<v1::Repository> {
+    (0..count)
+        .map(|n| v1::Repository {
+            org: "harbour".into(),
+            name: format!("repo-{n:02}"),
+            ..Default::default()
+        })
+        .collect()
+}
+
+// Catches an issue's repository taking over the session's list, or losing the number typed.
+#[gpui::test]
+fn choosing_an_issue_repository_leaves_the_session_list_alone(cx: &mut TestAppContext) {
+    let (bench, cx) = Bench::open(cx);
+    for (count, search) in [(12, false), (13, true)] {
+        bench.new_session(cx);
+        let dialog = bench.dialog(cx);
+        dialog.update(cx, |d, cx| {
+            d.repos.available = repositories(count);
+            d.repos.toggle("harbour/repo-07".into());
+            d.repos.toggle("harbour/repo-03".into());
+            d.search
+                .update(cx, |field, cx| field.set("repo".into(), cx));
+            d.choose_source(Source::GitHub, cx);
+            cx.notify();
+        });
+        bench.draw(cx);
+        let list = |cx: &mut VisualTestContext| {
+            dialog.read_with(cx, |d, _| (d.repos.input.clone(), d.query.clone()))
+        };
+        let before = list(cx);
+        cx.simulate_input("42");
+        let number = |cx: &mut VisualTestContext| {
+            assert!(bench.name_focused(cx), "{count}");
+            dialog.read_with(cx, |d, cx| {
+                assert!(d.menu.is_none());
+                assert_eq!(d.name.read(cx).text(), "42");
+                d.github.clone()
+            })
+        };
+
+        // Load asks for the repository. Escape leaves the menu and nothing else.
+        click(cx, "load");
+        bench.draw(cx);
+        assert!(dialog.read_with(cx, |d, _| matches!(d.menu, Some(Menu::Issue(_)))));
+        assert_eq!(cx.debug_bounds("menu-search").is_some(), search);
+        let offered = dialog.read_with(cx, |d, cx| d.issue_repos(cx));
+        assert_eq!(
+            offered[..3],
+            ["harbour/repo-07", "harbour/repo-03", "harbour/repo-00"]
+        );
+        cx.simulate_keystrokes("escape");
+        bench.draw(cx);
+        assert_eq!(number(cx), None);
+
+        click(cx, "issue-repo");
+        bench.draw(cx);
+        if search {
+            cx.simulate_input("-11");
+            bench.draw(cx);
+            cx.simulate_keystrokes("enter");
+        } else {
+            click(cx, "issue-harbour/repo-03");
+        }
+        bench.draw(cx);
+        let chosen = if search {
+            "harbour/repo-11"
+        } else {
+            "harbour/repo-03"
+        };
+        assert_eq!(number(cx).as_deref(), Some(chosen));
+        assert!(list(cx) == before, "{count}");
+        dialog.update(cx, |d, cx| d.choose_source(Source::Name, cx));
+        // The first press clears the search on the right.
+        for _ in 0..2 {
+            bench.draw(cx);
+            cx.simulate_keystrokes("escape");
+        }
+        bench.draw(cx);
+        assert!(!bench.root.read_with(cx, |w, _| w.form_open()));
+    }
+}
+
+// Catches keys that can't be pressed on a repository the session already edits.
+#[gpui::test]
+fn an_edited_repository_offers_no_role(cx: &mut TestAppContext) {
+    let (bench, cx) = Bench::open(cx);
+    bench.root.update(cx, |w, cx| w.add_repos(cx));
+    let dialog = bench.dialog(cx);
+    dialog.update(cx, |d, cx| {
+        d.busy = None;
+        d.ready = true;
+        d.repos.available = repositories(4);
+        let held = |id: &str, role: &str| v1::HeldRepo {
+            id: id.into(),
+            role: role.into(),
+            ..Default::default()
+        };
+        d.repos.loaded(vec![
+            held("harbour/repo-00", "editing"),
+            held("harbour/repo-01", "reference"),
+        ]);
+        d.repos.toggle("harbour/repo-02".into());
+        cx.notify();
+    });
+    bench.draw(cx);
+    for label in ["Edit", "Read only"] {
+        let shown = |id: &str, cx: &mut VisualTestContext| {
+            let key = format!("{label}-harbour/{id}");
+            cx.debug_bounds(String::leak(key)).is_some()
+        };
+        assert!(!shown("repo-00", cx));
+        assert!(shown("repo-01", cx) && shown("repo-02", cx));
+    }
+    click(cx, "Edit-harbour/repo-01");
+    click(cx, "Read only-harbour/repo-02");
+    click(cx, "pick-harbour/repo-00");
+    bench.draw(cx);
+    dialog.read_with(cx, |d, _| {
+        assert_eq!(d.repos.input.upgrades, ["harbour/repo-01"]);
+        assert_eq!(d.repos.input.repos.len(), 1);
+        assert_eq!(d.repos.input.repos[0].role, "reference");
+    });
+}
+
 const SETTINGS: &str = if cfg!(target_os = "macos") {
     "cmd-,"
 } else {

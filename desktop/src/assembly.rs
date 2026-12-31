@@ -352,6 +352,52 @@ impl Workbench {
         });
     }
 
+    pub(crate) fn sample_ticket(&mut self, github: bool, menu: bool, cx: &mut Context<Self>) {
+        self.assembly.dialog.as_ref().unwrap().update(cx, |d, cx| {
+            d.name.update(cx, |field, cx| field.set(String::new(), cx));
+            let source = if github {
+                Source::GitHub
+            } else {
+                Source::Linear
+            };
+            d.choose_source(source, cx);
+            if menu {
+                d.github = Some("harbour/payments-api".into());
+                d.choose_issue_repo(d.issue_focus.clone(), cx);
+            }
+        });
+    }
+
+    pub(crate) fn sample_pick(&mut self, id: &str, cx: &mut Context<Self>) {
+        let dialog = self.assembly.dialog.as_ref().unwrap();
+        dialog.update(cx, |d, _| d.repos.toggle(id.into()));
+    }
+
+    pub(crate) fn sample_query(&mut self, query: &str, cx: &mut Context<Self>) {
+        self.assembly.dialog.as_ref().unwrap().update(cx, |d, cx| {
+            d.search.update(cx, |field, cx| field.set(query.into(), cx));
+        });
+    }
+
+    /// Records news of a clone, then ends the attempt if it `failed`.
+    pub(crate) fn sample_progress(
+        &mut self,
+        news: &[v1::AssemblyProgress],
+        failed: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.assembly.dialog.as_ref().unwrap().update(cx, |d, cx| {
+            d.busy = Some(Busy::Working);
+            for news in news {
+                d.progress.record(news);
+            }
+            if failed {
+                let error = news.last().unwrap().error.clone();
+                d.complete(Err(Status::unknown(error)), cx);
+            }
+        });
+    }
+
     pub(crate) fn sample_deleted_account(&mut self, cx: &mut Context<Self>) {
         self.assembly.dialog.as_ref().unwrap().update(cx, |d, _| {
             d.replaced = true;
@@ -389,7 +435,56 @@ enum Busy {
 }
 
 #[derive(Default)]
-struct Progress(HashMap<String, v1::AssemblyProgress>);
+struct Progress(HashMap<String, Step>);
+
+/// One repository's latest news, and how far it has come in this attempt.
+#[derive(Clone, Default)]
+struct Step {
+    news: v1::AssemblyProgress,
+    cloned: i32,
+    /// How much of its bar is full, out of 100. It never falls.
+    bar: i32,
+}
+
+/// How much of the bar cloning fills. Checking out holds it there.
+const CLONED: i32 = 78;
+
+impl Step {
+    fn advance(&mut self, news: &v1::AssemblyProgress) {
+        if news.status == "advanced" {
+            let percent = news.percent.clamp(0, 100);
+            self.cloned = self.cloned.max(match news.phase.as_str() {
+                "Receiving objects" => percent * 9 / 10,
+                "Resolving deltas" => 90 + percent / 10,
+                _ => 0,
+            });
+        }
+        self.bar = self.bar.max(match (&*news.step, &*news.status) {
+            ("worktree", "completed") => 100,
+            ("worktree", _) | ("mirror", "completed") => CLONED,
+            _ => self.cloned * CLONED / 100,
+        });
+        self.news = news.clone();
+    }
+
+    fn ready(&self) -> bool {
+        self.news.step == "worktree" && self.news.status == "completed"
+    }
+
+    fn status(&self) -> String {
+        if self.news.status == "failed" {
+            self.news.error.clone()
+        } else if self.ready() {
+            strings::READY.into()
+        } else if self.news.step != "mirror" || self.news.status == "completed" {
+            strings::CHECKING_OUT.into()
+        } else if self.news.status == "advanced" {
+            strings::cloning(self.cloned)
+        } else {
+            strings::CLONING.into()
+        }
+    }
+}
 
 impl Progress {
     fn start(&mut self) {
@@ -397,12 +492,16 @@ impl Progress {
     }
 
     fn record(&mut self, update: &v1::AssemblyProgress) {
-        self.0.insert(update.repo.clone(), update.clone());
+        self.0
+            .entry(update.repo.clone())
+            .or_default()
+            .advance(update);
     }
 
     fn failure(&self, id: &str) -> Option<&str> {
         self.0
             .get(id)
+            .map(|step| &step.news)
             .filter(|p| p.status == "failed" && !p.error.is_empty())
             .map(|p| p.error.as_str())
     }
@@ -412,6 +511,8 @@ enum Menu {
     Owners,
     Runners,
     Bases(String, Option<Vec<String>>),
+    /// The repository a ticket number belongs to, and what gets the keyboard back.
+    Issue(FocusHandle),
 }
 
 struct Dialog {
@@ -455,7 +556,8 @@ struct Dialog {
     movement: Option<panel::Movement>,
     source: Source,
     github: Option<String>,
-    choose_github: bool,
+    issue_search: Entity<Input>,
+    issue_focus: FocusHandle,
     ticket: String,
     fetching: bool,
     ticket_error: String,
@@ -482,6 +584,12 @@ impl Dialog {
         let description = cx.new(|cx| Input::description(strings::DESCRIPTION, String::new(), cx));
         let branch = cx.new(|cx| Input::new(strings::BRANCH, String::new(), cx));
         let search = cx.new(|cx| Input::search(strings::SEARCH_REPOS, cx));
+        let issue_search = cx.new(|cx| Input::menu_search(strings::SEARCH_REPOS, cx));
+        cx.observe(&issue_search, |this, _, cx| {
+            this.menu_scroll.set_offset(Default::default());
+            cx.notify();
+        })
+        .detach();
         for input in [&name, &branch] {
             cx.observe(input, |this, _, cx| {
                 this.preview(cx);
@@ -542,7 +650,8 @@ impl Dialog {
             movement: None,
             source: Source::Name,
             github: None,
-            choose_github: false,
+            issue_search,
+            issue_focus: cx.focus_handle().tab_stop(true),
             ticket: String::new(),
             fetching: false,
             ticket_error: String::new(),
@@ -1018,6 +1127,45 @@ fn reconnect_reuses_form_only_for_same_ticket_and_entropy_with_a_fresh_claim() {
     assert!(!same_draft(&seed, &next));
 }
 
+// Catches a bar that empties between git's phases or at checkout, or starts a retry part full.
+#[test]
+fn a_clone_bar_never_goes_back() {
+    let mut progress = Progress::default();
+    let news = |step: &str, status: &str, phase: &str, percent| v1::AssemblyProgress {
+        repo: "org/a".into(),
+        step: step.into(),
+        status: status.into(),
+        phase: phase.into(),
+        percent,
+        ..Default::default()
+    };
+    let moving = |phase: &str, percent| news("mirror", "advanced", phase, percent);
+    for (news, status, bar) in [
+        (news("mirror", "started", "", 0), "Cloning", 0),
+        (moving("Enumerating objects", 100), "Cloning, 0%", 0),
+        (moving("Counting objects", 100), "Cloning, 0%", 0),
+        (moving("Compressing objects", 100), "Cloning, 0%", 0),
+        (moving("Receiving objects", 50), "Cloning, 45%", 35),
+        (moving("Receiving objects", 100), "Cloning, 90%", 70),
+        (moving("Resolving deltas", 0), "Cloning, 90%", 70),
+        (moving("Resolving deltas", 100), "Cloning, 100%", 78),
+        (moving("Checking connectivity", 3), "Cloning, 100%", 78),
+        (moving("Receiving objects", 10), "Cloning, 100%", 78),
+        (news("mirror", "completed", "", 0), "Checking out", 78),
+        (news("worktree", "started", "", 0), "Checking out", 78),
+        (news("worktree", "completed", "", 0), "Ready", 100),
+    ] {
+        progress.record(&news);
+        let step = &progress.0["org/a"];
+        let at = format!("{} {}", news.status, news.phase);
+        assert_eq!((&*step.status(), step.bar), (status, bar), "{at}");
+        assert_eq!(step.ready(), status == "Ready");
+    }
+    progress.start();
+    progress.record(&news("mirror", "started", "", 0));
+    assert_eq!(progress.0["org/a"].bar, 0);
+}
+
 #[test]
 fn picker_interleaved_progress_keeps_each_failure_until_a_fresh_attempt() {
     let mut progress = Progress::default();
@@ -1034,7 +1182,7 @@ fn picker_interleaved_progress_keeps_each_failure_until_a_fresh_attempt() {
         });
     }
     assert_eq!(progress.failure("org/b"), Some("denied"));
-    assert_eq!(progress.0["org/a"].status, "completed");
+    assert_eq!(progress.0["org/a"].news.status, "completed");
     assert_eq!(progress.failure("org/a"), None);
     progress.start();
     assert_eq!(progress.failure("org/b"), None);

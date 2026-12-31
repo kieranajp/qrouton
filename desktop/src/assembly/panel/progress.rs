@@ -12,13 +12,12 @@ impl Dialog {
                 strings::CREATING_SESSION
             }))
             .child(
-                tight(heading(Metrics(21., 27.)))
-                    .truncate()
-                    .child(if adding {
-                        self.session_name.clone()
-                    } else {
-                        self.name.read(cx).text().to_owned()
-                    }),
+                title(if adding {
+                    &self.session_name
+                } else {
+                    self.name.read(cx).text()
+                })
+                .flex_none(),
             )
             .child(mono(small()).truncate().child(self.preview.clone()));
         if self.window_close.is_some() {
@@ -33,24 +32,11 @@ impl Dialog {
         let picks = input.repos.iter().map(|p| (&p.id, p.role == "editing"));
         let upgrades = input.upgrades.iter().map(|id| (id, true));
         for (id, editing) in picks.chain(upgrades) {
-            let event = self.progress.0.get(id);
-            let (status, percent) = match event {
-                Some(p) if p.status == "failed" => (p.error.clone(), 0),
-                Some(p) if p.status == "completed" && p.step == "worktree" => {
-                    (strings::READY.to_owned(), 100)
-                }
-                Some(p) if p.status == "advanced" => (
-                    format!("{} {}%", p.phase, p.percent),
-                    p.percent.clamp(0, 100),
-                ),
-                Some(p) if p.step == "mirror" && p.status != "completed" => {
-                    (strings::CLONING.into(), 0)
-                }
-                Some(_) => (strings::CHECKING_OUT.into(), 0),
-                None => (strings::WAITING.into(), 0),
-            };
-            let step = format!("progress-{id}");
-            let done = ui::glide(step, percent as f32 / 100., 0.250, window, cx);
+            let step = self.progress.0.get(id);
+            let status = step.map_or(strings::WAITING.into(), Step::status);
+            let ready = step.is_some_and(Step::ready);
+            let bar = step.map_or(0., |step| step.bar as f32 / 100.);
+            let done = ui::glide(format!("progress-{id}"), bar, 0.250, window, cx);
             let (org, name) = id.split_once('/').unwrap_or(("", id));
             let detail = if editing {
                 org.to_owned()
@@ -65,14 +51,23 @@ impl Dialog {
                         row()
                             .px(units(12.))
                             .h(units(43.))
-                            .child(div().min_w_0().truncate().child(name.to_owned()))
+                            .child(repo_name(name))
                             .child(small().min_w_0().flex_1().truncate().child(detail))
-                            .child(small().child(status)),
+                            .child(
+                                mono(small())
+                                    .min_w_0()
+                                    .truncate()
+                                    .when(ready, |el| el.text_color(rgb(GREEN)))
+                                    .child(status),
+                            ),
                     )
                     .child(
-                        div()
-                            .h(units(5.))
-                            .child(div().h_full().bg(rgb(BLUE)).w(gpui::relative(done))),
+                        div().h(units(5.)).child(
+                            div()
+                                .h_full()
+                                .bg(rgb(if ready { GREEN } else { BLUE }))
+                                .w(gpui::relative(done)),
+                        ),
                     ),
             );
         }

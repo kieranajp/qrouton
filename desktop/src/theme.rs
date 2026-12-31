@@ -68,6 +68,7 @@ pub const SELECTION: u32 = 0x3a4460;
 pub const RED: u32 = 0xe08995;
 pub const DANGER_ON_KEY: u32 = 0xf2b0b8;
 pub const GREEN: u32 = 0xa0c795;
+pub const READING: u32 = 0x8fc4d6;
 pub const TEAL: u32 = 0x8fc4bc;
 pub const GOLD: u32 = 0xeed49f;
 pub const LAVENDER: u32 = 0xb7bdf8;

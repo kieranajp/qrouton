@@ -1656,6 +1656,52 @@ fn forms() {
         this.add_repos(cx);
         this.sample_picker(repositories(), session(), cx);
     });
+    let two = [SIZES[1], SIZES[4]];
+    for (name, github, menu) in [
+        ("new-session-linear", false, false),
+        ("new-session-github", true, false),
+        ("new-session-github-menu", true, true),
+    ] {
+        draw(name, &two, None, view, |this, _, cx| {
+            draft(this, false, cx);
+            this.sample_ticket(github, menu, cx);
+        });
+    }
+    draw("new-session-search", &two, None, view, |this, _, cx| {
+        draft(this, false, cx);
+        this.sample_query("e", cx);
+    });
+    let news = |name: &str, step: &str, status: &str, percent| v1::AssemblyProgress {
+        repo: format!("harbour/{name}"),
+        step: step.into(),
+        status: status.into(),
+        phase: "Receiving objects".into(),
+        percent,
+        ..Default::default()
+    };
+    draw("new-session-creating", &two, None, view, |this, _, cx| {
+        draft(this, true, cx);
+        let ready = news("payments-api", "worktree", "completed", 0);
+        let cloning = news("webhooks", "mirror", "advanced", 74);
+        this.sample_progress(&[ready, cloning], false, cx);
+    });
+    draw("new-session-failed", &two, None, view, |this, _, cx| {
+        draft(this, true, cx);
+        let mut failed = news("webhooks", "mirror", "failed", 0);
+        failed.error = "Couldn’t clone: Permission denied (publickey)".into();
+        this.sample_progress(&[failed], true, cx);
+    });
+    draw(
+        "add-repositories-picked",
+        &two,
+        None,
+        view,
+        |this, _, cx| {
+            this.add_repos(cx);
+            this.sample_picker(repositories(), session(), cx);
+            this.sample_pick("harbour/ledger", cx);
+        },
+    );
     window("switch-to-guided", view, |this, _, cx| {
         this.switch_guided(cx);
         this.sample_picker(repositories(), session(), cx);
