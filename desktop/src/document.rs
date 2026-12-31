@@ -48,6 +48,17 @@ enum Style {
 
 const PROBLEMS_HEIGHT: f32 = 132.;
 
+impl Style {
+    /// The colour of a changed line's plus or minus.
+    fn sign(&self) -> Option<u32> {
+        match self {
+            Self::Added => Some(GREEN),
+            Self::Removed => Some(RED),
+            _ => None,
+        }
+    }
+}
+
 struct Line {
     span: Range<usize>,
     style: Style,
@@ -65,6 +76,8 @@ pub(crate) struct Source {
     /// Whether its code has been coloured, or is waiting to be.
     coloured: Cell<bool>,
     files: Vec<diff::File>,
+    /// The repositories in a patch of every one.
+    covered: Option<String>,
     additions: usize,
     deletions: usize,
 }
@@ -166,7 +179,11 @@ impl Source {
             .find(|s| s.summary())
             .map_or(0..0, |s| paragraph(&blocks, s.lines.start + 1..s.lines.end));
         let files = diff::files(&doc.text, &lines);
+        let covered = (doc.format == "diff")
+            .then(|| diff::covered(&doc.text))
+            .flatten();
         Self {
+            covered,
             blocks,
             decision_details,
             decision_count,
@@ -1238,7 +1255,7 @@ impl DocumentPane {
         let patch = doc.format == "diff";
 
         if patch && !source.files.is_empty() {
-            body = body.child(diff::overview(reader, compact));
+            body = body.child(diff::overview(reader, &title.label, compact));
         }
         if held && !self.inputs.comparing {
             body = body.child(
@@ -1360,7 +1377,10 @@ impl DocumentPane {
         let full = &doc.text[span.clone()];
         let hits = overlapping(&reader.matches, span);
         let mut text = full;
-        let mut row = div().w_full().min_h(units(CODE.1));
+        let mut row = div()
+            .w_full()
+            .min_h(units(if patch { DIFF.1 } else { CODE.1 }));
+        let mut header = None;
         if patch
             && !raw
             && let Some(file) = source.file(i)
@@ -1368,7 +1388,7 @@ impl DocumentPane {
             let collapsed = reader.collapsed.contains(&file.start);
             if i == file.start {
                 if collapsed || hits.is_empty() {
-                    row = self.file_header(row, id, file);
+                    header = Some(file);
                     text = &file.path;
                 }
             } else if collapsed || hits.is_empty() && line.style == Style::Metadata {
@@ -1402,6 +1422,9 @@ impl DocumentPane {
                 literal.top = parsed.top || opens;
                 literal.bottom = parsed.bottom || parsed.fence && !opens;
             }
+            if patch && let Some(colour) = line.style.sign() {
+                literal.colour(0..1, colour);
+            }
             &literal
         };
         let deciding = match reader
@@ -1430,17 +1453,24 @@ impl DocumentPane {
                 .text_color(rgb(ON_KEY))
                 .when(selected, |d| d.child(measure()))
         } else if patch {
-            CODE.apply(mono(row))
+            DIFF.apply(mono(row))
         } else {
             SOURCE.apply(mono(row))
         };
-        if patch {
-            row = row.px(units(if compact { 8. } else { 14. }));
+        if header.is_some() {
+            row = row
+                .flex_1()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis_start()
+                .text_color(rgb(BRIGHT));
+        } else if patch {
+            row = row.px(units(diff::patch_pad(compact)));
             if !raw {
                 row = row.bg(rgb(WELL));
                 if let Some((old, new)) = line.numbers {
                     let gutter = |num: Option<usize>| {
-                        LABEL
+                        Metrics(LABEL.0, DIFF.1)
                             .apply(mono(div()))
                             .flex_none()
                             .min_w(units(if compact { 21. } else { 30. }))
@@ -1539,14 +1569,13 @@ impl DocumentPane {
                     .child(n.to_string()),
             );
         }
+        let tint = |colour| rgb(if raw { PANEL } else { WELL }).blend(rgb(colour).opacity(0.10));
         row = match line.style {
-            Style::File => row
-                .bg(rgb(SHELL))
-                .py(units(8.))
-                .border_b_1()
-                .border_color(rgb(LINE)),
-            Style::Added => row.bg(rgb(GREEN).opacity(0.10)),
-            Style::Removed => row.bg(rgb(RED).opacity(0.10)),
+            _ if header.is_some() => row,
+            Style::File => row.bg(rgb(WELL)).py(units(8.)),
+            Style::Added => row.bg(tint(GREEN)),
+            Style::Removed => row.bg(tint(RED)),
+            Style::Code if patch => row.text_color(rgb(DIM)),
             Style::Hunk => row.bg(rgb(WELL)).text_color(rgb(ACCENT_TEXT)).py(units(4.)),
             Style::Metadata => row.text_color(rgb(DIM)),
             _ => row,
@@ -1613,6 +1642,9 @@ impl DocumentPane {
             },
             cx,
         );
+        if let Some(file) = header {
+            return self.file_header(content, id, file, compact);
+        }
         // A list measures a row without its margins.
         let content = if marked {
             column().w_full().child(content).into_any_element()

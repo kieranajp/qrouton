@@ -171,9 +171,10 @@ struct Column {
 impl Column {
     fn text(&self, range: Range<usize>, height: Pixels) -> AnyElement {
         let start = range.start;
+        let span = range.clone();
         let text = StyledText::new(self.cell.text[range.clone()].to_owned())
             .with_highlights(layout::highlights(&self.styles, range));
-        self.layout.push(start, text.layout(), height);
+        self.layout.push(span, text.layout(), height);
         if self.tips.is_empty() {
             return text.into_any_element();
         }

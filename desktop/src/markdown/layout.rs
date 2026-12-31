@@ -10,19 +10,32 @@ pub(super) const GAP: f32 = 16.;
 pub(super) const PAD: f32 = 6.;
 
 #[derive(Default, Clone)]
-pub(crate) struct Layout(Rc<RefCell<Vec<(usize, TextLayout, Pixels)>>>);
+pub(crate) struct Layout(Rc<RefCell<Vec<(Range<usize>, TextLayout, Pixels)>>>);
+
+/// The index in the whole text of one in the text drawn, which may have lost its start.
+fn whole(drawn: usize, shown: usize, len: usize) -> usize {
+    if shown == len {
+        drawn
+    } else if drawn < "…".len() {
+        0
+    } else {
+        (drawn + len).saturating_sub(shown)
+    }
+}
 
 impl Layout {
-    pub(super) fn push(&self, start: usize, layout: &TextLayout, height: Pixels) {
-        self.0.borrow_mut().push((start, layout.clone(), height));
+    pub(super) fn push(&self, range: Range<usize>, layout: &TextLayout, height: Pixels) {
+        self.0.borrow_mut().push((range, layout.clone(), height));
     }
 
     pub fn index_for_position(&self, point: Point<Pixels>) -> Result<usize, usize> {
         let fragments = self.0.borrow();
         let mut edge = 0;
-        for (start, text, height) in fragments.iter() {
+        for (range, text, height) in fragments.iter() {
+            let start = &range.start;
             if *height == px(0.) {
-                return text.index_for_position(point);
+                let index = |i| whole(i, text.len(), range.len());
+                return text.index_for_position(point).map(index).map_err(index);
             }
             let b = text.bounds();
             if point.y < b.center().y - *height / 2. {
@@ -46,11 +59,13 @@ impl Layout {
 
     pub fn position_for_index(&self, index: usize) -> Option<Point<Pixels>> {
         let fragments = self.0.borrow();
-        let (start, text, _) = fragments
+        let (range, text, _) = fragments
             .iter()
             .rev()
-            .find(|(start, _, _)| *start <= index)?;
-        text.position_for_index((index - start).min(text.len()))
+            .find(|(range, _, _)| range.start <= index)?;
+        // Counted from the end, since a line cut short loses its start.
+        let after = range.len().saturating_sub(index - range.start);
+        text.position_for_index(text.len().saturating_sub(after))
     }
 }
 
@@ -492,4 +507,16 @@ fn brief_preserves_an_explicit_break_before_a_single_word() {
     let pieces = wrap(cell, px(100.), px(1.), &[], |r, _| px(r.len() as f32));
     let last = pieces.last().unwrap();
     assert_eq!((last.line, &cell.text[last.range.clone()]), (1, "three"));
+}
+
+// Catches a selection that starts at the wrong letter, or inside one, on a path cut at its start.
+#[test]
+fn a_line_that_lost_its_start_still_counts_from_the_whole() {
+    let full = "docs/é/plan.md";
+    let shown = "…/plan.md";
+    let at = |drawn| whole(drawn, shown.len(), full.len());
+    assert_eq!(at(0), 0);
+    assert_eq!(&full[at("…".len())..], "/plan.md");
+    assert_eq!(at(shown.len()), full.len());
+    assert_eq!(whole(4, full.len(), full.len()), 4);
 }

@@ -50,6 +50,24 @@ pub(super) fn files(text: &str, lines: &[Line]) -> Vec<File> {
     files
 }
 
+/// What a patch of every repository says it covers, from the header above each one.
+pub(super) fn covered(text: &str) -> Option<String> {
+    let mut names = text.lines().filter_map(|line| {
+        let folder = line.strip_prefix("=== ")?.strip_suffix("/ ===")?;
+        folder.rsplit('/').next()
+    });
+    let first = names.next()?;
+    match names.count() {
+        0 => Some(first.to_owned()),
+        more => Some(format!("{} repositories", more + 1)),
+    }
+}
+
+/// The repository in the label of a tab that shows one.
+fn named(label: &str) -> Option<&str> {
+    label.strip_prefix("diff:").filter(|name| !name.is_empty())
+}
+
 impl Source {
     pub(super) fn file(&self, i: usize) -> Option<&File> {
         let end = self.files.partition_point(|f| f.start <= i);
@@ -104,6 +122,10 @@ impl Workspace {
     }
 }
 
+pub(super) fn patch_pad(compact: bool) -> f32 {
+    if compact { 8. } else { 14. }
+}
+
 fn counts(plus: usize, minus: usize) -> Div {
     row()
         .gap(units(GAP))
@@ -111,7 +133,7 @@ fn counts(plus: usize, minus: usize) -> Div {
         .child(div().text_color(rgb(RED)).child(format!("−{minus}")))
 }
 
-pub(super) fn overview(reader: &Reader, compact: bool) -> Div {
+pub(super) fn overview(reader: &Reader, label: &str, compact: bool) -> Div {
     let source = &reader.source;
     let n = source.files.len();
     let count = if n == 1 {
@@ -119,23 +141,35 @@ pub(super) fn overview(reader: &Reader, compact: bool) -> Div {
     } else {
         format!("{n} files")
     };
-    row()
-        .gap(units(MAIN_GAP))
-        .flex_wrap()
+    let repository = named(label)
+        .map(str::to_owned)
+        .or_else(|| source.covered.clone());
+    column()
         .flex_none()
-        .px(units(if compact { 10. } else { READING_MARGIN }))
-        .pb(units(10.))
+        .px(units(if compact { 12. } else { READING_MARGIN }))
+        .pb(units(18.))
+        .child(secondary().child("Change overview"))
+        .child(heading(READER_TITLE).child(count))
         .child(
-            div()
-                .font_weight(FontWeight::SEMIBOLD)
-                .child("Change overview"),
+            row()
+                .flex_wrap()
+                .children(repository.map(|name| {
+                    secondary()
+                        .debug_selector(|| "diff-repository".into())
+                        .child(name)
+                }))
+                .child(counts(source.additions, source.deletions)),
         )
-        .child(secondary().child(count))
-        .child(counts(source.additions, source.deletions))
 }
 
 impl DocumentPane {
-    pub(super) fn file_header(&self, el: Div, id: &str, file: &File) -> Div {
+    pub(super) fn file_header(
+        &self,
+        path: gpui::AnyElement,
+        id: &str,
+        file: &File,
+        compact: bool,
+    ) -> gpui::AnyElement {
         let r = &self.workspace.readers[id];
         let collapsed = r.collapsed.contains(&file.start);
         let label = format!(
@@ -144,7 +178,17 @@ impl DocumentPane {
             file.path
         );
         let control = Control::disclosure(format!("file-{}", file.start), label, "", !collapsed);
-        el.gap(units(GAP))
+        let first = r
+            .source
+            .files
+            .first()
+            .is_some_and(|f| f.start == file.start);
+        let line = DIFF
+            .apply(mono(row()))
+            .w_full()
+            .px(units(patch_pad(compact)))
+            .py(units(8.))
+            .bg(rgb(WELL))
             .child(self.bind(
                 control,
                 Intent::Patch(
@@ -153,9 +197,21 @@ impl DocumentPane {
                     Patch::Toggle(file.start),
                 ),
             ))
-            .child(secondary().child(file.change))
-            .when(file.binary, |d| d.child(secondary().child("Binary")))
-            .child(counts(file.plus, file.minus))
+            .child(path)
+            .child(
+                row()
+                    .flex_none()
+                    .debug_selector(|| format!("file-facts-{}", file.start))
+                    .text_color(rgb(DIM))
+                    .child(file.change)
+                    .when(file.binary, |d| d.child("Binary"))
+                    .child(counts(file.plus, file.minus)),
+            );
+        column()
+            .w_full()
+            .when(!first, |d| d.pt(units(10.)))
+            .child(line)
+            .into_any_element()
     }
     pub(super) fn patch_footer(&self, id: &str, compact: bool) -> Div {
         let r = &self.workspace.readers[id];
@@ -212,4 +268,17 @@ fn per_file_counts_ignore_headers_and_distinguish_renames_from_binary_additions(
             ("e", "Added", true, 0, 0)
         ]
     );
+}
+
+// Catches a diff that doesn’t say which repository it is from.
+#[test]
+fn a_diff_names_its_repository() {
+    assert_eq!(named("diff:payments-api"), Some("payments-api"));
+    assert_eq!(named("diff"), None);
+    let header =
+        |name: &str| format!("\n=== {name}/ ===\ndiff --git a/a b/a\n@@ -1 +1 @@\n+=== b/ ===\n");
+    assert_eq!(covered(&header("src/web")).as_deref(), Some("web"));
+    let three = ["src/web", "src/api", "kiosk"].map(header).concat();
+    assert_eq!(covered(&three).as_deref(), Some("3 repositories"));
+    assert_eq!(covered("diff --git a/a b/a\n"), None);
 }

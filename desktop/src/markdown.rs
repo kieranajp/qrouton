@@ -151,6 +151,17 @@ impl Block {
         }
     }
 
+    /// Colours part of a row's first cell.
+    pub fn colour(&mut self, range: Range<usize>, colour: u32) {
+        let style = HighlightStyle {
+            color: Some(gpui::rgb(colour).into()),
+            ..Default::default()
+        };
+        if let Some(cell) = self.cells.first_mut() {
+            Rc::make_mut(cell).emphasis.push((range, style));
+        }
+    }
+
     /// The row without the colon after its first word, which gets a style of its own.
     pub fn lead(&self, start: usize, word: &str, style: HighlightStyle) -> Option<Self> {
         let rest = self.cells.first()?.suffix(start + word.len() + 1)?;
