@@ -110,10 +110,10 @@ fn working(summary: Option<&v1::AgentSummary>) -> i32 {
 impl Rpc {
     async fn dirty(&self, slug: String) -> Result<Vec<String>, tonic::Status> {
         Ok(SessionServiceClient::new(self.channel.clone())
-            .uncommitted(
-                self.identity
-                    .request(v1::SessionServiceUncommittedRequest { slug }),
-            )
+            .uncommitted(self.identity.request(v1::SessionServiceUncommittedRequest {
+                slug,
+                ..Default::default()
+            }))
             .await?
             .into_inner()
             .repositories)
@@ -166,7 +166,10 @@ impl Rpc {
                     return Err(tonic::Status::aborted(strings::SESSION_CHANGED));
                 }
                 client
-                    .cleanup(id.request(v1::SessionServiceCleanupRequest { slug }))
+                    .cleanup(id.request(v1::SessionServiceCleanupRequest {
+                        slug,
+                        ..Default::default()
+                    }))
                     .await?;
             }
             _ => (),

@@ -35,6 +35,16 @@ func (n *notFound) Error() string { return n.text }
 
 func (n *notFound) Is(target error) bool { return target == ErrNotFound }
 
+// ErrCleanupRefused means that what a clean up would lose is not what the user
+// confirmed, so nothing was deleted.
+var ErrCleanupRefused = errors.New("clean up was refused")
+
+type cleanupRefused struct{ text string }
+
+func (c *cleanupRefused) Error() string { return c.text }
+
+func (c *cleanupRefused) Is(target error) bool { return target == ErrCleanupRefused }
+
 var ErrTerminalNotStarted = errors.New("terminal is not started")
 
 var ErrNoThoughtsRoot = errors.New("this session's thoughts are in no thoughts root")

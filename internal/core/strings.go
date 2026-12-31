@@ -319,3 +319,11 @@ const (
 	// startsQueued is how many starts may wait behind the one running.
 	startsQueued = 4
 )
+
+// Why a clean up deleted nothing. A dialog shows these as they are.
+const (
+	cleanupChanged = "The uncommitted files changed, so nothing was deleted."
+	cleanupFound   = "There are uncommitted files after all, so nothing was deleted."
+	cleanupUnread  = "Couldn’t check the uncommitted files again, so nothing was deleted."
+	cleanupStopped = " The agent has stopped."
+)

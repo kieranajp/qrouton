@@ -2168,14 +2168,20 @@ async fn first_run_ticket_ownership_empty_draft_refusal_clone_retry_roles_and_cl
     let root = path.parent().unwrap().join(&pair);
     std::fs::write(root.join("src/api/pending"), "local").unwrap();
     let dirty = sessions
-        .uncommitted(id.request(v1::SessionServiceUncommittedRequest { slug: pair.clone() }))
+        .uncommitted(id.request(v1::SessionServiceUncommittedRequest {
+            slug: pair.clone(),
+            ..Default::default()
+        }))
         .await
         .unwrap()
         .into_inner()
         .repositories;
     assert_eq!(dirty, ["fixture/api"]);
     sessions
-        .cleanup(id.request(v1::SessionServiceCleanupRequest { slug: pair }))
+        .cleanup(id.request(v1::SessionServiceCleanupRequest {
+            slug: pair,
+            ..Default::default()
+        }))
         .await
         .unwrap();
     assert!(!root.exists());

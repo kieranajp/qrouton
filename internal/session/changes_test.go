@@ -1,0 +1,275 @@
+package session
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/kieranajp/qrouton/internal/sessionpaths"
+)
+
+// changedSession is a session holding org/api and org/web, both clean.
+func changedSession(t *testing.T) (root, dir string, checkouts map[string]string) {
+	t.Helper()
+	requireGit(t)
+	root, m := createdSession(t, selection(t, "api", RepoRoleEditing), selection(t, "web", RepoRoleReference))
+	dir = filepath.Join(root, m.Slug)
+	return root, dir, map[string]string{"api": m.Repos[0].Dir(dir), "web": m.Repos[1].Dir(dir)}
+}
+
+func put(t *testing.T, path, text string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func findChanges(t *testing.T, root, dir string) Changes {
+	t.Helper()
+	found, err := FindChanges(t.Context(), root, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if found.State == "" {
+		t.Fatal("an answer with no fingerprint reads as an old daemon's")
+	}
+	return found
+}
+
+func listed(changes RepoChanges) map[string]FileState {
+	files := map[string]FileState{}
+	for _, file := range changes.Files {
+		files[file.Path] = file.State
+	}
+	return files
+}
+
+// Catches a file that a clean up would delete missing from the list, or named wrongly.
+func TestUncommittedFilesAreEachListedWithWhatHappened(t *testing.T) {
+	t.Parallel()
+	root, dir, repos := changedSession(t)
+	api := repos["api"]
+	if found := findChanges(t, root, dir); !found.Clean() {
+		t.Fatalf("clean checkouts = %+v", found)
+	}
+	for _, name := range []string{"edited", "gone", "moved", "untracked", "swapped/inner"} {
+		put(t, filepath.Join(api, name), name+"\n")
+	}
+	gitIn(t, api, "add", ".")
+	gitIn(t, api, "-c", "user.name=T", "-c", "user.email=t@example.test", "commit", "-qm", "files")
+	// A user's own settings must not hide files.
+	gitIn(t, api, "config", "status.showUntrackedFiles", "no")
+	gitIn(t, api, "config", "status.renames", "true")
+	gitIn(t, api, "config", "core.fsmonitor", "printf 'token\\0'")
+
+	put(t, filepath.Join(api, "edited"), "edited again\n")
+	if err := os.Remove(filepath.Join(api, "gone")); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, api, "mv", "moved", "renamed")
+	gitIn(t, api, "rm", "-q", "--cached", "untracked")
+	put(t, filepath.Join(api, "staged"), "staged\n")
+	gitIn(t, api, "add", "staged")
+	put(t, filepath.Join(api, "folder", "deep", "a b.txt"), "x")
+	put(t, filepath.Join(api, "line\nbreak"), "x")
+	odd := "caf\xe9"
+	if err := os.WriteFile(filepath.Join(api, odd), []byte("x"), 0o644); err != nil {
+		odd = "" // Some filesystems refuse a name that is not UTF-8.
+	}
+	if err := os.RemoveAll(filepath.Join(api, "swapped")); err != nil {
+		t.Fatal(err)
+	}
+	outside := t.TempDir()
+	put(t, filepath.Join(outside, "secret"), "x")
+	if err := os.Symlink(outside, filepath.Join(api, "swapped")); err != nil {
+		t.Fatal(err)
+	}
+	put(t, filepath.Join(api, "nested", "work.txt"), "x")
+	gitIn(t, filepath.Join(api, "nested"), "init", "-q")
+	gitIn(t, api, "init", "-q", "bare nested")
+
+	want := map[string]FileState{
+		"edited": FileChanged, "gone": FileDeleted, "moved": FileDeleted, "renamed": FileNew,
+		"untracked": FileChanged, "staged": FileNew, "folder/deep/a b.txt": FileNew, "line\nbreak": FileNew,
+		"swapped/inner": FileDeleted, "swapped": FileNew, "nested/work.txt": FileNew, "bare nested/": FileNew,
+	}
+	if odd != "" {
+		want[odd] = FileNew
+	}
+	found := findChanges(t, root, dir)
+	if len(found.Repos) != 1 || found.Repos[0].Name != "org/api" || len(found.Unchecked) != 0 {
+		t.Fatalf("changes = %+v", found)
+	}
+	if got := listed(found.Repos[0]); !maps.Equal(got, want) || found.Repos[0].Total != len(want) {
+		t.Fatalf("%d files = %q\nwant %q", found.Repos[0].Total, got, want)
+	}
+}
+
+// Catches a change that leaves the list alike going unnoticed, and a second look at the
+// same files reading as a change.
+func TestTheStateMovesWithEveryChangeToWhatWouldBeLost(t *testing.T) {
+	t.Parallel()
+	root, dir, repos := changedSession(t)
+	api := repos["api"]
+	file := filepath.Join(api, "README.md")
+	link, nested := filepath.Join(api, "link"), filepath.Join(api, "nested", "src", "work.txt")
+	put(t, file, "one\n")
+	put(t, filepath.Join(api, "gone"), "one\n")
+	put(t, nested, "one\n")
+	gitIn(t, filepath.Join(api, "nested"), "init", "-q")
+	if err := os.Symlink("one", link); err != nil {
+		t.Fatal(err)
+	}
+	stamp := time.Now().Add(-time.Hour)
+	edits := []struct {
+		name string
+		edit func() error
+	}{
+		{"a longer file", func() error { return os.WriteFile(file, []byte("longer\n"), 0o644) }},
+		{"a new time", func() error { return os.Chtimes(file, stamp, stamp) }},
+		{"a new mode", func() error { return os.Chmod(file, 0o755) }},
+		{"a link pointed elsewhere", func() error { return errors.Join(os.Remove(link), os.Symlink("two", link)) }},
+		{"a file in a nested repository", func() error { return os.WriteFile(nested, []byte("longer\n"), 0o644) }},
+		{"a staged file", func() error { gitIn(t, api, "add", "README.md"); return nil }},
+		{"a removed file", func() error { return os.Remove(filepath.Join(api, "gone")) }},
+		{"another repository", func() error { return os.WriteFile(filepath.Join(repos["web"], "new"), nil, 0o644) }},
+	}
+	before := findChanges(t, root, dir).State
+	for _, step := range edits {
+		if again := findChanges(t, root, dir).State; again != before {
+			t.Fatalf("before %s: looking twice gave two states", step.name)
+		}
+		if err := step.edit(); err != nil {
+			t.Fatal(err)
+		}
+		after := findChanges(t, root, dir).State
+		if after == before {
+			t.Errorf("%s left the state as it was", step.name)
+		}
+		before = after
+	}
+}
+
+// Catches one broken repository hiding the files in another, or passing as clean.
+func TestARepositoryThatCannotBeReadIsNamedBesideTheOthersFiles(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		breaks func(t *testing.T, web string)
+		// kept is a file that still has to be listed.
+		kept string
+	}{
+		"git data gone": {func(t *testing.T, web string) {
+			put(t, filepath.Join(web, "lost.txt"), "x")
+			if err := os.Remove(filepath.Join(web, ".git")); err != nil {
+				t.Fatal(err)
+			}
+		}, ""},
+		"a broken index": {func(t *testing.T, web string) {
+			put(t, gitIn(t, web, "rev-parse", "--path-format=absolute", "--git-path", "index"), "not an index")
+		}, ""},
+		"too slow": {func(t *testing.T, web string) {
+			gitIn(t, web, "config", "filter.slow.clean", "sleep 60")
+			put(t, filepath.Join(web, ".gitattributes"), "README.md filter=slow\n")
+			readme := filepath.Join(web, "README.md")
+			body, err := os.ReadFile(readme)
+			if err != nil {
+				t.Fatal(err)
+			}
+			put(t, readme, strings.ToUpper(string(body)))
+		}, ""},
+		"a locked folder": {func(t *testing.T, web string) {
+			requirePermissionChecks(t)
+			put(t, filepath.Join(web, "seen.txt"), "x")
+			put(t, filepath.Join(web, "locked", "unseen.txt"), "x")
+			lockDir(t, filepath.Join(web, "locked"), 0)
+		}, "seen.txt"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			root, dir, repos := changedSession(t)
+			// An enclosing repository must not answer for a checkout that lost its own.
+			gitIn(t, root, "init", "-q")
+			put(t, filepath.Join(repos["api"], "new.txt"), "x")
+			sound := findChanges(t, root, dir)
+			tc.breaks(t, repos["web"])
+
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			found, err := FindChanges(ctx, root, dir)
+			if slow := ctx.Err() != nil; slow != (name == "too slow") {
+				t.Fatalf("ran out of time: %v", slow)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(found.Unchecked, []string{"org/web"}) || found.Clean() {
+				t.Fatalf("unchecked = %q", found.Unchecked)
+			}
+			if found.State == sound.State {
+				t.Fatal("the state does not cover what could not be read")
+			}
+			if len(found.Repos) == 0 || !maps.Equal(listed(found.Repos[0]), map[string]FileState{"new.txt": FileNew}) {
+				t.Fatalf("the sound repository = %+v", found.Repos)
+			}
+			if tc.kept != "" && (len(found.Repos) != 2 || listed(found.Repos[1])[tc.kept] != FileNew) {
+				t.Fatalf("the readable part = %+v", found.Repos)
+			}
+		})
+	}
+}
+
+// Catches a long list sent whole, counted short, or fingerprinted only as far as it is shown.
+func TestALongListIsCutButCountedAndFingerprintedWhole(t *testing.T) {
+	t.Parallel()
+	root, dir, repos := changedSession(t)
+	last := ""
+	for i := range maxListedFiles + 7 {
+		last = filepath.Join(repos["api"], "many", fmt.Sprintf("%04d", i))
+		put(t, last, "x")
+	}
+	found := findChanges(t, root, dir)
+	if got := found.Repos[0]; len(got.Files) != maxListedFiles || got.Total != maxListedFiles+7 {
+		t.Fatalf("listed %d of %d", len(got.Files), got.Total)
+	}
+	put(t, last, "longer")
+	if findChanges(t, root, dir).State == found.State {
+		t.Fatal("an edit past the end of the list went unnoticed")
+	}
+}
+
+// Catches a check that reads another session's files, or follows a linked session folder.
+func TestChangesAreOnlyThoseOfTheSessionAskedFor(t *testing.T) {
+	t.Parallel()
+	root, dir, repos := changedSession(t)
+	put(t, filepath.Join(repos["api"], "new.txt"), "x")
+	elsewhere := sessionsRoot(t)
+	link := filepath.Join(elsewhere, filepath.Base(dir))
+	if err := os.Symlink(dir, link); err != nil {
+		t.Fatal(err)
+	}
+	if found := findChanges(t, elsewhere, link); !found.Clean() {
+		t.Fatalf("a link takes nothing with it, but %+v was listed", found)
+	}
+	stray := filepath.Join(root, "stray")
+	body, err := os.ReadFile(sessionpaths.Manifest(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	put(t, sessionpaths.Manifest(stray), string(body))
+	if _, err := FindChanges(t.Context(), root, stray); err == nil || !strings.Contains(err.Error(), "stray") {
+		t.Fatalf("another session's manifest = %v", err)
+	}
+	if _, err := FindChanges(t.Context(), root, filepath.Join(root, "missing")); err == nil {
+		t.Fatal("a session with no manifest was called clean")
+	}
+}

@@ -63,6 +63,7 @@ var wireErrors = []struct {
 	{core.ErrNotFound, codes.NotFound, "NOT_FOUND"},
 	{core.ErrNoConversation, codes.FailedPrecondition, "NO_CONVERSATION"},
 	{core.ErrProfileUnswitchable, codes.FailedPrecondition, "PROFILE_UNSWITCHABLE"},
+	{core.ErrCleanupRefused, codes.Aborted, "CLEANUP_REFUSED"},
 	{core.ErrGroupNotDrained, codes.Aborted, "GROUP_NOT_DRAINED"},
 	{core.ErrNoEditorCommand, codes.FailedPrecondition, "NO_EDITOR_COMMAND"},
 	{core.ErrNoViewport, codes.FailedPrecondition, "NO_VIEWPORT"},
