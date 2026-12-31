@@ -1,6 +1,7 @@
 package session
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -41,10 +42,47 @@ func gitCommand(ctx context.Context, args ...string) *exec.Cmd {
 // gitFailed names the context's cause when there is one: a killed git says only
 // "signal: killed", which reads the same for a cancel and a stall.
 func gitFailed(ctx context.Context, args []string, err error, output []byte) error {
-	if cause := context.Cause(ctx); cause != nil {
+	cause := context.Cause(ctx)
+	if cause != nil {
 		err = cause
 	}
-	return fmt.Errorf("git %v: %w\n%s", args, err, output)
+	return &gitError{args: args, err: err, output: string(output), stopped: cause != nil}
+}
+
+// mirrorFailed shortens a failed clone or fetch to one line and keeps git's own error inside.
+func mirrorFailed(format string, err error) error {
+	var failed *gitError
+	if !errors.As(err, &failed) {
+		return err
+	}
+	return &mirrorError{text: fmt.Sprintf(format, failed.reason()), err: err}
+}
+
+// gitReason picks the line of git's output that says what went wrong, or is empty. A server's
+// own refusal is its first ERROR line. Otherwise the most specific line comes last.
+func gitReason(output string) string {
+	var specific, general string
+	for line := range strings.FieldsFuncSeq(output, func(r rune) bool { return r == '\n' || r == '\r' }) {
+		line = strings.TrimSpace(line)
+		if line == "" || progressPattern.MatchString(line) || startsWithAny(line, gitChatter) {
+			continue
+		}
+		text := strings.TrimSuffix(gitErrorPrefix.ReplaceAllString(line, ""), ".")
+		switch {
+		case text == "":
+		case strings.HasPrefix(line, gitServerError):
+			return text
+		case startsWithAny(text, gitGeneralErrors):
+			general = cmp.Or(general, text)
+		default:
+			specific = text
+		}
+	}
+	return cmp.Or(specific, general)
+}
+
+func startsWithAny(line string, prefixes []string) bool {
+	return slices.ContainsFunc(prefixes, func(prefix string) bool { return strings.HasPrefix(line, prefix) })
 }
 
 // lingeredOnly is a git that succeeded while something it started, such as an
@@ -135,10 +173,10 @@ func (w *stallWatch) Write(p []byte) (int, error) {
 // progressScanner takes git's stderr as it arrives rather than by line: git
 // separates updates with carriage returns, so a line scanner would deliver one
 // enormous line at the end and report nothing until then. The capped tail is
-// for error reporting.
+// for error reporting: git says what went wrong last.
 type progressScanner struct {
 	onProgress  func(phase string, percent int)
-	tailText    strings.Builder
+	tailText    []byte
 	lastPhase   string
 	lastPercent int
 	lastEmit    time.Time
@@ -146,8 +184,9 @@ type progressScanner struct {
 
 func (s *progressScanner) Write(p []byte) (int, error) {
 	chunk := string(p)
-	if s.tailText.Len() < progressTailLimit {
-		s.tailText.WriteString(chunk)
+	s.tailText = append(s.tailText, p...)
+	if extra := len(s.tailText) - progressTailLimit; extra > 0 {
+		s.tailText = slices.Delete(s.tailText, 0, extra)
 	}
 	if s.onProgress == nil {
 		return len(p), nil
@@ -165,7 +204,7 @@ func (s *progressScanner) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func (s *progressScanner) tail() string { return strings.TrimSpace(s.tailText.String()) }
+func (s *progressScanner) tail() string { return strings.TrimSpace(string(s.tailText)) }
 
 // lastProgress reports the most recent phase and percentage in a chunk of git's
 // stderr; a chunk may carry several updates and only the newest is worth drawing.
@@ -198,9 +237,13 @@ func ensureMirror(ctx context.Context, root, org, repo, url, defaultBranch strin
 	defer unlock()
 	if _, err := os.Stat(mp); os.IsNotExist(err) {
 		if err := cloneMirror(ctx, url, mp, onProgress); err != nil {
-			return err
+			return mirrorFailed(cloneFailedFormat, err)
 		}
 	}
+	return mirrorFailed(fetchFailedFormat, fetchMirror(ctx, mp, defaultBranch, onProgress))
+}
+
+func fetchMirror(ctx context.Context, mp, defaultBranch string, onProgress func(phase string, percent int)) error {
 	// Set the remote-tracking-only refspec on every call, not just right after clone: a bare
 	// clone configures no fetch refspec, so an interrupted first run (or a failed config step)
 	// would otherwise leave a mirror that never populates refs/remotes/origin/* — worktree

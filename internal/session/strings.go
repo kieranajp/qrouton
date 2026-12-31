@@ -4,6 +4,7 @@ package session
 // scaffold a fresh session starts with.
 
 import (
+	"regexp"
 	"time"
 
 	"github.com/kieranajp/qrouton/internal/kinds"
@@ -167,6 +168,32 @@ const (
 	gitFirstOutputStallText = "it said nothing in its first %s"
 	gitOutputStallText      = "it reported no progress for %s"
 )
+
+const (
+	cloneFailedFormat = "Couldn’t clone: %s"
+	fetchFailedFormat = "Couldn’t fetch: %s"
+
+	// gitServerError starts a line the Git host wrote itself.
+	gitServerError = "ERROR:"
+)
+
+// gitErrorPrefix is who is speaking, which the reader does not need.
+var gitErrorPrefix = regexp.MustCompile(`^(?:(?:fatal|error|ERROR|ssh|git@[^:\s]+):\s*)+`)
+
+// gitChatter starts lines that never say what went wrong.
+var gitChatter = []string{
+	"Cloning into",
+	"Warning: Permanently added",
+	"Please make sure you have the correct access rights",
+	"and the repository exists",
+}
+
+// gitGeneralErrors start lines that only follow from an earlier one.
+var gitGeneralErrors = []string{
+	"Could not read from remote repository",
+	"early EOF",
+	"fetch-pack: invalid index-pack output",
+}
 
 // partialCloneSuffix marks a mirror still being cloned.
 const partialCloneSuffix = ".partial"

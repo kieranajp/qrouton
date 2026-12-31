@@ -76,3 +76,44 @@ var ErrInvalidConversation = errors.New("invalid conversation record")
 
 // ErrGitStalled means git was stopped after a stretch with nothing on stderr.
 var ErrGitStalled = errors.New("git stalled and was stopped")
+
+// gitError is a failed git command, with what it printed.
+type gitError struct {
+	args   []string
+	err    error
+	output string
+	// stopped means qrouton ended git, so err says why and the output does not.
+	stopped bool
+}
+
+func (e *gitError) Error() string { return fmt.Sprintf("git %v: %v\n%s", e.args, e.err, e.output) }
+func (e *gitError) Unwrap() error { return e.err }
+
+func (e *gitError) reason() string {
+	if e.stopped {
+		return e.err.Error()
+	}
+	if reason := gitReason(e.output); reason != "" {
+		return reason
+	}
+	return e.err.Error()
+}
+
+// mirrorError reads as one line, for a dialog. GitDetail gives the rest.
+type mirrorError struct {
+	text string
+	err  error
+}
+
+func (e *mirrorError) Error() string { return e.text }
+func (e *mirrorError) Unwrap() error { return e.err }
+
+// GitDetail is the git command behind err and everything it printed, for a log.
+// It is empty when err already says all there is.
+func GitDetail(err error) string {
+	var short *mirrorError
+	if !errors.As(err, &short) {
+		return ""
+	}
+	return short.err.Error()
+}
