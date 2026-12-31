@@ -10,11 +10,10 @@ Only one workbench may run per user, found through `/tmp/qrouton-sock/<uid>`. Gi
 git worktree add --detach /tmp/qr-debug HEAD
 cd /tmp/qr-debug
 sed -i.bak 's#"/tmp/qrouton-sock"#"/tmp/qrouton-sock-debug"#' internal/workbench/socket.go
-make front
 go build -o /tmp/qr-firstrun/qrouton-debug .
 ```
 
-A plain `go build` has no production tag, so the web inspector is available.
+Put a `qrouton-gpui` from `make gpui-build` beside it.
 
 ## Launch it
 

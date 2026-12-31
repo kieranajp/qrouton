@@ -92,7 +92,7 @@ The daemon needs no desktop libraries. Its checks include the login
 shell’s ability to find `qrouton`. On systems with a systemd user manager,
 run `loginctl enable-linger` if prompted so it can stay up after logout.
 Fix any reported problem and run `qrouton possess` again. Then
-[connect over SSH](sessions.md#work-over-ssh) from either desktop, or
+[connect over SSH](sessions.md#work-over-ssh) from a window, or
 [from a terminal](sessions.md#connect-from-a-terminal-or-script). GPUI and
 the terminal need OpenSSH 8.7 or later on the computer you connect from.
 

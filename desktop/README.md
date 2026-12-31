@@ -398,20 +398,13 @@ Use `--fixture` only with a disposable daemon. It requires an absolute
 
 ## Build and test
 
-The GPUI client lives in `desktop/`. Wails lives in `internal/desktop/`.
-The Rust client builds from `desktop/`, `rpc-rs/` and `proto/` with rustup,
+The window builds from `desktop/`, `rpc-rs/` and `proto/` with rustup,
 protoc and native dependencies. For the launcher and tests, also install
-Go 1.27, Node.js with npm and Make. `make server-build` builds the headless
-`qrouton-server` with standalone share assets. `make gpui-boundary-check`
-tests both builds with separate source trees and tool paths. `make gpui-check`
-runs the private daemon with the headless Go build and shared assets.
-`make gpui-run` also builds the Wails frontend and links the desktop.
+Go 1.27 and Make. `make gpui-check` runs the tests against a private daemon.
 The client has its own Rust 1.100.1 toolchain
-and lockfile. Run its Cargo commands from this directory. The probe still builds
-on Rust 1.85.
+and lockfile. Run its Cargo commands from this directory.
 
-- On Arch Linux the build used `protobuf` 37.1, `gtk3`, `webkit2gtk-4.1`,
-  `libxcb`, `libxkbcommon`, `libxkbcommon-x11`, `wayland` and
+- On Arch Linux the build used `protobuf` 37.1, `libxcb`, `libxkbcommon`, `libxkbcommon-x11`, `wayland` and
   `vulkan-icd-loader`. Install a Vulkan driver and a system font. The build
   enables Wayland and X11. Isolated Sway and Xvfb with Openbox ran with
   Mesa llvmpipe from `vulkan-swrast`. These checks cover virtual displays.
@@ -429,7 +422,6 @@ From the repository root on either system, run
 ```sh
 (cd desktop && cargo fmt --check && cargo build --locked)
 make gpui-check
-make probe-check
 make gpui-run
 ```
 
@@ -439,12 +431,12 @@ client identity grace period to expire. Use `cd desktop && cargo test --locked -
 for a quick check while editing the view.
 
 `make gpui-crash-check` kills a private daemon under a window that has no
-display, and checks that it comes back. It also builds the Wails desktop.
+display, and checks that it comes back.
 
 `qrouton-gpui --build` prints its build label and protocol as JSON and opens
 nothing. A plain `cargo build` can print an older commit, because the label is
-set when the client is compiled. `make deb WITH_GPUI=1` and
-`make app WITH_GPUI=1` put it in a package.
+set when the client is compiled. `make deb` and `make app` put it
+in a package.
 [Check packaging](../docs/development.md#check-packaging) lists what each needs.
 
 ## Preview shared controls offline

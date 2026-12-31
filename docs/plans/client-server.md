@@ -191,7 +191,7 @@ Read the branches in order. Each pull request starts at the preceding one.
 | Rust probe | [#139](https://github.com/kieranajp/qrouton/pull/139) | `137733f` |
 | Daemon lifetime | [#140](https://github.com/kieranajp/qrouton/pull/140) | `1048061` |
 
-The desktop connection lives in [connection.go](../../internal/desktop/connection.go). The [process test](../../daemon_survival_test.go) uses the [Rust probe](../../probe/README.md). The full Linux check passed on rerun, including all 658 browser tests. The first run failed the stage icon and diagram viewport measurements. No frontend files changed. The native window check above remains open.
+The desktop connection lives in `internal/desktop/connection.go`. The [process test](../../daemon_survival_test.go) uses the Rust probe. The full Linux check passed on rerun, including all 658 browser tests. The first run failed the stage icon and diagram viewport measurements. No frontend files changed. The native window check above remains open.
 
 ## Blockers
 
