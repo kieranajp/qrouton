@@ -71,8 +71,15 @@ func TestCleanupListsFilesOnlyForWindowsThatAskForThem(t *testing.T) {
 	if err != nil || !slices.Equal(old.Repositories, []string{"acme/api"}) || old.Changes != nil || old.State != "" || old.Unchecked != nil {
 		t.Fatalf("an old window was told %v, %v", old, err)
 	}
-	if _, err := sessions.Cleanup(t.Context(), &qroutonv1.SessionServiceCleanupRequest{Slug: benchSlug}); err != nil {
-		t.Fatalf("an old window's clean up = %v", err)
+	if _, err := sessions.Cleanup(t.Context(), &qroutonv1.SessionServiceCleanupRequest{Slug: benchSlug}); !errors.Is(FromStatus(err), core.ErrCleanupRefused) {
+		t.Fatalf("a clean up that nobody was warned about = %v", err)
+	}
+	ask.Files = true
+	if reply, err = sessions.Uncommitted(t.Context(), ask); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sessions.Cleanup(t.Context(), &qroutonv1.SessionServiceCleanupRequest{Slug: benchSlug, State: reply.State}); err != nil {
+		t.Fatalf("a confirmed clean up = %v", err)
 	}
 	if _, err := os.Stat(b.dir); !os.IsNotExist(err) {
 		t.Fatalf("the session is still there: %v", err)

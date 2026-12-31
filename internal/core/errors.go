@@ -39,6 +39,9 @@ func (n *notFound) Is(target error) bool { return target == ErrNotFound }
 // confirmed, so nothing was deleted.
 var ErrCleanupRefused = errors.New("clean up was refused")
 
+// ErrCleanupUnconfirmed means that the caller never said what its user was shown.
+var ErrCleanupUnconfirmed = &cleanupRefused{"Check what would be lost first, so nothing was deleted."}
+
 type cleanupRefused struct{ text string }
 
 func (c *cleanupRefused) Error() string { return c.text }

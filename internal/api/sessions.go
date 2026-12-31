@@ -99,6 +99,9 @@ func uncommittedFile(file session.UncommittedFile) *qroutonv1.UncommittedFile {
 // helps nobody.
 func (s *sessionService) Cleanup(_ context.Context, req *qroutonv1.SessionServiceCleanupRequest) (*qroutonv1.SessionServiceCleanupResponse, error) {
 	confirmed := core.Confirmed{State: req.GetState(), Unchecked: req.GetUnchecked()}
+	if confirmed == (core.Confirmed{}) {
+		return nil, core.ErrCleanupUnconfirmed
+	}
 	return &qroutonv1.SessionServiceCleanupResponse{}, s.sessions.CleanupConfirmed(req.GetSlug(), confirmed)
 }
 

@@ -2170,16 +2170,16 @@ async fn first_run_ticket_ownership_empty_draft_refusal_clone_retry_roles_and_cl
     let dirty = sessions
         .uncommitted(id.request(v1::SessionServiceUncommittedRequest {
             slug: pair.clone(),
-            ..Default::default()
+            files: true,
         }))
         .await
         .unwrap()
-        .into_inner()
-        .repositories;
-    assert_eq!(dirty, ["fixture/api"]);
+        .into_inner();
+    assert_eq!(dirty.repositories, ["fixture/api"]);
     sessions
         .cleanup(id.request(v1::SessionServiceCleanupRequest {
             slug: pair,
+            state: dirty.state,
             ..Default::default()
         }))
         .await

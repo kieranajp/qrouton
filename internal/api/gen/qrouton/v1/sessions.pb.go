@@ -1093,7 +1093,7 @@ func (x *UncommittedFile) GetState() string {
 	return ""
 }
 
-// SessionServiceCleanupRequest deletes without a check when neither state nor unchecked is set.
+// SessionServiceCleanupRequest is refused when neither state nor unchecked is set.
 type SessionServiceCleanupRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Slug  string                 `protobuf:"bytes,1,opt,name=slug,proto3" json:"slug,omitempty"`

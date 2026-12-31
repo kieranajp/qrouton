@@ -120,7 +120,7 @@ message UncommittedFile {
   string state = 2;
 }
 
-// SessionServiceCleanupRequest deletes without a check when neither state nor unchecked is set.
+// SessionServiceCleanupRequest is refused when neither state nor unchecked is set.
 message SessionServiceCleanupRequest {
   string slug = 1;
   // state is from the answer the user confirmed. The call is refused if it no longer matches.
