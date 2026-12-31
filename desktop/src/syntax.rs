@@ -44,6 +44,7 @@ static RULES: LazyLock<Vec<(Scope, Rule)>> = LazyLock::new(|| {
         ("storage.type.function.arrow", Plain),
         ("storage.type.primitive", Ink(Type)),
         ("storage.type.go", Ink(Type)),
+        ("storage.type.rust", Ink(Type)),
         ("storage.type.c", Ink(Type)),
         ("storage.type.sql", Ink(Type)),
         ("storage.type.php", Ink(Type)),
@@ -107,7 +108,12 @@ pub(crate) fn read(language: &str, text: &str) -> Option<Lines> {
             let mut at = 0;
             for (to, op) in state.parse_line(&format!("{line}\n"), &SYNTAXES).ok()? {
                 let to = to.min(line.len());
-                add(at..to, token(&stack));
+                // Rust's definition gives `let` the scope of a type.
+                let ink = match token(&stack) {
+                    Some(Token::Type) if &line[at..to] == "let" => Some(Token::Keyword),
+                    ink => ink,
+                };
+                add(at..to, ink);
                 stack.apply(&op).ok()?;
                 at = to;
             }
@@ -130,6 +136,7 @@ fn known(language: &str) -> &str {
     }
 }
 
+// Reading these would hold up the colours of the whole page, or fail.
 #[test]
 fn unknown_huge_and_minified_blocks_stay_plain() {
     let line = "let a = 1;\n";
@@ -146,6 +153,7 @@ fn unknown_huge_and_minified_blocks_stay_plain() {
     }
 }
 
+// Drawing a range that splits a character panics.
 #[test]
 fn ranges_fall_on_character_boundaries_in_unicode_code() {
     let text = "// é 中\r\nlet β = \"Å🦀\"; // e\u{301}\r\n\r\nfn ü() -> u32 { 42 }";
@@ -165,7 +173,7 @@ fn ranges_fall_on_character_boundaries_in_unicode_code() {
         ("let", Token::Keyword),
         ("\"Å🦀\"", Token::String),
         ("// e\u{301}", Token::Comment),
-        ("u32", Token::Keyword),
+        ("u32", Token::Type),
         ("42", Token::Constant),
     ] {
         assert!(found.contains(&want), "{want:?} {found:?}");

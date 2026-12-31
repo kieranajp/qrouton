@@ -311,6 +311,7 @@ pub(crate) fn page_row(
         let shade = gpui::BoxShadow::new(px(0.), px(2.), rgb(WELL_SHADE).into()).inset();
         body = CODE_BLOCK
             .apply(mono(body))
+            .debug_selector(|| format!("code-row-{i}"))
             .bg(rgb(WELL))
             .text_color(rgb(if marks.pointed { BRIGHT } else { TEXT }))
             .pt(units(above))
@@ -765,6 +766,11 @@ fn find_ink_wins_over_syntax_ink() {
         selected: at("note"),
         ..Default::default()
     };
+    let found: Vec<_> = hits.iter().map(|hit| cell.project(hit).unwrap()).collect();
+    for (range, _) in cell.inks(&found, None) {
+        let clear = |hit: &Range<usize>| range.end <= hit.start || hit.end <= range.start;
+        assert!(found.iter().all(clear), "{range:?}");
+    }
     assert_eq!(ink(&marks, "let"), colour(CODE_KEYWORD));
     assert_eq!(ink(&marks, "et a"), colour(BRIGHT));
     assert_eq!(ink(&marks, "1"), colour(CODE_CONSTANT));

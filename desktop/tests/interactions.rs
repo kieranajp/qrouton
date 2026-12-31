@@ -6661,13 +6661,8 @@ fn code_rows_touch_and_the_lines_an_agent_points_at_stay_whole(cx: &mut TestAppC
         show_markdown(&sender, cx, text, lines);
         tree(cx);
         assert!(cx.debug_bounds("document-plan-0").is_none());
-        let rows = [
-            "document-plan-1",
-            "document-plan-2",
-            "document-plan-3",
-            "document-plan-4",
-        ]
-        .map(|id| cx.debug_bounds(id).unwrap());
+        let rows = ["code-row-1", "code-row-2", "code-row-3", "code-row-4"]
+            .map(|id| cx.debug_bounds(id).unwrap());
         for pair in rows.windows(2) {
             let apart = pair[1].top() - pair[0].bottom();
             assert!(apart >= gpui::px(0.), "{lines:?} {apart}");
@@ -6711,4 +6706,24 @@ fn an_open_research_section_leaves_room_before_the_next(cx: &mut TestAppContext)
         (open - closed - gpui::px(18.)).abs() < gpui::px(1.),
         "{closed} {open}"
     );
+}
+
+// The bar that stands in for a diagram would float above its source.
+#[gpui::test]
+fn a_diagram_that_is_not_drawn_yet_touches_its_source(cx: &mut TestAppContext) {
+    let (_root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    // A blank line opens a gap above the code, unless the bar is there.
+    let gap = |cx: &mut VisualTestContext, language: &str| {
+        let [tight, loose] = ["", "\n"].map(|blank| {
+            let text = format!("one\n{blank}```{language}\na -> b\n```");
+            show_markdown(&sender, cx, &text, (0, 0));
+            tree(cx);
+            let row = ["code-row-2", "code-row-3"][blank.len()];
+            cx.debug_bounds(row).unwrap().top()
+        });
+        loose - tight
+    };
+    assert_eq!(gap(cx, "d2"), gpui::px(0.));
+    assert!(gap(cx, "sh") > gpui::px(0.));
 }

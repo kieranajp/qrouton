@@ -376,8 +376,8 @@ impl Reader {
             offset_in_item: px(0.),
         });
     }
-    /// Whether a code block's delimiter has a match or the agent's mark on it.
-    fn shows_fence(&self, line: usize) -> bool {
+    /// Whether a line has a match or the agent's mark on it, which shows a hidden delimiter.
+    fn exposed(&self, line: usize) -> bool {
         self.pointed(line) || !overlapping(&self.matches, &self.source.lines[line].span).is_empty()
     }
     pub fn page(&mut self, dir: f32) {
@@ -1186,7 +1186,7 @@ impl DocumentPane {
         let opens =
             parsed.is_some_and(|b| b.fence) && source.blocks.get(i + 1).is_some_and(|b| b.top);
         let block = if let Some(block) = parsed
-            && (!marked || !block.empty())
+            && (!marked || !block.empty() && !block.fence)
             && hits.iter().all(|hit| block.shows(hit, &doc.text))
         {
             if block.empty() {
@@ -1206,7 +1206,7 @@ impl DocumentPane {
         let shown = |i: usize| {
             parsed.is_some_and(|b| b.well)
                 && source.blocks.get(i).is_some_and(|b| b.fence)
-                && reader.shows_fence(i)
+                && reader.exposed(i)
         };
         let joined = (
             block.top && i > 0 && shown(i - 1),
@@ -1372,7 +1372,13 @@ impl DocumentPane {
             content
         };
         let Some(parsed) = parsed else { return content };
-        let above = if joined.0 {
+        // What stands in for a diagram touches the first line of its source.
+        let under_status = source
+            .artifact
+            .diagrams
+            .iter()
+            .any(|d| d.start + 1 == i && !d.clone().any(|line| reader.exposed(line)));
+        let above = if joined.0 || under_status {
             0.
         } else if opens {
             source.blocks[i + 1].gap
@@ -1773,6 +1779,7 @@ mod tests {
         });
     }
 
+    // Colour comes back while someone is reading, so a jump would lose their place.
     #[gpui::test]
     fn colour_arriving_late_moves_no_line_and_keeps_the_selection(cx: &mut TestAppContext) {
         let (root, _worker, cx) = open(cx);
