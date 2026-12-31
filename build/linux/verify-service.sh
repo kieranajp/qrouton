@@ -34,11 +34,11 @@ qrouton() { as "$program" "$@"; }
 
 (
 	export CGO_ENABLED=0 RELEASE=1.0.0
-	build_qrouton headless "$work/1.0.0"
+	build_qrouton "$work/1.0.0"
 )
 (
 	export CGO_ENABLED=0 RELEASE=2.0.0
-	build_qrouton headless "$work/2.0.0"
+	build_qrouton "$work/2.0.0"
 ) &
 pid_2=$!
 (cd "$root" && CGO_ENABLED=0 go build -o "$work/startagent" ./build/linux/startagent) &

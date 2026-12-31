@@ -48,7 +48,7 @@ jobs:
           packaging: 'true'
           gpui: 'true'
       - name: Build and verify Ubuntu package
-        run: make deb-check VERSION="$RELEASE_VERSION" WITH_GPUI=1
+        run: make deb-check VERSION="$RELEASE_VERSION"
       - name: Upload Linux release assets
         env:
           GH_TOKEN: ${{ github.token }}
@@ -126,7 +126,7 @@ jobs:
       - name: Build universal macOS app
         run: |
           signing_identity=${MACOS_SIGNING_IDENTITY:--}
-          make app-check VERSION="$RELEASE_VERSION" WITH_GPUI=1 BUILD_NUMBER="${{ github.run_number }}" SIGN_IDENTITY="$signing_identity"
+          make app-check VERSION="$RELEASE_VERSION" BUILD_NUMBER="${{ github.run_number }}" SIGN_IDENTITY="$signing_identity"
           make archive VERSION="$RELEASE_VERSION"
 
       - name: Notarize macOS app

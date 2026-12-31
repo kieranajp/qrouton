@@ -13,8 +13,8 @@ for arch in amd64 arm64; do
 	staged="$work/$arch"
 	mkdir "$staged"
 	(
-		export CGO_ENABLED=0 GOOS=linux GOARCH="$arch"
-		build_qrouton headless "$staged/qrouton"
+		export GOOS=linux GOARCH="$arch"
+		build_qrouton "$staged/qrouton"
 	)
 	archive="qrouton_${version}_linux_${arch}_headless.tar.gz"
 	tar --owner=0 --group=0 --numeric-owner -C "$staged" -czf "$work/$archive" qrouton

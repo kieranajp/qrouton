@@ -211,14 +211,6 @@ jobs:
           ref: ${{ inputs.build_ref || github.sha }}
           persist-credentials: false
           fetch-depth: 2
-      # A release build of GPUI is slow, so pull requests that cannot change it skip it.
-      - name: Decide whether to package GPUI
-        id: gpui
-        run: |
-          if [ "$GITHUB_EVENT_NAME" != pull_request ] ||
-            ! git diff --quiet HEAD^1 HEAD -- desktop rpc-rs proto build .github; then
-            echo package=true >> "$GITHUB_OUTPUT"
-          fi
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
@@ -239,21 +231,9 @@ jobs:
       - uses: ./.github/actions/setup-linux
         with:
           packaging: 'true'
-          gpui: ${{ steps.gpui.outputs.package || 'false' }}
-      - run: make deb-check VERSION=0.0.0
-      - name: Upload verified Debian package
-        if: github.event_name == 'workflow_dispatch'
-        uses: actions/upload-artifact@v4
-        with:
-          name: qrouton-ubuntu-24.04-amd64-${{ steps.source.outputs.commit }}
-          path: |
-            dist/qrouton_0.0.0_amd64.deb
-            dist/checksums-linux-amd64.txt
-          if-no-files-found: error
-          retention-days: 14
+          gpui: 'true'
       # A manual run keeps its package, so it takes no build output from another run.
       - uses: actions/cache@v4
-        if: steps.gpui.outputs.package
         with:
           path: |
             ~/.cargo/registry/index/
@@ -261,19 +241,17 @@ jobs:
             ${{ github.event_name != 'workflow_dispatch' && 'desktop/target/' || '' }}
           key: cargo-deb-${{ runner.os }}-${{ hashFiles('desktop/rust-toolchain.toml', 'desktop/Cargo.lock', 'desktop/Cargo.toml') }}
       # Numbered above every release, so that installing it over one is an upgrade.
-      - if: steps.gpui.outputs.package
-        run: make deb-check VERSION=0.99.0 WITH_GPUI=1
+      - run: make deb-check VERSION=0.99.0
       - name: Open windows from the package and upgrade to it
-        if: steps.gpui.outputs.package
         run: ./build/linux/verify-desktop.sh dist/qrouton_0.99.0_amd64.deb
       - name: Upload window screenshots
-        if: ${{ !cancelled() && steps.gpui.outputs.package }}
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
           name: qrouton-gpui-windows-${{ steps.source.outputs.commit }}
           path: dist/*.png
           retention-days: 14
-      - name: Upload verified Debian package with GPUI
+      - name: Upload verified Debian package
         if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
@@ -299,10 +277,8 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go test ./...
-      - if: github.event_name != 'workflow_dispatch'
-        run: make app-check
       - if: github.event_name == 'workflow_dispatch'
-        run: make app-check archive VERSION=0.20.0 WITH_GPUI=1
+        run: make app-check archive VERSION=0.20.0
       - name: Load both halves of GPUI
         if: github.event_name == 'workflow_dispatch'
         run: |

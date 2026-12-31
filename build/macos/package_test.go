@@ -19,11 +19,10 @@ func TestPackageRefusesProgramsWithDifferentLabels(t *testing.T) {
 		env     []string
 		refused bool
 	}{
-		"edited file":      {changed: "build/common.sh", env: []string{"WITH_GPUI=1", "RELEASE="}, refused: true},
-		"untracked file":   {changed: "notes.txt", env: []string{"WITH_GPUI=1", "RELEASE="}, refused: true},
-		"clean":            {env: []string{"WITH_GPUI=1", "RELEASE="}},
-		"changed release":  {changed: "notes.txt", env: []string{"WITH_GPUI=1", "RELEASE=1.2.3"}},
-		"changed, no GPUI": {changed: "notes.txt", env: []string{"RELEASE="}},
+		"edited file":      {changed: "build/common.sh", env: []string{"RELEASE="}, refused: true},
+		"untracked file":   {changed: "notes.txt", env: []string{"RELEASE="}, refused: true},
+		"clean":            {env: []string{"RELEASE="}},
+		"changed release":  {changed: "notes.txt", env: []string{"RELEASE=1.2.3"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			root := scriptCheckout(t)
@@ -40,7 +39,7 @@ func TestPackageRefusesProgramsWithDifferentLabels(t *testing.T) {
 				}
 			}
 			cmd := exec.Command("sh", filepath.Join(root, "build/macos/package.sh"))
-			cmd.Env = append(os.Environ(), "VERSION=1.2.3", "MACOSX_DEPLOYMENT_TARGET=26.0", "WITH_GPUI=")
+			cmd.Env = append(os.Environ(), "VERSION=1.2.3", "MACOSX_DEPLOYMENT_TARGET=26.0")
 			cmd.Env = append(cmd.Env, c.env...)
 			out, err := cmd.CombinedOutput()
 			if err == nil {

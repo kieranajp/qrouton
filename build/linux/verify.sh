@@ -29,16 +29,10 @@ printf '%s\n' "$installed_size" | grep -Eq '^[1-9][0-9]*$' || fail 'invalid inst
 depends=$(dpkg-deb --field "$package" Depends)
 printf '%s\n' "$depends" | grep -Eq '(^|, )git(,|$)' || fail 'git dependency is missing'
 printf '%s\n' "$depends" | grep -Eq '(^|, )ca-certificates(,|$)' || fail 'ca-certificates dependency is missing'
-programs=qrouton
-notices=
-libraries=
-recommended='openssh-client gstreamer1.0-plugins-good gstreamer1.0-libav'
-if [ "${WITH_GPUI:-}" = 1 ]; then
-	programs="$programs qrouton-gpui"
-	notices="$notices Inter-OFL.txt SpaceGrotesk-OFL.txt JetBrainsMono-OFL.txt qrouton-gpui.txt"
-	libraries='libxkbcommon-x11-0 libwayland-client0 libwayland-egl1 libvulkan1 libegl1'
-	recommended="$recommended mesa-vulkan-drivers xdg-utils xdg-desktop-portal gnome-session-canberra fonts-noto-color-emoji"
-fi
+programs='qrouton qrouton-gpui'
+notices='Inter-OFL.txt SpaceGrotesk-OFL.txt JetBrainsMono-OFL.txt qrouton-gpui.txt'
+libraries='libxkbcommon-x11-0 libwayland-client0 libwayland-egl1 libvulkan1 libegl1'
+recommended='openssh-client mesa-vulkan-drivers xdg-utils xdg-desktop-portal gnome-session-canberra fonts-noto-color-emoji'
 for library in $libraries; do
 	printf '%s\n' "$depends" | grep -Eq "(^|, )$library( |,|\$)" || fail "$library dependency is missing"
 done
@@ -66,7 +60,7 @@ tar -tf "$work/payload.tar" | sort > "$work/actual"
 		./usr/share/icons/hicolor/scalable/apps/ ./usr/share/icons/hicolor/scalable/apps/qrouton.svg \
 		./usr/share/doc/ ./usr/share/doc/qrouton/ ./usr/share/doc/qrouton/licenses/
 	printf './usr/bin/%s\n' $programs
-	for notice in $notices; do printf './usr/share/doc/qrouton/licenses/%s\n' "$notice"; done
+	printf './usr/share/doc/qrouton/licenses/%s\n' $notices
 } | sort > "$work/expected"
 diff -u "$work/expected" "$work/actual" || fail 'unexpected package contents'
 tar --numeric-owner -tvf "$work/payload.tar" > "$work/modes"
@@ -87,7 +81,7 @@ for program in $programs; do
 done
 desktop="$work/root/usr/share/applications/qrouton.desktop"
 desktop-file-validate "$desktop"
-for entry in Exec=qrouton Icon=qrouton Terminal=false StartupWMClass=org.wails.qrouton; do
+for entry in Exec=qrouton Icon=qrouton Terminal=false StartupWMClass=qrouton; do
 	grep -Fx "$entry" "$desktop" >/dev/null || fail "desktop entry is missing $entry"
 done
 for notice in $notices; do
@@ -106,17 +100,15 @@ docker run --rm --platform linux/amd64 \
 		dpkg --force-unsafe-io -i /package.deb
 		test "$(dpkg-query -W -f="\${Status}" qrouton)" = "install ok installed"
 		/usr/bin/qrouton --help
-		if [ -e /usr/bin/qrouton-gpui ]; then
-			build=$(qrouton-gpui --build)
-			build=${build#*\"build\":\"}
-			qrouton possess
-			qrouton possess status | tee /tmp/status
-			grep -Fx "build: ${build%%\"*}, the same as this qrouton" /tmp/status || {
-				echo "qrouton-gpui says it is ${build%%\"*}"
-				exit 1
-			}
-			qrouton possess stop
-		fi
+		build=$(qrouton-gpui --build)
+		build=${build#*\"build\":\"}
+		qrouton possess
+		qrouton possess status | tee /tmp/status
+		grep -Fx "build: ${build%%\"*}, the same as this qrouton" /tmp/status || {
+			echo "qrouton-gpui says it is ${build%%\"*}"
+			exit 1
+		}
+		qrouton possess stop
 		dpkg --force-unsafe-io --remove qrouton
 		test ! -e /usr/bin/qrouton
 		test ! -e /usr/bin/qrouton-gpui

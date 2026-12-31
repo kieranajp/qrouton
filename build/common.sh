@@ -11,10 +11,10 @@ read_version() {
 	fi
 }
 
-# build_qrouton TAG OUTPUT builds for the platform the caller has exported.
+# build_qrouton OUTPUT builds for the platform the caller has exported.
 build_qrouton() (
 	cd "$root"
-	go build -tags "$1" -trimpath -ldflags="-w -s -X main.version=${RELEASE-$version}" -o "$2" .
+	CGO_ENABLED=0 go build -trimpath -ldflags="-w -s -X main.version=${RELEASE-$version}" -o "$1" .
 )
 
 # build_label prints what a build calls itself: its release, or else its commit.

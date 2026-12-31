@@ -24,10 +24,8 @@ for arch in amd64 arm64; do
 	binary="$work/$arch/qrouton"
 	[ -x "$binary" ] || fail "$arch binary is not executable"
 
-	(cd "$root" && CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go list -deps -tags headless .) > "$work/deps"
-	if grep wailsapp "$work/deps"; then fail "the $arch build links Wails"; fi
 	go version -m "$binary" > "$work/build"
-	for setting in CGO_ENABLED=0 GOARCH="$arch" -tags=headless -trimpath=true; do
+	for setting in CGO_ENABLED=0 GOARCH="$arch" -trimpath=true; do
 		grep -Fq -- "$setting" "$work/build" || fail "$arch binary was not built with $setting"
 	done
 	readelf -lW "$binary" > "$work/segments"
