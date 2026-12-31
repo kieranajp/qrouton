@@ -793,11 +793,11 @@ func gpuiRoundTrip(t *testing.T, ctx context.Context, binary string) {
 	}
 	const swaps = gpuiRemotePrefix + "swaps_there_and_back"
 	client, log := filepath.Join(dir, "window"), filepath.Join(dir, "log")
-	// This build opens no windows, so a script stands in for that part of the launcher.
+	// A script stands in for the part of the launcher that opens a window.
 	launcher := fmt.Sprintf(`#!/bin/sh
-[ "$1" = --desktop ] || exec %q "$@"
+case "$1" in ""|--host=*) ;; *) exec %q "$@" ;; esac
 export QROUTON_TRIP_HOST= QROUTON_TRIP_ENDPOINT=%q QROUTON_TRIP_READY="$0.ready.$$"
-if [ -n "$3" ]; then QROUTON_TRIP_HOST="${3#--host=}" QROUTON_TRIP_ENDPOINT=%q; fi
+if [ -n "$1" ]; then QROUTON_TRIP_HOST="${1#--host=}" QROUTON_TRIP_ENDPOINT=%q; fi
 %q --format pretty --nocapture --exact %s > "$0.log.$$" 2>&1 &
 echo $! >> "$0.pids"
 while [ ! -e "$QROUTON_TRIP_READY" ]; do kill -0 $! || exit 1; sleep 0.02; done

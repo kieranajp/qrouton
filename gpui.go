@@ -1,9 +1,6 @@
-//go:build !headless
-
 package main
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,8 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -26,9 +21,6 @@ import (
 	"github.com/kieranajp/qrouton/internal/workbench"
 	"github.com/urfave/cli/v2"
 )
-
-// defaultDesktop is the one to open when nobody names one.
-const defaultDesktop = desktopGPUI
 
 // exitDaemonStopped tells a window that the user stopped the daemon, so it must
 // not ask for another.
@@ -83,7 +75,6 @@ func companionAgrees(ctx context.Context) bool {
 
 func configureDesktop(app *cli.App) {
 	app.Flags = append(app.Flags,
-		&cli.StringFlag{Name: desktopFlag, Usage: desktopFlagUsage, DefaultText: strconv.Quote(defaultDesktop)},
 		&cli.BoolFlag{Name: gpuiEndpointFlag, Hidden: true},
 		&cli.BoolFlag{Name: gpuiReviveFlag, Hidden: true},
 		&cli.StringFlag{Name: hostFlag, Hidden: true},
@@ -106,31 +97,14 @@ func validateDesktop(c *cli.Context) error {
 		return nil
 	}
 	if c.IsSet(hostFlag) {
-		if c.String(desktopFlag) != desktopGPUI || c.NArg() != 0 || c.NumFlags() != 2 {
+		if c.NArg() != 0 || c.NumFlags() != 1 {
 			return errGPUIHost
 		}
 		if !remote.Named(c.String(hostFlag)) {
 			return remote.ErrNoHost
 		}
-		return nil
 	}
-	if (c.IsSet(sessionFlag) || c.IsSet(noticeFlag)) && c.String(desktopFlag) != desktopGPUI {
-		return errGPUISession
-	}
-	if !c.IsSet(desktopFlag) {
-		return nil
-	}
-	switch c.String(desktopFlag) {
-	case desktopWails:
-		return nil
-	case desktopGPUI:
-		if c.NArg() != 0 || c.IsSet(workbenchSpecFlag) {
-			return errGPUIUnsupported
-		}
-		return nil
-	default:
-		return errDesktop
-	}
+	return nil
 }
 
 func openDesktop(c *cli.Context) error {
@@ -140,30 +114,19 @@ func openDesktop(c *cli.Context) error {
 	if c.Bool(gpuiReviveFlag) {
 		return reviveGPUI(c.Context)
 	}
-	named := c.IsSet(desktopFlag)
-	if cmp.Or(c.String(desktopFlag), defaultDesktop) != desktopGPUI {
-		return launchDesktop(c, openWindow)
-	}
-	bin, unusable := gpuiBinary()
-	if unusable != nil && named {
-		return unusable
+	bin, err := gpuiBinary()
+	if err != nil {
+		return err
 	}
 	if host := c.String(hostFlag); host != "" {
 		return openRemoteGPUI(c.Context, bin, host)
 	}
-	return launchDesktop(c, func(launcher string, window launch.WorkbenchSpec, env []string) error {
+	return launchDesktop(c, func(window launch.WorkbenchSpec, env []string) error {
 		window.Session = c.String(sessionFlag)
 		if notice := c.String(noticeFlag); notice != "" {
 			window.Notices = append(window.Notices, notice)
 		}
-		err := unusable
-		if err == nil {
-			err = openLocalGPUI(c.Context, bin, window, env)
-		}
-		if err == nil || named {
-			return err
-		}
-		return fallBack(launcher, window, env, err)
+		return openLocalGPUI(c.Context, bin, window, env)
 	})
 }
 
@@ -176,30 +139,6 @@ func openLocalGPUI(ctx context.Context, bin string, window launch.WorkbenchSpec,
 		return err
 	}
 	return openGPUI(ctx, bin, window, env)
-}
-
-// fallBack opens Wails if it could work where GPUI did not. Both would meet the
-// same daemon, so its refusal is returned as it is.
-func fallBack(launcher string, spec launch.WorkbenchSpec, env []string, reason error) error {
-	if !slices.ContainsFunc([]error{errGPUIMissing, errGPUIBinary, launch.ErrCannotDraw, launch.ErrWorkbenchNotRun, launch.ErrWorkbenchExited, launch.ErrWorkbenchNotReady},
-		func(cause error) bool { return errors.Is(reason, cause) }) {
-		return reason
-	}
-	missing := errors.Is(reason, errGPUIMissing)
-	notice := gpuiMissingNotice
-	if !missing {
-		notice = fmt.Sprintf(gpuiFailedFormat, strings.TrimSuffix(reason.Error(), "."))
-	}
-	if !spec.Interactive && !missing {
-		spec.Notices = append(spec.Notices, notice)
-	}
-	if err := openWindow(launcher, spec, env); err != nil {
-		return fmt.Errorf(bothDesktopsFailed, err, reason)
-	}
-	if spec.Interactive {
-		fmt.Fprintln(os.Stderr, logPrefix, notice)
-	}
-	return nil
 }
 
 func resolveGPUIEndpoint() error {

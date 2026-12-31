@@ -176,7 +176,7 @@ func TestRestartMovesABusyDaemonAndReopensItsSessions(t *testing.T) {
 	if err == nil || report.Result != workbench.RestartRefused || report.Reason != errRestartBusy.Error() {
 		t.Fatalf("a restart over running agents = %+v, %v", report, err)
 	}
-	if found, ok := up.ports.Find(); !ok || found != old || gone(before[1].pid) || !absent(up.reopenList()) {
+	if found, ok := daemonSocket(); !ok || found != old || gone(before[1].pid) || !absent(up.reopenList()) {
 		t.Fatalf("a refused restart left %s, %v, agent gone %v", found, ok, gone(before[1].pid))
 	}
 
@@ -205,7 +205,7 @@ func TestRestartMovesABusyDaemonAndReopensItsSessions(t *testing.T) {
 	if len(report.Unopened) != 1 || !strings.HasPrefix(report.Unopened[0], "broken: ") {
 		t.Fatalf("sessions said not to have reopened: %q", report.Unopened)
 	}
-	next, ok := up.ports.Find()
+	next, ok := daemonSocket()
 	if !ok || next == old || workbench.Answered(old) || !absent(up.reopenList()) {
 		t.Fatalf("after the restart %s, %v is published and the old daemon answers %v", next, ok, workbench.Answered(old))
 	}
@@ -307,7 +307,7 @@ func TestRestartStopsNothingUnlessTheNewDaemonPublishes(t *testing.T) {
 			t.Fatalf("%s: agent gone %v, list left %v", name, gone(agent.pid), !absent(up.reopenList()))
 		}
 	}
-	if found, ok := up.ports.Find(); !ok || found != socket {
+	if found, ok := daemonSocket(); !ok || found != socket {
 		t.Fatalf("%s, %v is published", found, ok)
 	}
 	up.starts(t, socket, "later")

@@ -12,10 +12,9 @@ const (
 	appName  = "qrouton"
 	appUsage = "assemble a multi-repo session and run a coding agent in it"
 
-	desktopFlag      = "desktop"
-	desktopGPUI      = "gpui"
-	desktopWails     = "wails"
-	desktopFlagUsage = "desktop to open, gpui or wails"
+	appDescription = "qrouton opens the workbench. Sessions are assembled in the window, and running it\n" +
+		"again opens another window on the same daemon."
+
 	gpuiEndpointFlag = "gpui-endpoint"
 	gpuiReviveFlag   = "gpui-revive"
 	hostFlag         = "host"
@@ -30,7 +29,6 @@ const (
 	ticketFlagUsage    = "open a Linear, Asana or GitHub ticket as a new session"
 	linearPromptEnvVar = "LINEAR_PROMPT"
 	pathEnvVar         = "PATH"
-	inspectEnvVar      = "QROUTON_INSPECT"
 
 	possessName        = "possess"
 	possessUsage       = "check this machine, then leave a daemon running on it with no window"
@@ -198,11 +196,6 @@ const (
 	openedFormat       = "opened %s — window log: %s, daemon log: %s\n"
 	openedRemoteFormat = "opened %s on %s — window log: %s\n"
 	notConnectedFormat = "there is no working connection to %s; run qrouton connect %s in another terminal, leave it running once it has connected, then try again"
-	noSessionSubject   = "an empty workbench"
-
-	gpuiFailedFormat   = "GPUI couldn’t start, so this is the Wails desktop. Reason: %s. Run qrouton --desktop gpui to try again."
-	gpuiMissingNotice  = "GPUI is not installed, so this is the Wails desktop."
-	bothDesktopsFailed = "%w; GPUI was tried first: %w"
 
 	unscopedNotice = "systemd-run --user --scope is unavailable (it needs systemd 254 or later and a user manager), so sessions and tabs share the workbench's cgroup"
 
@@ -238,7 +231,6 @@ var (
 )
 
 var (
-	errNoWindow       = errors.New("this build has no window; run qrouton possess to leave a daemon running here, and open it from the desktop app")
 	errUnknownCommand = errors.New("unknown command")
 	errNoDaemon       = errors.New("no running daemon was found")
 	errNotPossessed   = errors.New("no daemon was started; run the commands above, then qrouton possess again")

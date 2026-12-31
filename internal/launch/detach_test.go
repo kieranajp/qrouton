@@ -197,7 +197,7 @@ func TestWaitReadyDoesNotAcceptAnUnpublishedSocket(t *testing.T) {
 // the round trip is a workbench that opens on nothing.
 func TestWorkbenchSpecRoundTrips(t *testing.T) {
 	spec := WorkbenchSpec{SessionRoot: "/sessions/api", Socket: "/tmp/qrouton-sock/501/ab.sock",
-		Runner: "codex", Resume: true, Host: "forge", Ticket: "https://linear.app/issue/LIF-2841", TicketPrompt: "Fix it",
+		Runner: "codex", Host: "forge", Ticket: "https://linear.app/issue/LIF-2841", TicketPrompt: "Fix it",
 		Editor: EditorCommand{Argv: []string{"nvim", "+{line}", "{path}"}, Template: true}}
 
 	argv := WorkbenchArgv("/bin/qrouton", spec)
@@ -269,70 +269,39 @@ func windowSpec(t *testing.T, dir string) WorkbenchSpec {
 	return WorkbenchSpec{Socket: filepath.Join(dir, "host.sock")}
 }
 
-// windowBin stands in for qrouton: it runs body with the spec's readiness file
-// as $ready.
-func windowBin(t *testing.T, dir, body string) string {
-	t.Helper()
-	path := filepath.Join(dir, "window")
-	script := "#!/bin/sh\nready=\"$(dirname \"$0\")/$(printf %s \"$2\" | sed 's/.*\"ready\":\"\\([^\"]*\\)\".*/\\1/')\"\n" + body
-	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	return path
-}
-
-// Catches a launch that returns before its window is up, or one that takes the
-// daemon's own readiness for the window's.
-func TestDetachDesktopWaitsForItsOwnWindow(t *testing.T) {
+// Catches a reason written outside the socket directory, or into a file whose
+// launcher has stopped waiting on it.
+func TestWindowFailedWritesOnlyTheLaunchersFile(t *testing.T) {
 	dir := shortDir(t)
-	spec := windowSpec(t, dir)
-	listen(t, spec.Socket)
-	log := filepath.Join(dir, "window.log")
-	err := DetachDesktop(t.Context(), windowBin(t, dir, "echo boom; exit 3\n"), spec, os.Environ(), log)
-	if !errors.Is(err, ErrWorkbenchExited) || !strings.Contains(err.Error(), log) {
-		t.Fatalf("a window that died = %v, want its exit and its log", err)
-	}
-	if err := DetachDesktop(t.Context(), windowBin(t, dir, "sleep 0.2; printf 1 > \"$ready\"; touch \"$0.up\"; exec sleep 5\n"), spec, os.Environ(), log); err != nil {
-		t.Fatal(err)
-	}
-	if left, _ := filepath.Glob(filepath.Join(dir, "window-*")); len(left) != 0 {
-		t.Fatalf("left readiness files %v", left)
-	}
-}
-
-// Catches a window that acknowledges a file outside the socket directory, or
-// creates one its launcher has stopped waiting on.
-func TestWindowReadyWritesOnlyTheLaunchersFile(t *testing.T) {
-	dir := shortDir(t)
-	spec := windowSpec(t, dir)
-	if err := spec.WindowReady(); err != nil {
+	spec, refused := windowSpec(t, dir), errors.New("refused")
+	if err := spec.WindowFailed(refused); err != nil {
 		t.Fatalf("a window nobody waits for = %v", err)
 	}
 	outside := filepath.Join(filepath.Dir(dir), "window-outside")
 	for _, name := range []string{"window-1/../../" + filepath.Base(outside), "host.sock", outside} {
 		spec.Ready = name
-		if err := spec.WindowReady(); !errors.Is(err, ErrWorkbenchSpecIncomplete) {
-			t.Errorf("acknowledged %q: %v", name, err)
+		if err := spec.WindowFailed(refused); !errors.Is(err, ErrWorkbenchSpecIncomplete) {
+			t.Errorf("answered %q: %v", name, err)
 		}
 	}
 	spec.Ready = "window-1"
-	if err := spec.WindowReady(); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("acknowledged a launcher that had gone: %v", err)
+	if err := spec.WindowFailed(refused); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("answered a launcher that had gone: %v", err)
 	}
 	path := filepath.Join(dir, spec.Ready)
 	if err := os.WriteFile(path, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := spec.WindowReady(); err != nil {
+	if err := spec.WindowFailed(refused); err != nil {
 		t.Fatal(err)
 	}
-	if info, err := os.Stat(path); err != nil || info.Size() == 0 {
-		t.Fatalf("the launcher's file is %v, %v", info, err)
+	if body, _ := os.ReadFile(path); string(body) != "failed: refused" {
+		t.Fatalf("the launcher was told %q", body)
 	}
 	if err := errors.Join(os.Remove(path), os.Symlink(filepath.Join(dir, "elsewhere"), path)); err != nil {
 		t.Fatal(err)
 	}
-	if err := spec.WindowReady(); err == nil {
+	if err := spec.WindowFailed(refused); err == nil {
 		t.Fatal("followed a link out of the launcher's file")
 	}
 }
@@ -401,35 +370,11 @@ func TestFullLogPreventsDaemonAndWindowSpawn(t *testing.T) {
 	missing := filepath.Join(dir, "no-such-binary")
 	for _, err := range []error{
 		Detach(context.Background(), []string{missing}, os.Environ(), socket, "/dev/full"),
-		DetachDesktop(t.Context(), missing, windowSpec(t, dir), os.Environ(), "/dev/full"),
+		DetachGPUI(t.Context(), missing, "endpoint", windowSpec(t, dir), os.Environ(), "/dev/full"),
 	} {
 		if !errors.Is(err, syscall.ENOSPC) {
 			t.Errorf("launch = %v, want full log before exec", err)
 		}
-	}
-}
-
-func TestDetachDesktopReturnsTheReasonAWindowGives(t *testing.T) {
-	dir := shortDir(t)
-	spec, log := windowSpec(t, dir), filepath.Join(dir, "window.log")
-	spec.Host = "forge"
-	err := DetachDesktop(t.Context(), windowBin(t, dir, "printf 'failed: no route\\nto forge' > \"$ready\"; exit 1\n"), spec, os.Environ(), log)
-	if err == nil || err.Error() != "no route\nto forge" {
-		t.Fatalf("a window that gave its reason = %v", err)
-	}
-	err = DetachDesktop(t.Context(), windowBin(t, dir, "echo boom; exit 1\n"), spec, os.Environ(), log)
-	if !errors.Is(err, ErrWorkbenchExited) || !strings.Contains(err.Error(), log) {
-		t.Fatalf("a window that gave none = %v, want its log", err)
-	}
-	spec.Ready = "window-1"
-	if err := os.WriteFile(filepath.Join(dir, spec.Ready), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := spec.WindowFailed(errors.New("refused")); err != nil {
-		t.Fatal(err)
-	}
-	if body, _ := os.ReadFile(filepath.Join(dir, spec.Ready)); string(body) != "failed: refused" {
-		t.Fatalf("the window wrote %q", body)
 	}
 }
 
@@ -448,9 +393,9 @@ func TestGPUIMarksAFailureAsTheLauncherReadsIt(t *testing.T) {
 }
 
 // Catches a cancelled attempt that leaves its window, or that window's ssh, running.
-func TestDetachDesktopEndsTheWindowAndItsChildWhenCancelled(t *testing.T) {
+func TestDetachGPUIEndsTheWindowAndItsChildWhenCancelled(t *testing.T) {
 	dir := shortDir(t)
-	pids := filepath.Join(dir, "pids")
+	pids := filepath.Join(dir, "window.pids")
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	go func() {
@@ -461,8 +406,11 @@ func TestDetachDesktopEndsTheWindowAndItsChildWhenCancelled(t *testing.T) {
 			time.Sleep(5 * time.Millisecond)
 		}
 	}()
-	bin := windowBin(t, dir, "sleep 30 & echo $! >> \"$(dirname \"$0\")/pids\"; echo $$ >> \"$(dirname \"$0\")/pids\"; wait\n")
-	if err := DetachDesktop(ctx, bin, windowSpec(t, dir), os.Environ(), filepath.Join(dir, "window.log")); !errors.Is(err, context.Canceled) {
+	bin := filepath.Join(dir, "window")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\nsleep 30 & echo $! >> \"$0.pids\"; echo $$ >> \"$0.pids\"; wait\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := DetachGPUI(ctx, bin, "endpoint", windowSpec(t, dir), os.Environ(), filepath.Join(dir, "window.log")); !errors.Is(err, context.Canceled) {
 		t.Fatalf("a cancelled window = %v", err)
 	}
 	body, _ := os.ReadFile(pids)

@@ -2,7 +2,6 @@
 package main
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -10,7 +9,6 @@ import (
 	"io"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -72,7 +70,7 @@ func commandLine() *cli.App {
 		Version:     versionText(version, revision, modified),
 		Flags: []cli.Flag{
 			&cli.StringFlag{Name: linearIssueFlag, Hidden: true},
-			&cli.StringFlag{Name: ticketFlag, Usage: ticketFlagUsage, Hidden: !hasWindow},
+			&cli.StringFlag{Name: ticketFlag, Usage: ticketFlagUsage},
 			&cli.StringFlag{Name: workbenchSpecFlag, Hidden: true},
 		},
 		Commands: []*cli.Command{possessCommand, connectCommand, internalCommand},
@@ -126,7 +124,7 @@ func open(c *cli.Context) error {
 }
 
 // openDetached opens one window on a daemon that is already up.
-type openDetached func(launcher string, spec launch.WorkbenchSpec, env []string) error
+type openDetached func(spec launch.WorkbenchSpec, env []string) error
 
 func launchDesktop(c *cli.Context, window openDetached) error {
 	reference, prompt, err := offeredTicket(c)
@@ -345,7 +343,7 @@ func detach(spec launch.WorkbenchSpec, env []string, window openDetached) error 
 		}
 		spec.Daemon, spec.Ticket, spec.TicketPrompt = false, "", ""
 	}
-	return window(bin, spec, append(slices.Clip(env), display...))
+	return window(spec, append(slices.Clip(env), display...))
 }
 
 const (
@@ -356,8 +354,8 @@ const (
 )
 
 // findDisplay reports whether a window could open, and what to add to its
-// environment. GTK tries wayland-0 when nothing names a display and GPUI does not,
-// so a desktop answering there is named for both.
+// environment. GPUI does not try wayland-0 when nothing names a display, so a
+// desktop answering there is named for it.
 func findDisplay() (env []string, found bool) {
 	if runtime.GOOS != "linux" || os.Getenv(waylandVar) != "" || os.Getenv("DISPLAY") != "" {
 		return nil, true
@@ -378,28 +376,17 @@ func startDaemon(bin string, spec launch.WorkbenchSpec, env []string) error {
 	return startDetached(context.Background(), bin, spec, env)
 }
 
-func openWindow(bin string, spec launch.WorkbenchSpec, env []string) error {
-	log := workbench.WindowLog(spec.Socket)
-	if err := launch.DetachDesktop(context.Background(), bin, spec, env, log); err != nil {
-		return err
-	}
-	fmt.Fprintf(os.Stdout, openedFormat, subject(spec.SessionRoot), log, daemonLog(spec.Socket))
-	return nil
-}
-
+// workbenchProcess runs a daemon. Any other request comes from an older release's
+// window, which waits to be told why it is refused.
 func workbenchProcess(marshalled string) error {
 	spec, err := launch.ParseWorkbenchSpec(marshalled)
 	if err != nil {
 		return err
 	}
-	err = runWorkbench(spec)
-	if err != nil && spec.Host != "" {
-		_ = spec.WindowFailed(err)
+	if !spec.Daemon {
+		_ = spec.WindowFailed(errOldWindow)
+		return errOldWindow
 	}
-	return err
-}
-
-func runWorkbench(spec launch.WorkbenchSpec) error {
 	bin, err := os.Executable()
 	if err != nil {
 		return err
@@ -410,11 +397,7 @@ func runWorkbench(spec launch.WorkbenchSpec) error {
 	}
 	warnConfig(cfg)
 	warnUnscoped(spec)
-	ports := workbenchPorts{cfg: cfg, bin: bin, spec: spec, env: os.Environ()}
-	if spec.Daemon {
-		return ports.daemon()
-	}
-	return ports.window()
+	return workbenchPorts{cfg: cfg, bin: bin, spec: spec, env: os.Environ()}.daemon()
 }
 
 func warnUnscoped(spec launch.WorkbenchSpec) {
@@ -423,9 +406,7 @@ func warnUnscoped(spec launch.WorkbenchSpec) {
 	}
 }
 
-// workbenchPorts is launch, as the workbench reaches it. desktop names the ports
-// and this answers them, so the package linked against a webview never links
-// launch.
+// workbenchPorts is launch, as the workbench reaches it.
 type workbenchPorts struct {
 	cfg *config.Config
 	bin string
@@ -460,23 +441,11 @@ func (p workbenchPorts) Agent(req core.AgentRequest) (core.AgentCommand, error) 
 	return core.AgentCommand{Argv: argv, Env: env, RunnerID: runner.ID, ProfileID: runner.Profile.ID}, nil
 }
 
-// Shell and Reveal are built per session, because the landing-list path does not
-// know which one the workbench settles on when it opens.
 func (p workbenchPorts) Shell(sessionRoot string) []string {
 	return launch.ShellArgv(p.childBin(), sessionRoot)
 }
 
 func (p workbenchPorts) childBin() string { return cmp.Or(p.child, p.bin) }
-
-func (p workbenchPorts) Reveal(sessionRoot string) []string { return launch.RevealArgv(sessionRoot) }
-
-func (p workbenchPorts) OpenText(path string) []string { return launch.OpenTextArgv(path) }
-
-func (p workbenchPorts) CopyImage(path string) []string { return launch.CopyImageArgv(path) }
-
-func (p workbenchPorts) CopyFile(path string) []string { return launch.CopyFileArgv(path) }
-
-func (p workbenchPorts) Chime() []string { return launch.ChimeArgv() }
 
 // Document reaches the same decision the agent's file tool does.
 func (p workbenchPorts) Document(sessionRoot, name string) (workbench.WindowOptions, error) {
@@ -529,53 +498,6 @@ func (p workbenchPorts) ValidateEditor(argv []string) error {
 func (p workbenchPorts) ValidateLaunch(overrides map[string][]string) error {
 	_, err := launch.Runners(&config.Config{Launch: overrides})
 	return err
-}
-
-// Relaunch runs in the requesting desktop after the host has applied settings.
-func (p workbenchPorts) Relaunch(_ func() (string, string)) error {
-	return workbench.WithLaunchLock(func() error {
-		d := workbench.Discover()
-		if d.GRPC == "" {
-			return workbench.ErrWorkbenchUnreachable
-		}
-		if _, err := daemonWindows(d.GRPC); err != nil {
-			return err
-		}
-		next := launch.WorkbenchSpec{Socket: d.Socket, Runner: p.spec.Runner, Scoped: p.spec.Scoped, Interactive: p.spec.Interactive}
-		return launch.DetachDesktop(context.Background(), p.bin, next, config.WithoutOverrides(p.env), workbench.WindowLog(d.Socket))
-	})
-}
-
-// Open opens a window on host, or on this machine when host is empty, and
-// returns once it is up. asker takes ssh's questions. No lock is held here.
-func (p workbenchPorts) Open(ctx context.Context, host, asker string) error {
-	if host == "" {
-		return p.openHere(ctx)
-	}
-	socket, err := workbench.NewSocketPath()
-	if err != nil {
-		return err
-	}
-	spec := launch.WorkbenchSpec{Host: host, Asker: asker, Socket: socket, Scoped: p.spec.Scoped}
-	return launch.DetachDesktop(ctx, p.bin, spec, p.env, workbench.WindowLog(socket))
-}
-
-// openHere is a launch as a menu would make it, which waits for its window.
-func (p workbenchPorts) openHere(ctx context.Context) error {
-	var said bytes.Buffer
-	cmd := exec.CommandContext(ctx, p.bin, "--"+desktopFlag, desktopWails)
-	cmd.Env, cmd.Stderr = p.env, &said
-	err := cmd.Run()
-	if text := strings.TrimSpace(said.String()); err != nil && text != "" && ctx.Err() == nil {
-		return errors.New(text)
-	}
-	return cmp.Or(ctx.Err(), err)
-}
-
-// Find names the control socket of a daemon that is already serving.
-func (p workbenchPorts) Find() (string, bool) {
-	d := discoverProcess()
-	return d.Socket, d.GRPC != ""
 }
 
 // Revive is the launcher's own path for a window whose daemon has gone: it
@@ -636,13 +558,6 @@ func workbenchLog(spec launch.WorkbenchSpec) string {
 		return workbench.ProcessLog(spec.Socket)
 	}
 	return sessionpaths.WorkbenchLog(spec.SessionRoot)
-}
-
-func subject(sessionRoot string) string {
-	if sessionRoot == "" {
-		return noSessionSubject
-	}
-	return filepath.Base(sessionRoot)
 }
 
 func warnConfig(cfg *config.Config) {

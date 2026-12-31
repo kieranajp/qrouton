@@ -1,5 +1,3 @@
-//go:build !headless
-
 package main
 
 import (
@@ -33,7 +31,7 @@ func (in *install) crash(t *testing.T) {
 	if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, "the daemon to die", func() bool { _, ok := in.ports.Find(); return !ok && gone(pid) })
+	eventually(t, "the daemon to die", func() bool { _, ok := daemonSocket(); return !ok && gone(pid) })
 }
 
 func revives(t *testing.T, bin string, env ...string) (endpoint string, err error) {

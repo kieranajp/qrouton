@@ -44,9 +44,6 @@ const moveWaitEnvVar = "QROUTON_TEST_MOVE_WAIT"
 // keepaliveEnvVar overrides SSH ServerAliveInterval,ServerAliveCountMax in test children.
 const keepaliveEnvVar = "QROUTON_TEST_KEEPALIVE"
 
-// wailsEnvVar has that process stand in for a Wails window instead of drawing one.
-const wailsEnvVar = "QROUTON_TEST_WAILS"
-
 func linkBinary(bin, build string) (string, error) {
 	dir := filepath.Join(childrenDir(), filepath.Base(build))
 	if err := os.MkdirAll(dir, childDirMode); err != nil {
@@ -69,11 +66,6 @@ func TestMain(m *testing.M) {
 	if os.Getenv(runMainEnvVar) == "1" {
 		pinDaemonBinary = linkBinary
 		version = os.Getenv(versionEnvVar)
-		if record := os.Getenv(wailsEnvVar); record != "" && len(os.Args) == 3 && os.Args[1] == "--"+workbenchSpecFlag {
-			if spec, err := launch.ParseWorkbenchSpec(os.Args[2]); err == nil && !spec.Daemon {
-				os.Exit(standInForWails(record, spec))
-			}
-		}
 		if wait, err := time.ParseDuration(os.Getenv(moveWaitEnvVar)); err == nil {
 			moveWait = wait
 		}
@@ -93,42 +85,6 @@ func TestMain(m *testing.M) {
 		os.Exit(0)
 	}
 	os.Exit(testenv.Main(m))
-}
-
-// standInForWails records its spec and says it is ready, unless a file beside the
-// record tells it to die.
-func standInForWails(record string, spec launch.WorkbenchSpec) int {
-	f, err := os.OpenFile(record, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
-	if err != nil {
-		return 1
-	}
-	defer f.Close()
-	if _, err := fmt.Fprintln(f, spec.Marshal()); err != nil {
-		return 1
-	}
-	if _, err := os.Stat(record + ".dies"); err == nil {
-		return 1
-	}
-	if err := spec.WindowReady(); err != nil {
-		return 1
-	}
-	return 0
-}
-
-// The one line the user gets back has to name something they recognise and a log
-// they can open.
-func TestOpenedLineNamesTheSessionAndItsLog(t *testing.T) {
-	chosen := launch.WorkbenchSpec{SessionRoot: "/sessions/api-web", Socket: "/tmp/qrouton-sock/501/ab.sock"}
-	line := fmt.Sprintf(openedFormat, subject(chosen.SessionRoot), "window.log", workbenchLog(chosen))
-	if !strings.Contains(line, "api-web") || !strings.Contains(line, "/sessions/api-web/.qrouton/workbench.log") {
-		t.Fatalf("line = %q, want the session name and its log", line)
-	}
-
-	empty := launch.WorkbenchSpec{Socket: "/tmp/qrouton-sock/501/ab.sock"}
-	line = fmt.Sprintf(openedFormat, subject(empty.SessionRoot), "window.log", workbenchLog(empty))
-	if !strings.Contains(line, noSessionSubject) || !strings.Contains(line, "/tmp/qrouton-sock/501/ab.log") {
-		t.Fatalf("line = %q, want an empty workbench and a log beside its socket", line)
-	}
 }
 
 // Catches a daemon that writes its log through a linked private folder before
@@ -218,17 +174,14 @@ func TestAColdStartWithSessionsOnDiskOpensNoSession(t *testing.T) {
 		return nil
 	}
 
-	for _, args := range [][]string{{appName}, {appName, "--desktop", "wails"}} {
-		got = launch.WorkbenchSpec{}
-		if err := commandLine().Run(args); err != nil {
-			t.Fatal(err)
-		}
-		if got.SessionRoot != "" || got.Resume || got.Socket == "" {
-			t.Fatalf("%v cold workbench spec = %+v, want a socket and no session to resume", args, got)
-		}
-		if len(got.Editor.Argv) != 0 {
-			t.Fatalf("spec editor = %#v, want none", got.Editor)
-		}
+	if err := launchHere(t); err != nil {
+		t.Fatal(err)
+	}
+	if got.SessionRoot != "" || got.Socket == "" {
+		t.Fatalf("cold workbench spec = %+v, want a socket and no session to resume", got)
+	}
+	if len(got.Editor.Argv) != 0 {
+		t.Fatalf("spec editor = %#v, want none", got.Editor)
 	}
 }
 
@@ -255,7 +208,7 @@ func TestOpeningAWorkbenchRefusesWhileOneIsUp(t *testing.T) {
 	if err := session.WriteManifest(dir, session.Manifest{Slug: "octopus", Mode: session.ModeAssistant}); err != nil {
 		t.Fatal(err)
 	}
-	err := open(rootContext(t))
+	err := launchHere(t)
 	if err == nil {
 		t.Fatal("qrouton opened a session with a workbench already open")
 	}
@@ -294,8 +247,8 @@ func helpFor(t *testing.T, args ...string) string {
 	return out.String()
 }
 
-// Catches --help showing qrouton's own plumbing to users, a window's flag on a
-// build with no window, and a helper missing from the list that explains it.
+// Catches --help showing qrouton's own plumbing to users, and a helper missing
+// from the list that explains it.
 func TestHelpListsOnlyWhatIsPublic(t *testing.T) {
 	help := helpFor(t)
 	_, commands, _ := strings.Cut(help, "COMMANDS:")
@@ -314,10 +267,8 @@ func TestHelpListsOnlyWhatIsPublic(t *testing.T) {
 			t.Errorf("--help shows %s", hidden)
 		}
 	}
-	for _, flag := range []string{ticketFlag, desktopFlag} {
-		if strings.Contains(options, "--"+flag) != hasWindow {
-			t.Errorf("a build with a window %v lists the options %q", hasWindow, options)
-		}
+	if !strings.Contains(options, "--"+ticketFlag) {
+		t.Errorf("--help lists the options %q", options)
 	}
 	internal := helpFor(t, launch.InternalCommand)
 	for _, want := range []string{"may change without notice", launch.AgentSubcommand + " ", launch.MCPSubcommand + " ",
@@ -367,7 +318,7 @@ func TestLinearIssueColdLaunchCarriesTheCanonicalTicketAndPrompt(t *testing.T) {
 		return nil
 	}
 
-	if err := open(rootContext(t, "--linear-issue", "lif-2841")); err != nil {
+	if err := launchHere(t, "--linear-issue", "lif-2841"); err != nil {
 		t.Fatal(err)
 	}
 	if got.Ticket != "https://linear.app/issue/LIF-2841" || got.TicketPrompt != "Fix the login regression" ||
@@ -384,14 +335,16 @@ func TestLinearIssueRejectsInvalidOrExtraInputBeforeLaunch(t *testing.T) {
 	for _, args := range [][]string{
 		{"--linear-issue", ""},
 		{"--linear-issue", "not-an-issue"},
-		{"--linear-issue", "LIF-2841", "extra"},
 	} {
-		if err := open(rootContext(t, args...)); err == nil {
+		if err := launchHere(t, args...); err == nil {
 			t.Fatalf("qrouton %v succeeded", args)
 		}
 	}
 	if called {
 		t.Fatal("invalid Linear input reached detach")
+	}
+	if err := open(rootContext(t, "--linear-issue", "LIF-2841", "extra")); !errors.Is(err, errUnknownCommand) {
+		t.Fatalf("an extra argument = %v", err)
 	}
 }
 
@@ -432,7 +385,7 @@ func TestLinearIssueUsesThePublishedProcessEndpoint(t *testing.T) {
 		}
 	}()
 
-	if err := open(rootContext(t, "--linear-issue", "lif-2841")); err != nil {
+	if err := launchHere(t, "--linear-issue", "lif-2841"); err != nil {
 		t.Fatal(err)
 	}
 	req := <-requests
@@ -498,7 +451,7 @@ func TestALaunchSendsNothingToAnUntrustedDirectory(t *testing.T) {
 	if err := os.Chmod(root, 0o770); err != nil {
 		t.Fatal(err)
 	}
-	if err := open(rootContext(t)); !errors.Is(err, workbench.ErrSocketDirectoryUnsafe) {
+	if err := launchHere(t); !errors.Is(err, workbench.ErrSocketDirectoryUnsafe) {
 		t.Errorf("a launch over an untrusted directory = %v", err)
 	}
 	sentNothing(t, received)
@@ -508,7 +461,7 @@ func TestLinearIssueRefusesALegacyRunningWorkbench(t *testing.T) {
 	previousDiscovery := discoverProcess
 	defer func() { discoverProcess = previousDiscovery }()
 	discoverProcess = func() workbench.Discovery { return workbench.Discovery{Legacy: true} }
-	if err := open(rootContext(t, "--linear-issue", "LIF-2841")); !errors.Is(err, errLegacyWorkbench) {
+	if err := launchHere(t, "--linear-issue", "LIF-2841"); !errors.Is(err, errLegacyWorkbench) {
 		t.Fatalf("legacy workbench refusal = %v, want %v", err, errLegacyWorkbench)
 	}
 }
@@ -584,7 +537,7 @@ func TestTicketFlagCarriesTheCanonicalReferenceAndNoPrompt(t *testing.T) {
 	} {
 		t.Run(tc.raw, func(t *testing.T) {
 			got = launch.WorkbenchSpec{}
-			if err := open(rootContext(t, "--ticket", tc.raw)); err != nil {
+			if err := launchHere(t, "--ticket", tc.raw); err != nil {
 				t.Fatal(err)
 			}
 			if got.Ticket != tc.want || got.TicketPrompt != "" || got.Socket == "" {
@@ -599,7 +552,7 @@ func TestTwoTicketsAreRefused(t *testing.T) {
 	previous := detachProcess
 	defer func() { detachProcess = previous }()
 	detachProcess = func(launch.WorkbenchSpec, []string, openDetached) error { t.Error("a window was opened"); return nil }
-	err := open(rootContext(t, "--linear-issue", "lif-2841", "--ticket", "https://github.com/acme/api/issues/42"))
+	err := launchHere(t, "--linear-issue", "lif-2841", "--ticket", "https://github.com/acme/api/issues/42")
 	if !errors.Is(err, errTwoTickets) {
 		t.Fatalf("two tickets = %v, want %v", err, errTwoTickets)
 	}
@@ -616,7 +569,7 @@ func TestTicketRejectsAnUnownedReferenceBeforeLaunch(t *testing.T) {
 		{"--ticket", "https://github.com/acme/api/pull/42"},
 		{"--ticket", "https://example.com/issues/42"},
 	} {
-		if err := open(rootContext(t, args...)); err == nil {
+		if err := launchHere(t, args...); err == nil {
 			t.Fatalf("qrouton %v succeeded", args)
 		}
 	}

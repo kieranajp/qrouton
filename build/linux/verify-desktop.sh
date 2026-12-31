@@ -142,7 +142,7 @@ pass no-font
 
 begin new
 as_root rm -r /usr/share/glvnd/egl_vendor.d
-refused qrouton --desktop gpui
+refused qrouton
 says 'the window cannot be drawn: .*surface' 'no-driver: the reason is missing'
 pass no-driver
 
