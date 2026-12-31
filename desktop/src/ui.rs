@@ -1278,7 +1278,8 @@ impl Control {
         Self::checkbox_row("follow", strings::FOLLOW, selected).content(|d| d.px(units(4.)))
     }
     pub(crate) fn location(id: impl Into<ElementId>, path: Found) -> Self {
-        Self::new(id, format!("Copy {}", path.text), Role::Button)
+        Self::new(id, format!("Open {}", path.text), Role::Button)
+            .content(|el| el.tip(strings::OPEN_IN_EDITOR))
             .key(
                 Button::Neutral,
                 mono(row()).child(div().truncate().child(path)),

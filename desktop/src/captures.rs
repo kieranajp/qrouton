@@ -447,14 +447,19 @@ fn audit() -> String {
         "An unused flag hides the queue",
         "The signing test can’t fail",
     ];
-    let mut text = String::from("# Webhook retries\n\n## Tests\n\n");
+    let mut text = String::from(
+        "# Webhook retries\n\n## Summary\n\nStart with F37. Until it’s fixed, nothing tests the signature.\n\n\
+         Four tools ran.\n\n## Tests\n\n",
+    );
     for n in 1..=38 {
         let impact = ["high", "medium", "low"][n % 3];
         let triage = ["", "accept", "", "defer", "", "reject"][n % 6];
         text.push_str(&format!(
             "### F{n} — {}\nImpact: {impact}\nLocations: `sign/sign_test.go:22`\n\
              Evidence: It compares the signature with itself, so it passes whatever the code does.\n\
+             Verdict: Both sides come from the same call, so they can’t differ.\n\
              Proposed fix: Compare it with a signature from the provider’s docs.\n\
+             Behaviour risk: Safe. Only the test changes.\nConfidence: high\nTell: tests\n\
              Source: The test file\nTriage: {triage}\n\n",
             titles[n % 4]
         ));
@@ -595,6 +600,23 @@ fn audit_finding() {
         || reading("AUDIT", "A1", AUDIT_PATH, &audit()),
         |this, window, cx| review(this, Op::At(3), window, cx),
     );
+    let sizes = [SIZES[1], SIZES[4]];
+    let page = |text: String| move || reading("AUDIT", "A1", AUDIT_PATH, &text);
+    let details = |this: &mut Workbench, window: &mut Window, cx: &mut Context<Workbench>| {
+        review(this, Op::At(3), window, cx);
+        review(this, Op::Reasons, window, cx);
+    };
+    draw("audit-details", &sizes, None, page(audit()), details);
+    let long = audit().replace(
+        "whatever the code does.\n",
+        "whatever the code does.\n\nThe helper signs the body, and the test then calls the same helper.\n",
+    );
+    draw("audit-long-details", &sizes, None, page(long), details);
+    let decided = audit().replace("Triage: \n", "Triage: accept\n");
+    draw("audit-decided", &sizes, None, page(decided), |_, _, _| ());
+    let none = "# Webhook retries\n\n## Summary\n\nThe agent checked for duplicate code, dead code, \
+                hand-written library code and weak tests.\n\n## Tests\n\nNone.\n";
+    draw("audit-none", &sizes, None, page(none.into()), |_, _, _| ());
 }
 
 #[test]

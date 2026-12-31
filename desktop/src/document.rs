@@ -32,7 +32,7 @@ use gpui::{
 };
 use qrouton_rpc::v1::Document;
 pub(crate) use review::{Op, Scope};
-use std::{cell::Cell, collections::HashMap, ops::Range, rc::Rc, sync::Arc};
+use std::{borrow::Cow, cell::Cell, collections::HashMap, ops::Range, rc::Rc, sync::Arc};
 
 #[derive(Clone, Copy, PartialEq)]
 enum Style {
@@ -60,6 +60,8 @@ pub(crate) struct Source {
     blocks: Vec<Block>,
     decision_details: Vec<String>,
     decision_count: usize,
+    /// The first paragraph of the summary.
+    summary: Range<usize>,
     /// Whether its code has been coloured, or is waiting to be.
     coloured: Cell<bool>,
     files: Vec<diff::File>,
@@ -160,11 +162,17 @@ impl Source {
                 statements.join("\n")
             })
             .collect();
+        let summary = artifact
+            .sections
+            .iter()
+            .find(|s| s.summary())
+            .map_or(0..0, |s| paragraph(&blocks, s.lines.start + 1..s.lines.end));
         let files = diff::files(&doc.text, &lines);
         Self {
             blocks,
             decision_details,
             decision_count,
+            summary,
             coloured: Default::default(),
             doc,
             lines,
@@ -174,6 +182,15 @@ impl Source {
             deletions,
         }
     }
+}
+
+/// The first paragraph among these lines.
+fn paragraph(blocks: &[Block], mut lines: Range<usize>) -> Range<usize> {
+    let Some(start) = lines.find(|&i| blocks[i].prose()) else {
+        return 0..0;
+    };
+    let end = lines.find(|&i| !blocks[i].prose()).unwrap_or(lines.end);
+    start..end
 }
 
 fn overlapping<'a>(ranges: &'a [Range<usize>], span: &Range<usize>) -> &'a [Range<usize>] {
@@ -197,6 +214,8 @@ pub struct Reader {
     hit: usize,
     raw: bool,
     collapsed: std::collections::HashSet<usize>,
+    /// Kept beside the selected document, where every line shows in the file's order.
+    beside: bool,
 }
 
 impl Reader {
@@ -209,9 +228,30 @@ impl Reader {
             a.screens
                 .get(n)
                 .map_or_else(|| a.items[n].lines.start, |&page| a.range(page).start)
+        } else if let Some(item) = self.open_finding()
+            && item.lines.contains(&slot)
+        {
+            item.order[slot - item.lines.start]
         } else {
             slot
         }
+    }
+    /// The row that draws a line, while one finding is open.
+    fn slot(&self, line: usize) -> usize {
+        self.open_finding()
+            .and_then(|item| {
+                let at = item.order.iter().position(|&l| l == line)?;
+                Some(item.lines.start + at)
+            })
+            .unwrap_or(line)
+    }
+    /// The finding whose fields show in reading order.
+    fn open_finding(&self) -> Option<&crate::artifacts::Item> {
+        (!self.beside
+            && !self.review.list
+            && self.structured() == Some(crate::artifacts::Kind::Audit))
+        .then(|| self.item())
+        .flatten()
     }
     pub fn new(doc: Arc<Document>) -> Self {
         let source = Rc::new(Source::new(doc));
@@ -231,6 +271,7 @@ impl Reader {
             hit: 0,
             raw: false,
             collapsed: Default::default(),
+            beside: false,
         };
         reader.locate();
         reader
@@ -245,8 +286,10 @@ impl Reader {
         if Arc::ptr_eq(old, &doc) {
             return;
         }
+        let beside = self.beside;
         if doc.source != old.source || doc.kind != old.kind {
             *self = Self::new(doc);
+            self.beside = beside;
             return;
         }
         let jump = doc.focus != old.focus || doc.line != old.line || doc.to != old.to;
@@ -269,6 +312,7 @@ impl Reader {
         let mut review = std::mem::take(&mut self.review);
         let drawings = (doc.hash == old.hash).then(|| std::mem::take(&mut self.drawings));
         *self = Self::new(doc);
+        self.beside = beside;
         if let Some(drawings) = drawings {
             self.drawings = drawings;
         }
@@ -383,7 +427,7 @@ impl Reader {
     }
     fn reveal(&self, line: usize) {
         self.scroll.scroll_to(ListOffset {
-            item_ix: line.min(self.source.lines.len() - 1),
+            item_ix: self.slot(line).min(self.source.lines.len() - 1),
             offset_in_item: px(0.),
         });
     }
@@ -435,7 +479,7 @@ impl Reader {
             let viewport = self.scroll.viewport_bounds();
             if self
                 .scroll
-                .bounds_for_item(line)
+                .bounds_for_item(self.slot(line))
                 .is_none_or(|b| b.top() >= viewport.bottom() || b.bottom() <= viewport.top())
             {
                 self.reveal(line);
@@ -454,8 +498,49 @@ impl Reader {
             self.matches.len(),
         )
     }
-    pub fn selected(&self) -> &str {
-        &self.source.doc.text[self.selection()]
+    pub fn selected(&self) -> Cow<'_, str> {
+        let text = &self.source.doc.text;
+        let Some((first, last)) = self.selected_rows() else {
+            return text[self.selection()].into();
+        };
+        let rows: Vec<_> = (first.0..=last.0)
+            .map(|slot| &text[self.selection_on(self.source_line(slot))])
+            .collect();
+        rows.join("\n").into()
+    }
+    /// The first and last row of a selection inside the open finding, each with its offset.
+    /// Its rows are not in the file's order, so no one range of the file holds it.
+    fn selected_rows(&self) -> Option<((usize, usize), (usize, usize))> {
+        let item = self.open_finding()?;
+        let line = |edge: &Range<usize>| {
+            let lines = &self.source.lines;
+            lines.partition_point(|l| l.span.end < edge.end)
+        };
+        let (a, b) = (line(&self.anchor), line(&self.end));
+        let all = self.selection().len() == self.source.doc.text.len();
+        if all || !item.lines.contains(&a) || !item.lines.contains(&b) {
+            return None;
+        }
+        let (a, b) = (self.slot(a), self.slot(b));
+        Some(if (a, self.anchor.end) <= (b, self.end.end) {
+            ((a, self.anchor.end), (b, self.end.start))
+        } else {
+            ((b, self.end.end), (a, self.anchor.start))
+        })
+    }
+    /// The part of the selection that is on a line.
+    fn selection_on(&self, line: usize) -> Range<usize> {
+        let Some((first, last)) = self.selected_rows() else {
+            return self.selection();
+        };
+        let slot = self.slot(line);
+        if !(first.0..=last.0).contains(&slot) {
+            return 0..0;
+        }
+        let span = &self.source.lines[line].span;
+        let start = if slot == first.0 { first.1 } else { span.start };
+        let end = if slot == last.0 { last.1 } else { span.end };
+        start..end.max(start)
     }
     fn selection(&self) -> Range<usize> {
         let (left, right) = if self.anchor.end <= self.end.end {
@@ -804,7 +889,8 @@ impl Workspace {
         let shown = |id: &str| view.selected_tab() == Some(id) || companion == Some(id);
         #[cfg(test)]
         crate::session::burst::count(|c| c.reconciliations += 1);
-        self.readers.retain(|id, _| {
+        self.readers.retain(|id, reader| {
+            reader.beside = view.selected_tab() != Some(id);
             let keep = view.document_tab(id) && view.documents.contains_key(id);
             changed |= !keep && shown(id);
             self.closed |= !keep;
@@ -816,7 +902,9 @@ impl Workspace {
                 reader.refresh(doc.clone());
             } else if view.document_tab(id) && shown(id) {
                 changed = true;
-                self.readers.insert(id.clone(), Reader::new(doc.clone()));
+                let mut reader = Reader::new(doc.clone());
+                reader.beside = view.selected_tab() != Some(id);
+                self.readers.insert(id.clone(), reader);
             }
         }
         changed
@@ -860,7 +948,7 @@ impl Workspace {
             reader.end_find();
         }
     }
-    pub fn selection(&self, id: &str) -> Option<&str> {
+    pub fn selection(&self, id: &str) -> Option<Cow<'_, str>> {
         let text = self.readers.get(id)?.selected();
         (!text.is_empty()).then_some(text)
     }
@@ -1302,6 +1390,18 @@ impl DocumentPane {
                     row = row.text_color(rgb(DIM));
                 }
             }
+        } else if selected
+            && !marked
+            && let Some(item) = reader.open_finding()
+        {
+            row = row.px(units(margin)).text_color(rgb(TEXT));
+            match item.fields.iter().find(|f| f.lines.contains(&i)) {
+                Some(field) if field.detail() => {
+                    row = BODY.apply(row.pl(units(margin + controls::DETAIL_NAME)));
+                }
+                Some(field) if field.name == "Behaviour risk" => row = row.text_color(rgb(DIM)),
+                _ => (),
+            }
         } else {
             let width = if compact { 24. } else { 30. };
             let number = if block.well {
@@ -1382,7 +1482,7 @@ impl DocumentPane {
             Marks {
                 hits,
                 active: reader.matches.get(reader.hit),
-                selected: reader.selection(),
+                selected: reader.selection_on(i),
                 pointed: marked,
                 plan: structured == Some(crate::artifacts::Kind::Plan),
                 tight: false,

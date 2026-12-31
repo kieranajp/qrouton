@@ -8,14 +8,74 @@ use crate::{
 
 const INDEX_ROWS: f32 = 4.;
 const INDEX_GAP: f32 = 5.;
+/// The column that names a finding's details.
+pub(super) const DETAIL_NAME: f32 = 96.;
 
 impl Reader {
     pub(super) fn pointed(&self, line: usize) -> bool {
         let doc = &self.source.doc;
         doc.line > 0 && (doc.line..=doc.to.max(doc.line)).contains(&(line as i32 + 1))
     }
+    /// An audit that is broken or half written has no findings either, so it needs a summary
+    /// and no problems to be a good result.
+    fn nothing_to_fix(&self) -> bool {
+        let source = &self.source;
+        source.artifact.items.is_empty()
+            && source.artifact.title_line.is_some()
+            && source.doc.problems.is_empty()
+            && !source.summary.is_empty()
+    }
+    /// Whether a finding's detail says something its heading does not.
+    fn shows_detail(&self, item: &Item, field: &crate::artifacts::Field) -> bool {
+        match field.name.as_str() {
+            "Tell" => !self.source.doc.by_section,
+            "Impact" => item.impact.is_none(),
+            _ => field.detail(),
+        }
+    }
 }
 impl DocumentPane {
+    /// An audit's title, what is left to decide and the first paragraph of its summary.
+    fn audit_title(&self, id: &str, i: usize, margin: f32, cx: &mut Context<Self>) -> Div {
+        let r = &self.workspace.readers[id];
+        let items = &r.source.artifact.items;
+        let left = items.iter().filter(|item| !item.answered()).count();
+        let count = match (items.len(), left) {
+            (0, _) => strings::NOTHING_TO_FIX.into(),
+            (total, 0) => format!("All {total} decided"),
+            (total, left) => format!("{left} of {total} to decide"),
+        };
+        let line = |i: usize, line| {
+            let marks = Marks {
+                hits: r.hits(i),
+                active: r.matches.get(r.hit),
+                selected: r.selection_on(i),
+                ..Default::default()
+            };
+            self.page_row(id, i, &r.source.blocks[i], line, marks, cx)
+        };
+        let summary = r.source.summary.clone().map(|i| {
+            div()
+                .w_full()
+                .child(line(i, PROSE.apply(div()).text_color(rgb(TEXT))))
+                .child(self.workspace.measurement.line(id, &r.scroll, i))
+        });
+        column()
+            .w_full()
+            .px(units(margin))
+            .gap(units(8.))
+            .child(line(i, title()))
+            .child(
+                PROSE
+                    .apply(div())
+                    .when(items.is_empty(), |el| {
+                        el.debug_selector(|| "nothing-to-fix".into())
+                    })
+                    .text_color(rgb(if left == 0 { GREEN } else { QUIET }))
+                    .child(count),
+            )
+            .child(column().w_full().children(summary))
+    }
     pub(super) fn document_control(&self, id: &str, control: Control, op: Op) -> ui::Action {
         let hash = self.workspace.readers[id].source.doc.hash.clone();
         self.bind(control, Intent::Review(id.into(), hash, op))
@@ -211,7 +271,7 @@ impl DocumentPane {
                     Marks {
                         hits: r.hits(at),
                         active: r.matches.get(r.hit),
-                        selected: r.selection(),
+                        selected: r.selection_on(at),
                         ..Default::default()
                     },
                     cx,
@@ -329,7 +389,7 @@ impl DocumentPane {
         let marks = || Marks {
             hits,
             active: r.matches.get(r.hit),
-            selected: r.selection(),
+            selected: r.selection_on(i),
             ..Default::default()
         };
         if !mark && !hit && a.metadata.contains(&i) {
@@ -462,36 +522,17 @@ impl DocumentPane {
                         );
                     }
                 }
+                Kind::Audit if r.nothing_to_fix() => {
+                    return if a.title_line == Some(i) && r.renders_hits(i) {
+                        Some(self.audit_title(id, i, margin, cx).into_any_element())
+                    } else {
+                        hidden()
+                    };
+                }
                 Kind::Spec | Kind::Audit if !a.items.is_empty() => {
                     if r.review.list {
                         if a.title_line == Some(i) && r.renders_hits(i) && !mark {
-                            let title =
-                                self.page_row(id, i, &r.source.blocks[i], title(), marks(), cx);
-                            let total = a.items.len();
-                            let done = a.items.iter().filter(|item| item.answered()).count();
-                            let summary = if total == done {
-                                format!("All {total} decided")
-                            } else {
-                                format!("{done} of {total} decided")
-                            };
-                            return Some(
-                                column()
-                                    .w_full()
-                                    .px(units(margin))
-                                    .gap(units(8.))
-                                    .child(title)
-                                    .child(
-                                        PROSE
-                                            .apply(div())
-                                            .text_color(rgb(if total == done {
-                                                GREEN
-                                            } else {
-                                                QUIET
-                                            }))
-                                            .child(summary),
-                                    )
-                                    .into_any_element(),
-                            );
+                            return Some(self.audit_title(id, i, margin, cx).into_any_element());
                         }
                         if let Some(n) = a.items.iter().position(|item| item.lines.start == i) {
                             return Some(self.item_row(id, n, margin).into_any_element());
@@ -562,26 +603,22 @@ impl DocumentPane {
                             );
                         }
                         if kind == Kind::Audit {
-                            let reason = |f: &crate::artifacts::Field| {
-                                matches!(
-                                    f.name.as_str(),
-                                    "Tell" | "Behaviour risk" | "Impact" | "Confidence" | "Source"
-                                )
-                            };
                             if item.answer_line == Some(i) {
                                 if mark || hit {
                                     return None;
                                 }
-                                if !item.fields.iter().any(reason) {
+                                if !item.fields.iter().any(|f| r.shows_detail(item, f)) {
                                     return hidden();
                                 }
-                                let toggle = Control::button(
-                                    "why-finding",
-                                    "Why it was flagged",
-                                    Button::Neutral,
-                                )
-                                .size(ui::KeySize::Small)
-                                .selected(r.review.reasons);
+                                let open = r.review.reasons;
+                                let label = if open {
+                                    strings::HIDE_DETAILS
+                                } else {
+                                    strings::SHOW_DETAILS
+                                };
+                                let toggle = Control::button("why-finding", label, Button::Neutral)
+                                    .size(ui::KeySize::Small)
+                                    .content(|el| el.aria_expanded(open));
                                 return Some(
                                     marked(row())
                                         .px(units(margin))
@@ -590,17 +627,16 @@ impl DocumentPane {
                                         .into_any_element(),
                                 );
                             }
-                            if !hit
-                                && !r.review.reasons
-                                && item.answer_line.is_some_and(|at| {
-                                    !r.pointed(at)
-                                        && overlapping(&r.matches, &r.source.lines[at].span)
-                                            .is_empty()
-                                })
+                            let closed = !r.review.reasons
                                 && item
-                                    .fields
-                                    .iter()
-                                    .any(|f| reason(f) && f.lines.contains(&i))
+                                    .answer_line
+                                    .is_some_and(|at| !r.pointed(at) && r.hits(at).is_empty());
+                            if !hit
+                                && item.fields.iter().any(|f| {
+                                    f.detail()
+                                        && f.lines.contains(&i)
+                                        && (closed || !r.shows_detail(item, f))
+                                })
                             {
                                 return hidden();
                             }
@@ -614,7 +650,9 @@ impl DocumentPane {
                             let (label, rest) = hits.split_at(split);
                             let caption = match field.name.as_str() {
                                 "Proposed fix" => Some("Suggested fix".into()),
-                                "Locations" | "Evidence" | "Verdict" => None,
+                                "Verdict" => Some("Reason".into()),
+                                "Source" => Some("Found by".into()),
+                                "Locations" | "Evidence" => None,
                                 name => Some(r.colour(label, &[name])?.swap_remove(0)),
                             };
                             if !label.is_empty()
@@ -624,10 +662,16 @@ impl DocumentPane {
                             {
                                 return None;
                             }
-                            let mut body = column()
+                            let body = column()
                                 .w_full()
                                 .px(units(margin))
-                                .py(units(5.))
+                                .pt(units(match field.name.as_str() {
+                                    "Evidence" => 5.,
+                                    "Locations" => 9.,
+                                    _ if field.detail() => 5.,
+                                    _ => 14.,
+                                }))
+                                .pb(units(5.))
                                 .gap(units(5.));
                             if field.name == "Locations" {
                                 let paths: Vec<_> = value
@@ -637,20 +681,42 @@ impl DocumentPane {
                                     .collect();
                                 let mut keys = row().flex_wrap();
                                 for (n, path) in r.colour(rest, &paths)?.into_iter().enumerate() {
-                                    let op = Op::CopyTask(i, paths[n].into());
-                                    let copy = Control::location(("location", n), path);
-                                    keys = keys.child(self.document_control(id, copy, op));
+                                    let op = Op::Locate(paths[n].into());
+                                    let open = Control::location(("location", n), path);
+                                    keys = keys.child(self.document_control(id, open, op));
                                 }
                                 return Some(body.child(keys).into_any_element());
                             }
-                            body = body.children(caption.map(|caption| secondary().child(caption)));
                             let block = r.source.blocks[i].prose_from(span.end - value.len());
                             if !rest.iter().all(|hit| block.shows(hit, &doc.text)) {
                                 return None;
                             }
-                            let line =
-                                self.page_row(id, i, &block, PROSE.apply(div()), marks(), cx);
-                            return Some(body.child(line).into_any_element());
+                            let caption = caption.map(|caption| secondary().child(caption));
+                            if field.detail() {
+                                let text = secondary().text_color(rgb(TEXT));
+                                let value = self.page_row(id, i, &block, text, marks(), cx);
+                                return Some(
+                                    body.child(
+                                        row()
+                                            .items_start()
+                                            .gap_0()
+                                            .children(
+                                                caption
+                                                    .map(|el| el.flex_none().w(units(DETAIL_NAME))),
+                                            )
+                                            .child(div().flex_1().min_w_0().child(value)),
+                                    )
+                                    .into_any_element(),
+                                );
+                            }
+                            let ink = if field.name == "Behaviour risk" {
+                                DIM
+                            } else {
+                                TEXT
+                            };
+                            let text = PROSE.apply(div()).text_color(rgb(ink));
+                            let line = self.page_row(id, i, &block, text, marks(), cx);
+                            return Some(body.children(caption).child(line).into_any_element());
                         }
                         if let Some((_, letter)) = item.options.iter().find(|(line, _)| *line == i)
                         {

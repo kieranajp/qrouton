@@ -192,30 +192,11 @@ impl DocumentPane {
                             rows.push(actions.into_any_element());
                         }
                     } else {
-                        let accepted = if kind == Kind::Audit {
-                            let keys = a
-                                .items
-                                .iter()
-                                .filter(|i| i.saved.choice == "accept")
-                                .map(|i| i.id.as_str())
-                                .collect::<Vec<_>>();
-                            if !keys.is_empty() {
-                                let preview = format!("Accepted: {}", keys.join(", "));
-                                rows.push(
-                                    note()
-                                        .id("accepted-findings")
-                                        .role(Role::Status)
-                                        .aria_label(preview.clone())
-                                        .max_h(units(44.))
-                                        .overflow_y_scroll()
-                                        .child(preview)
-                                        .into_any_element(),
-                                );
-                            }
-                            keys.len()
-                        } else {
-                            0
-                        };
+                        let accepted = a
+                            .items
+                            .iter()
+                            .filter(|i| i.saved.choice == "accept")
+                            .count();
                         let send = match kind {
                             Kind::Spec => "Send answers",
                             Kind::Audit => "Plan the accepted fixes",

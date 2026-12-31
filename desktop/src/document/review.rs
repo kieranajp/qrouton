@@ -89,6 +89,8 @@ pub(crate) enum Op {
     Save,
     CopyDraft(String),
     CopyTask(usize, String),
+    /// Opens a path from a finding, in the editor.
+    Locate(String),
     Discard(String),
     Reapply(String),
     CopyLost(Finding),

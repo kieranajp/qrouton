@@ -518,7 +518,7 @@ impl DocumentPane {
                             Marks {
                                 hits: r.hits(i),
                                 active: r.matches.get(r.hit),
-                                selected: r.selection(),
+                                selected: r.selection_on(i),
                                 plan: true,
                                 ..Default::default()
                             },

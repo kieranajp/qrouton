@@ -398,7 +398,7 @@ mod tests {
     ) {
         let mut w = ReviewWindow::open(cx);
         let audit =
-            "## Duplicated\n### F8 — Retry\nImpact: high\nEvidence: Same check\nTriage: accept";
+            "## Duplicated\n### F8 — Retry\nConfidence: high\nEvidence: Same check\nTriage: accept";
         let updates = w.updates.clone();
         let point = |line| {
             updates.send_modify(|v| {
@@ -424,6 +424,33 @@ mod tests {
             visible.iter().any(|r| r.line <= 3 && r.to == 5),
             "{visible:?}"
         );
+    }
+
+    // Catches a location that copies its path, or opens as a document the list must name.
+    #[gpui::test]
+    fn pressing_a_location_asks_for_it_as_the_finding_writes_it(cx: &mut TestAppContext) {
+        let mut w = ReviewWindow::open(cx);
+        w.updates.send_modify(|v| {
+            let d = Arc::make_mut(Arc::make_mut(v).documents.get_mut("work").unwrap());
+            d.kind = Some("AUDIT".into());
+            d.tells = vec!["Duplicated".into()];
+            d.hash = "audit".into();
+            d.text =
+                "## Duplicated\n### F8 — Retry\nLocations: `pay/send.go:41-50`, main.go\nTriage:"
+                    .into();
+            d.line = 2;
+        });
+        w.cx.run_until_parked();
+        w.click("location-0");
+        let mut asked = Vec::new();
+        while let Ok(command) = w.sent.try_recv() {
+            match command.action {
+                Action::OpenLocation(location) => asked.push(location),
+                Action::Viewport(..) => (),
+                _ => panic!("only the location and viewport reports are allowed"),
+            }
+        }
+        assert_eq!(asked, ["pay/send.go:41-50"]);
     }
 
     #[gpui::test]

@@ -526,6 +526,8 @@ pub enum Action {
     Select(String),
     Close(String),
     OpenDocument(String, Option<i32>),
+    /// A path that a document names, which may end in a line.
+    OpenLocation(String),
     FocusAsset {
         id: String,
         index: i32,
@@ -787,6 +789,12 @@ impl Session {
             Action::OpenDocument(name, line) => {
                 self.documents
                     .open(conn, &mut self.view, name, line)
+                    .await?;
+                self.move_keyboard(conn, None, returns).await?
+            }
+            Action::OpenLocation(location) => {
+                self.documents
+                    .locate(conn, &mut self.view, &location)
                     .await?;
                 self.move_keyboard(conn, None, returns).await?
             }

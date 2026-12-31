@@ -1019,6 +1019,12 @@ impl Workbench {
             self.copy_with_feedback(text, Copied::Task(id, line), cx);
             return;
         }
+        if let Op::Locate(location) = op {
+            self.dismiss(cx);
+            self.resume_typing();
+            self.dispatch(Action::OpenLocation(location), cx);
+            return;
+        }
         if let Op::CopyDraft(ref k) = op {
             cx.write_to_clipboard(ClipboardItem::new_string(
                 self.answers[&key].drafts[k].copy(),
@@ -1675,7 +1681,7 @@ impl Workbench {
                 if cmd == EditCommand::Copy
                     && let Some(text) = self.reader.read(cx).workspace.selection(id)
                 {
-                    cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
+                    cx.write_to_clipboard(ClipboardItem::new_string(text.into_owned()));
                 }
             }
             Destination::Terminal(target) if cmd == EditCommand::SelectAll => {

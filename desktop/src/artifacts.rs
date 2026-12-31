@@ -65,6 +65,27 @@ pub struct Field {
     pub lines: Range<usize>,
 }
 
+impl Field {
+    /// Where a finding shows the field, and whether that is among its details.
+    fn place(&self) -> (bool, usize) {
+        match self.name.as_str() {
+            "Evidence" => (false, 0),
+            "Locations" => (false, 1),
+            "Proposed fix" => (false, 2),
+            "Behaviour risk" => (false, 3),
+            "Verdict" => (true, 0),
+            "Confidence" => (true, 1),
+            "Source" => (true, 2),
+            "Tell" => (true, 3),
+            "Impact" => (true, 4),
+            _ => (false, 4),
+        }
+    }
+    pub fn detail(&self) -> bool {
+        self.place().0
+    }
+}
+
 /// A pull request on GitHub, by its full name.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PullRef {
@@ -95,6 +116,8 @@ pub struct Item {
     pub id: String,
     pub title: String,
     pub lines: Range<usize>,
+    /// A finding's lines in the order it is read. Empty for everything else.
+    pub order: Vec<usize>,
     pub group: String,
     pub impact: Option<&'static str>,
     pub fields: Vec<Field>,
@@ -119,6 +142,19 @@ pub(crate) fn task_note(note: &str) -> String {
 }
 
 impl Item {
+    fn reading_order(&self) -> Vec<usize> {
+        let end = self.answer_line.unwrap_or(self.lines.end);
+        let first = self.fields.first().map_or(end, |f| f.lines.start);
+        let mut fields: Vec<_> = self.fields.iter().collect();
+        fields.sort_by_key(|field| field.place());
+        let (details, shown): (Vec<&Field>, Vec<_>) = fields.into_iter().partition(|f| f.detail());
+        (self.lines.start..first)
+            .chain(shown.iter().flat_map(|f| f.lines.clone()))
+            .chain(self.answer_line)
+            .chain(details.iter().flat_map(|f| f.lines.clone()))
+            .chain(end + 1..self.lines.end)
+            .collect()
+    }
     /// What identifies the item besides its key and title, without its answer.
     pub(crate) fn context(&self) -> &str {
         if self.label == "Todo" {
@@ -750,6 +786,7 @@ impl Markdown<'_> {
                 pull: None,
                 title: m[2].to_owned(),
                 lines: h.at..last + 1,
+                order: vec![],
                 options: vec![],
                 option_text: vec![],
                 fields: vec![],
@@ -796,6 +833,7 @@ impl Markdown<'_> {
                 for field in &mut item.fields {
                     field.value.truncate(field.value.trim_end().len());
                 }
+                item.order = item.reading_order();
             } else {
                 let mut next = h.at + 1;
                 for b in &self.bullets {
@@ -888,6 +926,7 @@ impl Markdown<'_> {
                         .find_map(|f| PullRef::find(&f.value))
                 }),
                 lines: b.clone(),
+                order: vec![],
                 options: vec![],
                 option_text: vec![],
                 fields,

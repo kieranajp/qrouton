@@ -2977,23 +2977,25 @@ fn audit_finding_values_render_markdown_and_keep_review_actions(cx: &mut TestApp
     click(cx, "finding-0");
     let detail = tree(cx);
     let rendered = "HTML Standard defines evenodd.";
-    for label in [rendered, "More evidence.", "Fails step 2.", "Use Path2D."] {
+    for label in [rendered, "More evidence.", "Use Path2D."] {
         accessible(&detail, "Paragraph", label);
     }
-    assert!(cx.debug_bounds("document-plan-12").is_none());
+    for hidden in ["document-plan-10", "document-plan-12"] {
+        assert!(cx.debug_bounds(hidden).is_none());
+    }
     let line = cx.debug_bounds("document-plan-8").unwrap();
     cx.simulate_click(
         point(line.left() + px(8.), line.center().y),
         Default::default(),
     );
     assert_eq!(cx.opened_url().as_deref(), Some(url));
-    click(cx, "location-0");
-    assert_eq!(
-        cx.read_from_clipboard().unwrap().text().as_deref(),
-        Some("map.js:160")
-    );
+    accessible(&detail, "Button", "Open map.js:160");
     click(cx, "why-finding");
-    accessible(&tree(cx), "Paragraph", "Canvas API");
+    let detail = tree(cx);
+    accessible(&detail, "Button", "Hide details");
+    for label in ["Fails step 2.", "Canvas API"] {
+        accessible(&detail, "Paragraph", label);
+    }
 
     for (query, expected) in [
         ("evenodd", rendered.to_owned()),
@@ -3077,7 +3079,7 @@ fn audit_jump_skips_saved_findings_and_returns_focus_to_the_same_key_after_reran
     }
     let source = format!("{audit}### F37 — Last\nImpact: high\nTriage:\n");
     show_structured(&sender, cx, "AUDIT", &source);
-    accessible(&tree(cx), "Status", "Accepted: F9");
+    accessible(&tree(cx), "Status", "1 accepted, 1 to decide");
     cx.simulate_keystrokes("f6");
     tab_to(cx, "High impact · 1 to decide");
     press(cx, "space");
@@ -3131,7 +3133,7 @@ fn audit_sections_head_the_list_and_jump_to_their_first_undecided_finding(cx: &m
         assert_eq!(accessible(&list, "Button", row)["description"], description);
     }
     assert!(accessible(&list, "Button", "F3    First setting")["description"].is_null());
-    accessible(&list, "Status", "Accepted: F3");
+    accessible(&list, "Status", "1 accepted, 2 to decide");
     cx.simulate_keystrokes("f6");
     tab_to(cx, "Settings · 1 to decide");
     press(cx, "space");
@@ -3187,12 +3189,112 @@ fn audit_custom_fields_stay_visible_while_the_reasons_are_closed(cx: &mut TestAp
     let (_, sender, cx) = review_spec(cx, "");
     show_screens(&sender, cx);
     click(cx, "finding-0");
+    tree(cx);
+    assert!(cx.debug_bounds("why-finding").is_none());
+    let sure = SCREENS.replace("Impact: high", "Confidence: low\nImpact: high");
+    show_structured(&sender, cx, "AUDIT", &sure);
     let detail = tree(cx);
     accessible(&detail, "Paragraph", "a blue key");
     assert!(cx.debug_bounds("document-plan-8").is_none());
     click(cx, "why-finding");
     tree(cx);
     assert!(cx.debug_bounds("document-plan-8").is_some());
+    assert!(cx.debug_bounds("document-plan-9").is_none());
+}
+
+// Catches a search, a pointed line or a copy that lands on the row the line has in the file.
+#[gpui::test]
+fn a_finding_reads_evidence_first_and_find_still_lands_on_its_line(cx: &mut TestAppContext) {
+    let (_, sender, cx) = review_spec(cx, "");
+    let proof: String = (1..=40).map(|n| format!("\nProof {n}.\n")).collect();
+    let text = format!(
+        "# Review\n## Tests\n### F1 — Retry\nTell: tests\nLocations: map.js:160\n\
+         Evidence: It passes.\n{proof}Verdict: rot\n\nIt never fails.\nExpected: a failure\n\
+         Proposed fix: Use a signature.\nBehaviour risk: safe\nImpact: high\nTriage:\n"
+    );
+    let line = |start: &str| text.lines().position(|l| l.starts_with(start)).unwrap();
+    let send = |at: usize| {
+        sender.send_modify(|v| {
+            let doc = Arc::make_mut(v.documents.get_mut("plan").unwrap());
+            doc.kind = Some("AUDIT".into());
+            doc.tells = vec!["Tests".into()];
+            doc.fields = vec!["Expected".into()];
+            doc.hash = format!("audit {at}");
+            doc.text = text.clone();
+            doc.line = at as i32;
+        });
+    };
+    let row = |n: usize| &*Box::leak(format!("document-plan-{n}").into_boxed_str());
+    let shown = |cx: &mut VisualTestContext, id: &'static str| {
+        tree(cx);
+        tree(cx);
+        let top = cx.debug_bounds("finding-index").unwrap().bottom();
+        let bottom = cx.debug_bounds("review-note").unwrap().top();
+        cx.debug_bounds(id)
+            .is_some_and(|b| b.size.height > gpui::px(0.) && b.top() >= top && b.bottom() <= bottom)
+    };
+    send(0);
+    cx.run_until_parked();
+    click(cx, "finding-0");
+    assert!(shown(cx, row(line("Evidence"))));
+    assert!(!shown(cx, "location-0"));
+
+    for (query, id) in [
+        ("map.js", "location-0"),
+        ("proof 40", row(line("Proof 40"))),
+        ("a failure", row(line("Expected"))),
+        ("never fails", row(line("It never"))),
+    ] {
+        search(cx, query);
+        assert!(shown(cx, id), "{query}");
+        press(cx, "escape");
+    }
+    click(cx, "review-index");
+    let pointed = line("Expected");
+    send(pointed + 1);
+    cx.run_until_parked();
+    assert!(shown(cx, row(pointed)));
+    let above = cx.debug_bounds(row(line("Behaviour"))).unwrap();
+    assert!(above.top() < cx.debug_bounds(row(pointed)).unwrap().top());
+
+    let doc = sender.0.borrow().documents["plan"].clone();
+    let mut reader = Reader::new(doc);
+    let at = |word: &str| text.find(word).unwrap();
+    // The reader moves up from the fix to the end of the evidence, which the file keeps apart.
+    reader.at(at("a signature"), true);
+    reader.at(at("40."), false);
+    assert_eq!(
+        reader.selected(),
+        "40.\nLocations: map.js:160\nProposed fix: Use "
+    );
+    reader.select_all();
+    assert_eq!(reader.selected(), text);
+}
+
+// Catches a broken or half-written audit that looks like a good result.
+#[gpui::test]
+fn an_audit_with_problems_never_says_nothing_to_fix(cx: &mut TestAppContext) {
+    let (_, sender, cx) = review_spec(cx, "");
+    let good = "# Review\n## Summary\n\nNo weak tests.\n\nMore.\n## Tests\nNone.\n";
+    for (text, problem, clean) in [
+        (good, None, true),
+        (good, Some("No heading is called Tests."), false),
+        ("# Review\n## Summary\n\n## Tests\n", None, false),
+        ("# Review\n## Tests\nNone.\n", None, false),
+    ] {
+        sender.send_modify(|v| {
+            let doc = Arc::make_mut(v.documents.get_mut("plan").unwrap());
+            doc.problems = problem.into_iter().map(String::from).collect();
+            doc.hash = format!("{clean} {}", text.len());
+        });
+        show_structured(&sender, cx, "AUDIT", text);
+        let page = tree(cx).to_string();
+        assert_eq!(cx.debug_bounds("nothing-to-fix").is_some(), clean, "{text}");
+        if text == good {
+            assert_eq!(page.contains("More."), !clean, "{problem:?}");
+            assert!(page.contains("No weak tests."));
+        }
+    }
 }
 
 /// Catches the notice missing from a view, or taking the keyboard or the text's space.

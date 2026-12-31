@@ -6,7 +6,53 @@ use qrouton_rpc::{
 };
 use std::{collections::HashMap, sync::Arc};
 use tokio::task::{AbortHandle, JoinSet};
-use tonic::Status;
+use tonic::{Code, Response, Status};
+
+async fn request(
+    conn: &mut Connection,
+    view: &View,
+    name: String,
+    line: Option<i32>,
+) -> Result<Response<v1::WindowServiceOpenDocumentResponse>, Status> {
+    let request = v1::WindowServiceOpenDocumentRequest {
+        session: view.chrome.slug.clone(),
+        name,
+        line,
+    };
+    WindowServiceClient::new(conn.channel.clone())
+        .open_document(conn.identity.request(request))
+        .await
+}
+
+/// Splits `path:12` or `path:12-20` into the path and its first line.
+fn place(location: &str) -> (&str, Option<i32>) {
+    let line = |lines: &str| {
+        let (first, last) = lines.split_once('-').unwrap_or((lines, "1"));
+        let line: i32 = first.parse().ok()?;
+        (line > 0 && last.parse::<u32>().is_ok()).then_some(line)
+    };
+    location
+        .rsplit_once(':')
+        .and_then(|(path, lines)| Some((path, Some(line(lines)?))))
+        .unwrap_or((location, None))
+}
+
+// Catches a range or a colon in a name that opens the wrong file or line.
+#[test]
+fn a_location_ends_in_a_line_only_when_it_reads_as_one() {
+    for (location, expected) in [
+        ("lib/rows.py:88", ("lib/rows.py", Some(88))),
+        ("main.go:41-50", ("main.go", Some(41))),
+        ("main.go", ("main.go", None)),
+        ("main.go:0", ("main.go:0", None)),
+        ("main.go:-4", ("main.go:-4", None)),
+        ("a:b.go", ("a:b.go", None)),
+        ("a:b.go:7", ("a:b.go", Some(7))),
+        ("main.go:99999999999", ("main.go:99999999999", None)),
+    ] {
+        assert_eq!(place(location), expected, "{location}");
+    }
+}
 
 #[derive(Default)]
 pub(super) struct Documents {
@@ -28,14 +74,28 @@ impl Documents {
         line: Option<i32>,
     ) -> Result<(), Status> {
         if view.has_document(&name) {
-            let result = WindowServiceClient::new(conn.channel.clone())
-                .open_document(conn.identity.request(v1::WindowServiceOpenDocumentRequest {
-                    session: view.chrome.slug.clone(),
-                    name,
-                    line,
-                }))
-                .await;
+            let result = request(conn, view, name, line).await;
             view.command_result(result)?;
+        }
+        Ok(())
+    }
+
+    /// Opens a path that a document names. The daemon decides whether it is in the session.
+    pub async fn locate(
+        &self,
+        conn: &mut Connection,
+        view: &mut View,
+        location: &str,
+    ) -> Result<(), Status> {
+        let (name, line) = place(location);
+        match request(conn, view, name.into(), line).await {
+            // An older daemon refuses a path with the code of a lost connection.
+            Err(refusal) if refusal.code() == Code::Unknown => {
+                view.notice = Some(refusal.message().to_owned());
+            }
+            result => {
+                view.command_result(result)?;
+            }
         }
         Ok(())
     }

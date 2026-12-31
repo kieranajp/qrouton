@@ -179,6 +179,15 @@ impl Block {
             },
         ))
     }
+    /// Whether the row is part of a paragraph outside any list, table or quote.
+    pub fn prose(&self) -> bool {
+        !self.empty()
+            && self.level == 0
+            && self.depth == 0
+            && !self.quote
+            && !self.well
+            && self.table.is_none()
+    }
     pub fn empty(&self) -> bool {
         !self.well && self.marker.is_none() && self.cells.iter().all(|c| c.text.is_empty())
     }
