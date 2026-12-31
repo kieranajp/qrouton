@@ -346,6 +346,13 @@ pub const SELECTED: KeyStyle = KeyStyle {
     depth: STANDARD.depth,
     ..PRIMARY
 };
+pub const CURRENT: KeyStyle = KeyStyle {
+    face: STANDARD.hover,
+    hover: STRONG.hover,
+    edge: BLUE,
+    depth: STRONG_DEPTH,
+    ..STANDARD
+};
 pub const DANGER: KeyStyle = KeyStyle {
     label: DANGER_ON_KEY,
     ..STANDARD

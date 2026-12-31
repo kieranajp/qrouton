@@ -878,6 +878,84 @@ fn dashboard() {
     window("dashboard-progress", dashboard_progress, |_, _, _| ());
 }
 
+/// What the Dashboard says about GitHub, and an empty page once nothing is known.
+#[test]
+#[ignore]
+fn dashboard_github() {
+    let sizes = [(1440., 874., 100), (640., 874., 100)];
+    let first = || {
+        let mut view = dashboard_view();
+        view.mode = Mode::Normal;
+        view
+    };
+    let unknown = |d: &mut v1::DashboardStatus, state: &str| {
+        d.checked_at = None;
+        for session in d.sessions.values_mut() {
+            session.pull_requests.clear();
+            session.pull_state = state.into();
+        }
+    };
+    let later = |minutes: u64| {
+        Some((std::time::SystemTime::now() + Duration::from_secs(minutes * 60)).into())
+    };
+    draw("dashboard-ready", &sizes, None, first, |_, _, _| ());
+    let cases: [(&str, &dyn Fn(&mut v1::DashboardStatus)); 4] = [
+        ("first", &|d| {
+            unknown(d, "pending");
+            d.refreshing = true;
+        }),
+        ("signed-out", &|d| {
+            unknown(d, "pending");
+            d.signed_out = true;
+        }),
+        ("limited", &|d| d.paused_until = later(40)),
+        ("failed", &|d| {
+            d.failed = true;
+            d.checked_at = ago(42);
+        }),
+    ];
+    for (name, change) in cases {
+        let view = || {
+            let mut view = first();
+            change(Arc::make_mut(&mut view.dashboard));
+            view
+        };
+        draw(
+            &format!("dashboard-{name}"),
+            &sizes,
+            None,
+            view,
+            |_, _, _| (),
+        );
+    }
+}
+
+/// Short tab names beside long titles, with the rest under More tabs.
+#[test]
+#[ignore]
+fn full_tab_strip() {
+    let view = || {
+        let mut view = overview_view();
+        for (label, kind) in [
+            ("shell", "terminal"),
+            ("Reuse the refund key on every retry", "document"),
+            ("go test", "terminal"),
+            ("Back off between webhook retries", "document"),
+            ("Sign every retry with a new timestamp", "document"),
+        ] {
+            view.surfaces.tabs.push(v1::Tab {
+                id: label.into(),
+                label: label.into(),
+                kind: kind.into(),
+                ..Default::default()
+            });
+        }
+        view.surfaces.selected = "Reuse the refund key on every retry".into();
+        view
+    };
+    window("tab-strip", view, |_, _, _| ());
+}
+
 /// Sessions whose pull requests are all merged, live, mixed, all closed, or missing.
 fn dashboard_progress() -> View {
     let mut view = base();
@@ -1683,6 +1761,7 @@ fn settings() {
                 runners: vec![v1::RunnerLegend {
                     id: "claude".into(),
                     label: "Claude Code".into(),
+                    default_command: "claude --dangerously-skip-permissions".into(),
                 }],
                 ..Default::default()
             };
@@ -1707,85 +1786,6 @@ fn settings() {
     }
 }
 
-#[test]
-#[ignore]
-fn settings_over_a_draft() {
-    let (_runtime, rpc) = offline();
-    for (width, scale) in [(920., 100), (640., 100), (920., 150)] {
-        capture(
-            "settings-agents-draft",
-            (width, 690., scale),
-            |window, cx| {
-                let view = v1::SettingsView {
-                    runners: vec![v1::RunnerLegend {
-                        id: "claude".into(),
-                        label: "Claude Code".into(),
-                    }],
-                    ..Default::default()
-                };
-                Settings::sample(
-                    gpui::WeakEntity::new_invalid(),
-                    rpc.clone(),
-                    1,
-                    scale as f32 / 100.,
-                    view,
-                    window,
-                    cx,
-                )
-            },
-            |settings, _, _| settings.sample_draft(),
-            None,
-        );
-    }
-}
-
-#[test]
-#[ignore]
-fn first_run() {
-    let (_runtime, rpc) = offline();
-    for page in 0..6 {
-        window(
-            &format!("first-run-{}", page + 1),
-            || View {
-                rpc: Some(rpc.clone()),
-                ..base()
-            },
-            |this, _, cx| {
-                this.setup = Some(cx.new(|cx| Setup::sample(rpc.clone(), page, cx)));
-            },
-        );
-    }
-}
-
-fn away(machine: &Machine, view: View) -> View {
-    View {
-        machine: machine.clone(),
-        ..view
-                    default_command: "claude --dangerously-skip-permissions".into(),
-    }
-}
-
-fn asking(text: &str) -> link::News {
-    link::News {
-        status: link::Status::Connecting,
-        question: Some(link::Question {
-            id: 1,
-            text: text.into(),
-        }),
-    }
-}
-
-const TRUST: &str = "The authenticity of host 'forge (192.0.2.7)' can't be established.\n\
-ED25519 key fingerprint is SHA256:0123456789abcdefghijklmnopqrstuvwxyzABCDEFG.\n\
-Are you sure you want to continue connecting (yes/no/[fingerprint])? ";
-
-#[test]
-#[ignore]
-fn remote() {
-    use link::{Down, News, Reason, Status};
-    let forge = Machine::away("forge");
-    let nothing = |_: &mut Workbench, _: &mut Window, _: &mut Context<Workbench>| ();
-    window(
 /// An agent's start command, and Linear before and after it is installed.
 #[test]
 #[ignore]
@@ -1837,6 +1837,85 @@ fn settings_details() {
     }
 }
 
+#[test]
+#[ignore]
+fn settings_over_a_draft() {
+    let (_runtime, rpc) = offline();
+    for (width, scale) in [(920., 100), (640., 100), (920., 150)] {
+        capture(
+            "settings-agents-draft",
+            (width, 690., scale),
+            |window, cx| {
+                let view = v1::SettingsView {
+                    runners: vec![v1::RunnerLegend {
+                        id: "claude".into(),
+                        label: "Claude Code".into(),
+                        default_command: "claude --dangerously-skip-permissions".into(),
+                    }],
+                    ..Default::default()
+                };
+                Settings::sample(
+                    gpui::WeakEntity::new_invalid(),
+                    rpc.clone(),
+                    1,
+                    scale as f32 / 100.,
+                    view,
+                    window,
+                    cx,
+                )
+            },
+            |settings, _, _| settings.sample_draft(),
+            None,
+        );
+    }
+}
+
+#[test]
+#[ignore]
+fn first_run() {
+    let (_runtime, rpc) = offline();
+    for page in 0..6 {
+        window(
+            &format!("first-run-{}", page + 1),
+            || View {
+                rpc: Some(rpc.clone()),
+                ..base()
+            },
+            |this, _, cx| {
+                this.setup = Some(cx.new(|cx| Setup::sample(rpc.clone(), page, cx)));
+            },
+        );
+    }
+}
+
+fn away(machine: &Machine, view: View) -> View {
+    View {
+        machine: machine.clone(),
+        ..view
+    }
+}
+
+fn asking(text: &str) -> link::News {
+    link::News {
+        status: link::Status::Connecting,
+        question: Some(link::Question {
+            id: 1,
+            text: text.into(),
+        }),
+    }
+}
+
+const TRUST: &str = "The authenticity of host 'forge (192.0.2.7)' can't be established.\n\
+ED25519 key fingerprint is SHA256:0123456789abcdefghijklmnopqrstuvwxyzABCDEFG.\n\
+Are you sure you want to continue connecting (yes/no/[fingerprint])? ";
+
+#[test]
+#[ignore]
+fn remote() {
+    use link::{Down, News, Reason, Status};
+    let forge = Machine::away("forge");
+    let nothing = |_: &mut Workbench, _: &mut Window, _: &mut Context<Workbench>| ();
+    window(
         "remote-dashboard",
         || away(&forge, dashboard_view()),
         nothing,
@@ -1901,7 +1980,6 @@ fn daemon_gone() {
     let reason = "qrouton: the workbench process exited before it was ready — see /tmp/qrouton-sock/1000/workbench-1.log";
     for (name, status) in [
         ("restarting", State::Restarting),
-                        default_command: "claude --dangerously-skip-permissions".into(),
         ("stopped", State::Error(strings::DAEMON_STOPPED.into())),
         (
             "keeps-stopping",

@@ -186,6 +186,7 @@ pub(crate) enum Intent {
     Submenu(SubmenuKind),
     RepositoryDocument(String, String),
     Refresh,
+    GitHubSettings,
     PullRequest(String),
     Todos(String),
     Switch,
@@ -657,7 +658,7 @@ impl Workbench {
             Confirm if matches!(self.confirm.as_ref().map(|d|&d.action),Some(crate::tabs::Decision::Session(r)) if !r.ready()) => {
                 false
             }
-            Desktop(Shortcut::Settings) => {
+            Desktop(Shortcut::Settings) | GitHubSettings => {
                 self.view.mode == Mode::Normal
                     && (matches!(self.view.status, State::Connected)
                         || self.swapping.news.idle.is_some())
@@ -1198,6 +1199,9 @@ impl Workbench {
             }
             Session(slug, op) => self.session_operation(slug, op, window, cx),
             Refresh => self.refresh_dashboard(cx),
+            GitHubSettings => {
+                self.open_settings(Some(crate::settings::Page::Connections), window, cx)
+            }
             PullRequest(url) => browse(&url, cx),
             Todos(slug) => {
                 self.todo_session = Some(slug.clone());

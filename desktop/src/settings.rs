@@ -1264,6 +1264,27 @@ mod tests {
         assert!(merge(fresh, base, draft).is_err());
     }
 
+    // Catches the Dashboard's key landing on whichever page Settings opens at, or was left on.
+    #[gpui::test]
+    fn github_settings_opens_on_connections(cx: &mut gpui::TestAppContext) {
+        let (bench, main) = crate::assembly::tests::Bench::open(cx);
+        bench.change(main, |view| {
+            view.chrome.slug.clear();
+            std::sync::Arc::make_mut(&mut view.dashboard).signed_out = true;
+        });
+        for _ in 0..2 {
+            let key = main.debug_bounds("github-settings").unwrap().center();
+            main.simulate_click(key, Default::default());
+            main.run_until_parked();
+            let settings = bench.root.read_with(main, |w, _| w.settings.unwrap());
+            let settings = settings.root(main).unwrap();
+            settings.update(main, |s, _| {
+                assert!(s.page == Page::Connections);
+                s.page = Page::General;
+            });
+        }
+    }
+
     // Catches a Settings window that opens, picks or installs something on this
     // computer for a daemon that is on another.
     #[gpui::test]

@@ -554,6 +554,14 @@ impl SessionContent {
         }
     }
 
+    /// What the session is doing, with how long ago an idle one was opened.
+    pub(crate) fn state(&self) -> String {
+        match &self.age {
+            Some(age) => format!("{}, {age}", self.status.0),
+            None => self.status.0.to_string(),
+        }
+    }
+
     /// No agent is running, so the row is short and dimmed, and says when it was last opened.
     fn idle(&self) -> bool {
         matches!(self.status.1, Tone::Idle)
@@ -809,7 +817,7 @@ fn repository_label(session: &SessionRow, label: &str) -> SharedString {
 }
 
 /// The colour of a live row’s status words. Unread is butter here and nowhere else.
-fn row_ink(tone: Tone) -> u32 {
+pub(crate) fn row_ink(tone: Tone) -> u32 {
     match tone {
         Tone::Unread | Tone::Warning => GOLD,
         Tone::YourTurn | Tone::Working => BRIGHT,

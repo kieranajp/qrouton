@@ -15,10 +15,11 @@ use gpui::{
 pub(crate) use session::RowState;
 pub(crate) use session::{COLOURS, SYMBOLS, glyph, ink};
 pub use session::{OptionRow, SessionContent};
-pub(crate) use session::{SelectionEdges, age, crumb_cells, small_crumb};
+pub(crate) use session::{SelectionEdges, age, crumb_cells, row_ink, small_crumb};
 use std::{cell::RefCell, rc::Rc};
 
 pub const FEEDBACK_DURATION: std::time::Duration = std::time::Duration::from_millis(1400);
+const TURN: std::time::Duration = std::time::Duration::from_millis(900);
 
 #[derive(Clone, Copy)]
 pub enum Button {
@@ -28,6 +29,8 @@ pub enum Button {
     Primary,
     Neutral,
     Selected,
+    /// The place the user is in, among keys that go elsewhere.
+    Current,
     Danger,
     Strong,
     /// A strong key on a raised block, which would hide the usual crust.
@@ -43,6 +46,7 @@ impl Button {
                 ..STRONG
             },
             Button::Selected => SELECTED,
+            Button::Current => CURRENT,
             Button::Editing => KeyStyle {
                 face: 0x202b26,
                 hover: 0x26332d,
@@ -1057,6 +1061,12 @@ impl Control {
         })
         .inert()
     }
+    /// Looks disabled but keeps the keyboard, for a key that will soon work again.
+    pub(crate) fn resting(self) -> Action {
+        let mut action = self.disabled();
+        action.availability = Availability::Busy;
+        action
+    }
     pub(crate) fn inert(self) -> Action {
         Action {
             control: self,
@@ -1370,6 +1380,29 @@ impl Control {
             })
         })
     }
+    /// Marks the key for the place the user is in.
+    pub(crate) fn current(mut self, current: bool) -> Self {
+        if current && let Some(key) = &mut self.key {
+            key.strength = Button::Current;
+        }
+        self.content(|d| d.aria_selected(current))
+    }
+    pub(crate) fn refresh(turning: bool) -> Self {
+        let glyph = icon(Icon::Refresh, STANDARD.label).size(units(14.));
+        let turn = gpui::TimedTransformation::rotation(TURN, Default::default());
+        Self::new("refresh-dashboard", strings::REFRESH, Role::Button).key(
+            Button::Neutral,
+            row()
+                .justify_center()
+                .child(if turning {
+                    glyph.with_timed_transformation(turn)
+                } else {
+                    glyph
+                })
+                .child(strings::REFRESH),
+            false,
+        )
+    }
     pub fn shortcut(self, key: &'static str) -> Self {
         self.content(|el| el.aria_keyshortcuts(key))
     }
@@ -1444,7 +1477,7 @@ impl Control {
                     Copy(_) => 13.,
                     Find | CloseFind => 14.,
                     NewShell if caption.is_some() => 14.,
-                    Add => ICON_SIZE,
+                    Add | Dashboard => ICON_SIZE,
                     _ if caption.is_some() => 15.,
                     _ => ICON_SIZE,
                 })))
@@ -2080,6 +2113,7 @@ pub fn tab_group(id: impl Into<ElementId>, label: Action, close: Option<Action>)
     row()
         .id(id)
         .when(label.control.fixed_tab, |d| d.flex_none())
+        // Only the selected tab may shrink. The strip has measured the others at full width.
         .when(!label.control.fixed_tab, |d| {
             d.min_w_0()
                 .when(label.control.tab_surface.is_none(), |d| d.flex_none())
@@ -2113,7 +2147,6 @@ pub struct FadingTab {
 impl FadingTab {
     pub fn new(group: Stateful<Div>, idle: bool) -> Self {
         Self { group, idle }
-        // Only the selected tab may shrink. The strip has measured the others at full width.
     }
 }
 

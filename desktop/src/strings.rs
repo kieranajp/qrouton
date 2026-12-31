@@ -170,6 +170,10 @@ pub const BACK: &str = "Back";
 pub const NEXT: &str = "Next";
 pub const PREVIOUS: &str = "Previous";
 pub const REFRESH: &str = "Refresh";
+pub const GITHUB_SETTINGS: &str = "GitHub settings";
+pub const MONTHS: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
 pub const COPIED: &str = "Copied";
 
 /// A release as people say it, so 1.8.0 is 1.8.

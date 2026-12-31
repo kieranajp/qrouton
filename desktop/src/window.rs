@@ -1589,6 +1589,7 @@ impl Workbench {
             return root.child(layout::fill(&self.gallery, window));
         }
         let mut detail = column().flex_1().overflow_hidden();
+        let mut on_dashboard = false;
         match &self.view.status {
             State::Connecting if !self.lost() => {
                 let text = strings::connecting(self.view.machine.host());
@@ -1609,6 +1610,7 @@ impl Workbench {
                     ))
             }
             _ if self.view.chrome.slug.is_empty() && self.view.mode == Mode::Normal => {
+                on_dashboard = true;
                 detail = detail.child(self.dashboard(window, cx))
             }
             _ if self.view.chrome.slug.is_empty() => {
@@ -1644,8 +1646,9 @@ impl Workbench {
                     .child(div().flex_1())
                     .children(self.frame_buttons(crate::commands::Layer::Workbench, false, cx)),
             ));
-        } else if self.view.chrome.slug.is_empty()
-            || !matches!(self.view.status, State::Connected) && !self.lost()
+        } else if (self.view.chrome.slug.is_empty()
+            || !matches!(self.view.status, State::Connected) && !self.lost())
+            && (!on_dashboard || self.dashboard_strip())
         {
             detail = column()
                 .flex_1()
