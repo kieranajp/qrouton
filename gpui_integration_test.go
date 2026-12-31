@@ -553,7 +553,7 @@ func TestGPUIIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	resolver := `#!/bin/sh
-[ "$#" = 1 ] && [ "$1" = --gpui-endpoint ] || exit 1
+[ "$#" = 1 ] && [ "$1" = --window-endpoint ] || exit 1
 printf '%s' "$QROUTON_GPUI_REPLACE.next.grpc"
 `
 	if err := os.WriteFile(filepath.Join(dir, appName), []byte(resolver), 0700); err != nil {

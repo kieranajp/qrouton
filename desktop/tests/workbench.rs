@@ -509,7 +509,7 @@ fn forward(path: &std::path::Path) -> (PathBuf, JoinHandle<()>) {
 async fn replacement_socket_discards_drafts_and_requires_explicit_resume() {
     let path = PathBuf::from(env::var_os("QROUTON_GPUI_REPLACE").unwrap());
     let (relay, bridge) = forward(&path);
-    let endpoint = Endpoint::launched(relay.clone(), Some("startup notice".into())).unwrap();
+    let endpoint = Endpoint::published(relay.clone(), launcher(), Some("startup notice".into()));
     let mut client = Desktop::connect(endpoint, Mode::Normal).await;
     assert_eq!(
         client.views.borrow().notice.as_deref(),
@@ -596,9 +596,14 @@ async fn retry_during_grace_releases_the_retained_grant_and_resumes_as_observer(
     owner.shutdown().await;
 }
 
+/// The qrouton that the test put beside this program.
+fn launcher() -> PathBuf {
+    env::current_exe().unwrap().with_file_name("qrouton")
+}
+
 fn remote_endpoint() -> Endpoint {
     let socket = PathBuf::from(env::var_os("QROUTON_GPUI_REMOTE").unwrap());
-    Endpoint::remote(&socket, "forge", None).unwrap()
+    Endpoint::linked(&socket, "forge", launcher(), None)
 }
 
 // Catches a dropped link that costs a remote window its terminal or its place at
@@ -668,10 +673,10 @@ async fn remote_window_swaps_there_and_back() {
     let host = env::var("QROUTON_TRIP_HOST").unwrap_or_default();
     let place = if host.is_empty() { "here" } else { "there" };
     let endpoint = match place {
-        "here" => Endpoint::launched(endpoint, None),
-        _ => Endpoint::remote(&endpoint, &host, None),
+        "here" => Endpoint::published(endpoint, launcher(), None),
+        _ => Endpoint::linked(&endpoint, &host, launcher(), None),
     };
-    let mut desktop = Desktop::connect(endpoint.unwrap(), Mode::Normal).await;
+    let mut desktop = Desktop::connect(endpoint, Mode::Normal).await;
     if let Some(ready) = env::var_os("QROUTON_TRIP_READY") {
         std::fs::write(ready, "1").unwrap();
     }
@@ -2183,7 +2188,7 @@ fn raw_socket_arguments_cannot_open_an_unlaunched_desktop() {
     for host in [&["--host"][..], &["--host", ""], &["--hots", "forge"]] {
         let output = std::process::Command::new(env!("CARGO_BIN_EXE_qrouton-gpui"))
             .arg(&socket)
-            .args(["window-1", "--start", ""])
+            .args(["window-1", "--start", "", "--launcher", "/bin/qrouton"])
             .args(host)
             .output()
             .unwrap();
@@ -2205,7 +2210,7 @@ fn startup_with_full_stderr_returns_failure_without_panicking() {
         .unwrap();
     let status = std::process::Command::new(env!("CARGO_BIN_EXE_qrouton-gpui"))
         .arg(dir.path().join("host.grpc"))
-        .args(["window-1", "--start", ""])
+        .args(["window-1", "--start", "", "--launcher", "/bin/qrouton"])
         .stderr(full)
         .status()
         .unwrap();
@@ -3135,7 +3140,7 @@ async fn a_window_opens_on_its_session_and_an_unknown_one_opens_the_dashboard() 
     use qrouton_rpc::v1::update_service_client::UpdateServiceClient;
     for (slug, shown) in [("harbour", "harbour"), ("missing", "")] {
         let socket = PathBuf::from(env::var_os("QROUTON_GPUI_SESSION").unwrap());
-        let endpoint = Endpoint::launched(socket, Some("not reopened".into())).unwrap();
+        let endpoint = Endpoint::published(socket, launcher(), Some("not reopened".into()));
         let (_commands, mut views, task) =
             channels(endpoint.opening_on(Some(slug.into())), Mode::Normal);
         let worker = tokio::spawn(task);

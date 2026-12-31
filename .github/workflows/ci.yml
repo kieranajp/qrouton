@@ -283,7 +283,7 @@ jobs:
         if: github.event_name == 'workflow_dispatch'
         run: |
           for arch in arm64 x86_64; do
-            arch "-$arch" dist/qrouton.app/Contents/MacOS/qrouton-gpui --font-licenses > "$RUNNER_TEMP/licences"
+            arch "-$arch" dist/qrouton.app/Contents/MacOS/qrouton-window --font-licenses > "$RUNNER_TEMP/licences"
             grep -c 'SIL OPEN FONT LICENSE' "$RUNNER_TEMP/licences"
           done
       - name: Check release can set the cask minimum

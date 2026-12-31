@@ -370,7 +370,7 @@ func TestFullLogPreventsDaemonAndWindowSpawn(t *testing.T) {
 	missing := filepath.Join(dir, "no-such-binary")
 	for _, err := range []error{
 		Detach(context.Background(), []string{missing}, os.Environ(), socket, "/dev/full"),
-		DetachGPUI(t.Context(), missing, "endpoint", windowSpec(t, dir), os.Environ(), "/dev/full"),
+		DetachGPUI(t.Context(), missing, "/bin/qrouton", "endpoint", windowSpec(t, dir), os.Environ(), "/dev/full"),
 	} {
 		if !errors.Is(err, syscall.ENOSPC) {
 			t.Errorf("launch = %v, want full log before exec", err)
@@ -410,7 +410,7 @@ func TestDetachGPUIEndsTheWindowAndItsChildWhenCancelled(t *testing.T) {
 	if err := os.WriteFile(bin, []byte("#!/bin/sh\nsleep 30 & echo $! >> \"$0.pids\"; echo $$ >> \"$0.pids\"; wait\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := DetachGPUI(ctx, bin, "endpoint", windowSpec(t, dir), os.Environ(), filepath.Join(dir, "window.log")); !errors.Is(err, context.Canceled) {
+	if err := DetachGPUI(ctx, bin, "/bin/qrouton", "endpoint", windowSpec(t, dir), os.Environ(), filepath.Join(dir, "window.log")); !errors.Is(err, context.Canceled) {
 		t.Fatalf("a cancelled window = %v", err)
 	}
 	body, _ := os.ReadFile(pids)

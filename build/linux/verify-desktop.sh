@@ -109,10 +109,10 @@ drawn() {
 		in_x cat /tmp/shot.png > "$shots/$1.png" &&
 		[ "$(in_x identify -format %k /tmp/shot.png)" -gt 500 ]
 }
-# opens CASE COMMAND... wants a GPUI window with something in it.
+# opens CASE COMMAND... wants a window with something in it.
 opens() {
 	user "${@:2}" > "$work/said" 2>&1 || fail "$1: no window opened: $(cat "$work/said")"
-	says '^opened the GPUI desktop' "$1: GPUI did not open"
+	says '^opened qrouton' "$1: the window did not open"
 	until_true 20 "$1: a window of class qrouton" one_window
 	until_true 20 "$1: the window to draw text" drawn "$1"
 	status_says '^open windows: 1$' "$1: the daemon does not count one window"
@@ -179,7 +179,7 @@ same() { [ "$2" = "$3" ] || fail "upgrade: $1 changed from $2 to $3"; }
 rest() {
 	user kill "$1"
 	until_true 10 'upgrade: the agent to end' stopped "$1"
-	user pkill -x qrouton-gpui || true
+	user pkill -x qrouton-window || true
 	until_true 10 'upgrade: the window to close' no_window
 	until_true 20 'upgrade: the daemon to have nothing to do' idle
 }
@@ -235,7 +235,7 @@ pass old-window
 
 rest "$(agent_pid)"
 as_root dpkg -i /old.deb
-if user test -e /usr/bin/qrouton-gpui; then fail 'downgrade: qrouton-gpui is still there'; fi
+if user test -e /usr/lib/qrouton; then fail 'downgrade: the window is still there'; fi
 user qrouton possess
 status_says "^build: $old, the same" 'downgrade: the old daemon is not serving'
 still_reads 'downgrade: 0.21.0'

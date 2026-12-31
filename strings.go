@@ -15,13 +15,12 @@ const (
 	appDescription = "qrouton opens the workbench. Sessions are assembled in the window, and running it\n" +
 		"again opens another window on the same daemon."
 
-	gpuiEndpointFlag = "gpui-endpoint"
-	gpuiReviveFlag   = "gpui-revive"
+	gpuiEndpointFlag = "window-endpoint"
+	gpuiReviveFlag   = "window-revive"
 	hostFlag         = "host"
 	sessionFlag      = "session"
 	noticeFlag       = "notice"
-	gpuiName         = "qrouton-gpui"
-	gpuiSubject      = "the GPUI desktop"
+	gpuiName         = "qrouton-window"
 
 	// linearIssueFlag is hidden, but Linear's config on users' machines calls it.
 	linearIssueFlag    = "linear-issue"
@@ -256,7 +255,7 @@ const (
 	installedLogFormat     = "daemon: installed build %s is waiting"
 	unfitLogFormat         = "daemon: installed build %q cannot start: %v"
 	uncheckedLogFormat     = "daemon: %s changed, but cannot say which build it is: %v"
-	unfinishedLogFormat    = "daemon: %s is build %s, but the qrouton-gpui beside it is not"
+	unfinishedLogFormat    = "daemon: %s is build %s, but the window installed with it is not"
 	pinFailedLogFormat     = "daemon: sessions will run the installed binary, whichever build that becomes: %v"
 
 	markFailedLogFormat  = "daemon: cannot tell windows that it was stopped: %v"

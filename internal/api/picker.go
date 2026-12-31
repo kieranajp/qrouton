@@ -27,7 +27,7 @@ func (p *pickerService) Confirm(ctx context.Context, req *qroutonv1.PickerServic
 	p.hub.mu.Lock()
 	client := p.hub.byID[clientID(ctx)]
 	p.hub.mu.Unlock()
-	return &qroutonv1.PickerServiceConfirmResponse{}, p.picker.ConfirmFor(ctx, req.GetSlug(), req.GetRequestId(), req.GetInput(), client != nil && client.name == "qrouton-gpui")
+	return &qroutonv1.PickerServiceConfirmResponse{}, p.picker.ConfirmFor(ctx, req.GetSlug(), req.GetRequestId(), req.GetInput(), client != nil && client.name == WindowClient)
 }
 
 func (p *pickerService) Cancel(_ context.Context, req *qroutonv1.PickerServiceCancelRequest) (*qroutonv1.PickerServiceCancelResponse, error) {

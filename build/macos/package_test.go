@@ -19,10 +19,10 @@ func TestPackageRefusesProgramsWithDifferentLabels(t *testing.T) {
 		env     []string
 		refused bool
 	}{
-		"edited file":      {changed: "build/common.sh", env: []string{"RELEASE="}, refused: true},
-		"untracked file":   {changed: "notes.txt", env: []string{"RELEASE="}, refused: true},
-		"clean":            {env: []string{"RELEASE="}},
-		"changed release":  {changed: "notes.txt", env: []string{"RELEASE=1.2.3"}},
+		"edited file":     {changed: "build/common.sh", env: []string{"RELEASE="}, refused: true},
+		"untracked file":  {changed: "notes.txt", env: []string{"RELEASE="}, refused: true},
+		"clean":           {env: []string{"RELEASE="}},
+		"changed release": {changed: "notes.txt", env: []string{"RELEASE=1.2.3"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			root := scriptCheckout(t)

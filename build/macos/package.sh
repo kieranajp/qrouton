@@ -39,8 +39,8 @@ lipo -create -output "$contents/MacOS/qrouton" "$work/qrouton-arm64" "$work/qrou
 
 build_gpui aarch64-apple-darwin "$work/gpui-arm64"
 build_gpui x86_64-apple-darwin "$work/gpui-x86_64"
-lipo -create -output "$contents/MacOS/qrouton-gpui" "$work/gpui-arm64" "$work/gpui-x86_64"
-sign --identifier com.kieranajp.qrouton-gpui "$contents/MacOS/qrouton-gpui"
+lipo -create -output "$contents/MacOS/qrouton-window" "$work/gpui-arm64" "$work/gpui-x86_64"
+sign --identifier com.kieranajp.qrouton-window "$contents/MacOS/qrouton-window"
 
 iconset="$work/qrouton.iconset"
 mkdir -p "$iconset"

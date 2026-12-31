@@ -211,7 +211,7 @@ func TestInstalledBuildThatIsUnopenedWaitsForItsLaunch(t *testing.T) {
 	for _, marked := range []string{appName, gpuiName} {
 		unopened = func(path string) bool { return filepath.Base(path) == marked }
 		in := watchStandIn(t, "1.0.0")
-		in.write(t, windowBeside(in.bin), "exit 1")
+		in.write(t, filepath.Join(filepath.Dir(in.bin), gpuiName), "exit 1")
 		in.replace(t, answers("2.0.0"))
 		for range 3 {
 			in.expect(t, "marked", "", "")

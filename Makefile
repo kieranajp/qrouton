@@ -1,7 +1,9 @@
 BIN      := qrouton
-GPUI     := qrouton-gpui
+GPUI     := qrouton-window
 EVAL     := qrouton-eval
 BINDIR   ?= $(HOME)/.local/bin
+# qrouton looks for its window here, off PATH.
+LIBDIR    = $(BINDIR)/../lib/qrouton
 PROTOGEN := internal/api/gen
 BUF_VERSION := v1.75.0
 BUF      := go run github.com/bufbuild/buf/cmd/buf@$(BUF_VERSION)
@@ -26,8 +28,8 @@ help:
 	@echo 'make gpui-check    run GPUI and private daemon tests'
 	@echo 'make gpui-crash-check  kill a private daemon and watch a window bring it back'
 	@echo 'make gpui-captures draw the GPUI screens offscreen into CAPTURES'
-	@echo 'make install       build and copy $(BIN) and $(GPUI) to BINDIR ($(BINDIR))'
-	@echo 'make uninstall     remove $(BIN) and $(GPUI) from BINDIR ($(BINDIR))'
+	@echo 'make install       build, copy $(BIN) to BINDIR ($(BINDIR)) and $(GPUI) to BINDIR/../lib/qrouton'
+	@echo 'make uninstall     remove what install put there'
 	@echo 'make check         run every check that needs no Docker or Rust'
 	@echo 'make ci            run what CI runs on Linux, except the .deb; needs Rust and Docker'
 	@echo 'make app           package the macOS app into dist'
@@ -46,7 +48,7 @@ build:
 
 gpui-build:
 	cd desktop && QROUTON_BUILD="$${QROUTON_BUILD:-$$(git rev-parse HEAD)}" cargo build --locked --release
-	install -m 755 desktop/target/release/$(GPUI) ./$(GPUI).new
+	install -m 755 desktop/target/release/qrouton-gpui ./$(GPUI).new
 	mv -f ./$(GPUI).new ./$(GPUI)
 
 app:
@@ -141,11 +143,14 @@ ci: check headless-check
 
 # Running sessions keep a copy of the build that started them.
 install: build gpui-build
-	mkdir -p "$(BINDIR)"
-	install -m 755 $(BIN) $(GPUI) "$(BINDIR)/"
+	mkdir -p "$(BINDIR)" "$(LIBDIR)"
+	install -m 755 $(GPUI) "$(LIBDIR)/"
+	install -m 755 $(BIN) "$(BINDIR)/"
+	rm -f "$(BINDIR)/qrouton-gpui"
 
 uninstall:
-	rm -f "$(BINDIR)/$(BIN)" "$(BINDIR)/$(GPUI)"
+	rm -f "$(BINDIR)/$(BIN)" "$(BINDIR)/qrouton-gpui" "$(LIBDIR)/$(GPUI)"
+	if [ -d "$(LIBDIR)" ]; then rmdir "$(LIBDIR)"; fi
 
 clean:
 	rm -f $(BIN) $(EVAL) $(GPUI) $(GPUI).new

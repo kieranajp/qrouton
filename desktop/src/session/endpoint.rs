@@ -85,16 +85,10 @@ impl From<PathBuf> for Endpoint {
     }
 }
 
-fn sibling() -> std::io::Result<PathBuf> {
-    Ok(std::env::current_exe()?.with_file_name("qrouton"))
-}
-
 impl Endpoint {
-    pub fn launched(socket: PathBuf, notice: Option<String>) -> std::io::Result<Self> {
-        Ok(Self::published(socket, sibling()?, notice))
-    }
-
-    pub(crate) fn published(socket: PathBuf, launcher: PathBuf, notice: Option<String>) -> Self {
+    /// The daemon at socket. launcher is the qrouton that opened this window, which
+    /// is checked before each time it runs.
+    pub fn published(socket: PathBuf, launcher: PathBuf, notice: Option<String>) -> Self {
         Self {
             way: Way::Published { socket, launcher },
             machine: Machine::default(),
@@ -106,16 +100,7 @@ impl Endpoint {
     }
 
     /// The daemon on host, through the link whose sockets are beside socket.
-    pub fn remote(socket: &Path, host: &str, notice: Option<String>) -> std::io::Result<Self> {
-        Ok(Self::linked(socket, host, sibling()?, notice))
-    }
-
-    pub(crate) fn linked(
-        socket: &Path,
-        host: &str,
-        launcher: PathBuf,
-        notice: Option<String>,
-    ) -> Self {
+    pub fn linked(socket: &Path, host: &str, launcher: PathBuf, notice: Option<String>) -> Self {
         let dir = socket.parent().unwrap_or(socket).to_owned();
         Self {
             // Nothing in a window that has only just opened can answer yet.
@@ -197,7 +182,7 @@ impl Endpoint {
                 };
             }
         };
-        let output = ask(bin, "--gpui-endpoint", true).await?;
+        let output = ask(bin, "--window-endpoint", true).await?;
         if !output.status.success() {
             return Err(Status::unavailable(strings::NO_DAEMON));
         }
@@ -224,7 +209,7 @@ impl Endpoint {
             sleep(wait).await;
             // Left to finish even if this window closes. Killed, it would free the launch
             // lock while its daemon still booted, and another window could start a second.
-            let answer = ask(launcher, "--gpui-revive", false);
+            let answer = ask(launcher, "--window-revive", false);
             let Ok(answer) = timeout(REVIVE_TIMEOUT, answer).await else {
                 reason = strings::REVIVE_TIMEOUT.into();
                 continue;
@@ -330,7 +315,7 @@ mod tests {
         let error = local(dir.path(), "exit 3").revive().await.unwrap_err();
         assert_eq!(error.message(), strings::DAEMON_STOPPED);
         assert!(!qrouton_rpc::transient(&error));
-        assert_eq!(asks(dir.path()), "--gpui-revive\n");
+        assert_eq!(asks(dir.path()), "--window-revive\n");
     }
 
     // Catches a window that takes a stop for a crash while the stop is still under way.

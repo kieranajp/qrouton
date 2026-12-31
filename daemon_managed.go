@@ -70,7 +70,7 @@ var daemonCommand = &cli.Command{
 type checkAnswer struct {
 	Build    string `json:"build"`
 	Protocol uint32 `json:"protocol"`
-	// Unfinished says that the qrouton-gpui beside it is of another build.
+	// Unfinished says that the window installed with it is of another build.
 	Unfinished bool `json:"unfinished,omitempty"`
 	// Reopens says that this build takes up the sessions a restart stopped.
 	Reopens bool `json:"reopens,omitempty"`

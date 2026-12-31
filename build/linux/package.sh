@@ -18,7 +18,7 @@ require_shared_label
 work=$(mktemp -d "${TMPDIR:-/tmp}/qrouton-deb.XXXXXX")
 trap 'rm -rf "$work"' EXIT HUP INT TERM
 staged="$work/debian/qrouton"
-mkdir -p "$staged/usr/bin" "$staged/usr/share/applications" \
+mkdir -p "$staged/usr/bin" "$staged/usr/lib/qrouton" "$staged/usr/share/applications" \
 	"$staged/usr/share/icons/hicolor/scalable/apps"
 (
 	export GOOS=linux GOARCH=amd64
@@ -30,7 +30,7 @@ install -m 644 "$root/docs/brand/app-icon.svg" "$staged/usr/share/icons/hicolor/
 notices="$staged/usr/share/doc/qrouton/licenses"
 mkdir -p "$notices"
 install_gpui_notices "$notices" x86_64-unknown-linux-gnu
-build_gpui x86_64-unknown-linux-gnu "$staged/usr/bin/qrouton-gpui"
+build_gpui x86_64-unknown-linux-gnu "$staged/usr/lib/qrouton/qrouton-window"
 
 mkdir -p "$work/debian"
 maintainer='Kieran Patel <me@kieranajp.co.uk>'
@@ -38,7 +38,7 @@ printf 'Source: qrouton\nSection: devel\nPriority: optional\nMaintainer: %s\n\nP
 depends=$(
 	cd "$work"
 	# The launcher is static, so only the window has libraries to name.
-	dpkg-shlibdeps -O "-e$staged/usr/bin/qrouton-gpui"
+	dpkg-shlibdeps -O "-e$staged/usr/lib/qrouton/qrouton-window"
 )
 depends=${depends#shlibs:Depends=}
 if [ -z "$depends" ]; then

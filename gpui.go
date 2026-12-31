@@ -29,16 +29,32 @@ const exitDaemonStopped = 3
 // companionWait leaves the rest of a startup check its time.
 const companionWait = 5 * time.Second
 
-func gpuiBinary() (string, error) {
+// resolvedLauncher is this program with no symlink in its path. The window finds
+// it again by that path, which holds after an upgrade puts another build there.
+func resolvedLauncher() (string, error) {
 	launcher, err := os.Executable()
 	if err != nil {
 		return "", err
 	}
-	launcher, err = filepath.EvalSymlinks(launcher)
+	return filepath.EvalSymlinks(launcher)
+}
+
+// windowFor is where the window of the launcher at this resolved path belongs:
+// beside it, as in a checkout or a macOS app, or else in lib, off PATH.
+func windowFor(launcher string) string {
+	beside := filepath.Join(filepath.Dir(launcher), gpuiName)
+	if _, err := os.Lstat(beside); err == nil {
+		return beside
+	}
+	return filepath.Join(filepath.Dir(filepath.Dir(launcher)), "lib", appName, gpuiName)
+}
+
+func gpuiBinary() (string, error) {
+	launcher, err := resolvedLauncher()
 	if err != nil {
 		return "", err
 	}
-	bin := filepath.Join(filepath.Dir(launcher), gpuiName)
+	bin := windowFor(launcher)
 	info, err := os.Lstat(bin)
 	if errors.Is(err, os.ErrNotExist) {
 		return "", errGPUIMissing
@@ -52,8 +68,8 @@ func gpuiBinary() (string, error) {
 	return bin, nil
 }
 
-// companionAgrees reports whether the desktop beside this program, if there is
-// one, is of the same build.
+// companionAgrees reports whether the window installed with this program, if there
+// is one, is of the same build.
 func companionAgrees(ctx context.Context) bool {
 	bin, err := gpuiBinary()
 	if err != nil {
@@ -184,13 +200,17 @@ func reviveGPUI(ctx context.Context) error {
 }
 
 func openGPUI(ctx context.Context, bin string, spec launch.WorkbenchSpec, env []string) error {
+	launcher, err := resolvedLauncher()
+	if err != nil {
+		return err
+	}
 	ctx, stop := untilInterrupted(ctx)
 	defer stop()
 	log := workbench.WindowLog(spec.Socket)
-	if err := launch.DetachGPUI(ctx, bin, workbench.GRPCPath(spec.Socket), spec, env, log); err != nil {
+	if err := launch.DetachGPUI(ctx, bin, launcher, workbench.GRPCPath(spec.Socket), spec, env, log); err != nil {
 		return interrupted(err)
 	}
-	fmt.Fprintf(os.Stdout, openedFormat, gpuiSubject, log, daemonLog(spec.Socket))
+	fmt.Fprintf(os.Stdout, openedFormat, appName, log, daemonLog(spec.Socket))
 	return nil
 }
 
@@ -205,6 +225,10 @@ func interrupted(err error) error {
 // openRemoteGPUI touches no daemon here. The window holds the link for itself,
 // but could ask nobody if this had to sign in for it first.
 func openRemoteGPUI(ctx context.Context, bin, host string) error {
+	launcher, err := resolvedLauncher()
+	if err != nil {
+		return err
+	}
 	ctx, stop := untilInterrupted(ctx)
 	defer stop()
 	held, endpoint, err := link.JoinUp(ctx, host)
@@ -224,10 +248,10 @@ func openRemoteGPUI(ctx context.Context, bin, host string) error {
 	}
 	display, _ := findDisplay()
 	spec, log := launch.WorkbenchSpec{Host: host, Socket: socket, Scoped: userscope.Available()}, workbench.WindowLog(socket)
-	if err := launch.DetachGPUI(ctx, bin, endpoint, spec, append(os.Environ(), display...), log); err != nil {
+	if err := launch.DetachGPUI(ctx, bin, launcher, endpoint, spec, append(os.Environ(), display...), log); err != nil {
 		return interrupted(err)
 	}
 	_ = config.RememberHost(host)
-	fmt.Fprintf(os.Stdout, openedRemoteFormat, gpuiSubject, host, log)
+	fmt.Fprintf(os.Stdout, openedRemoteFormat, appName, host, log)
 	return nil
 }

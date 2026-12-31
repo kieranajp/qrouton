@@ -24,6 +24,10 @@ import (
 // ProtocolVersion is the one number both ends must agree on.
 const ProtocolVersion uint32 = 2
 
+// WindowClient is what qrouton's own window calls itself in Hello. The daemon asks
+// it alone for a summary before a switch to guided.
+const WindowClient = "qrouton-window"
+
 // ClientHeader carries the id Hello issued on every later call.
 const ClientHeader = "x-qrouton-client"
 

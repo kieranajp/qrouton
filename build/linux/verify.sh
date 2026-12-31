@@ -29,7 +29,7 @@ printf '%s\n' "$installed_size" | grep -Eq '^[1-9][0-9]*$' || fail 'invalid inst
 depends=$(dpkg-deb --field "$package" Depends)
 printf '%s\n' "$depends" | grep -Eq '(^|, )git(,|$)' || fail 'git dependency is missing'
 printf '%s\n' "$depends" | grep -Eq '(^|, )ca-certificates(,|$)' || fail 'ca-certificates dependency is missing'
-programs='qrouton qrouton-gpui'
+programs='bin/qrouton lib/qrouton/qrouton-window'
 notices='Inter-OFL.txt SpaceGrotesk-OFL.txt JetBrainsMono-OFL.txt qrouton-gpui.txt'
 libraries='libxkbcommon-x11-0 libwayland-client0 libwayland-egl1 libvulkan1 libegl1'
 recommended='openssh-client mesa-vulkan-drivers xdg-utils xdg-desktop-portal gnome-session-canberra fonts-noto-color-emoji'
@@ -54,19 +54,19 @@ trap 'rm -rf "$work"' EXIT HUP INT TERM
 dpkg-deb --fsys-tarfile "$package" > "$work/payload.tar"
 tar -tf "$work/payload.tar" | sort > "$work/actual"
 {
-	printf '%s\n' ./ ./usr/ ./usr/bin/ \
+	printf '%s\n' ./ ./usr/ ./usr/bin/ ./usr/lib/ ./usr/lib/qrouton/ \
 		./usr/share/ ./usr/share/applications/ ./usr/share/applications/qrouton.desktop \
 		./usr/share/icons/ ./usr/share/icons/hicolor/ ./usr/share/icons/hicolor/scalable/ \
 		./usr/share/icons/hicolor/scalable/apps/ ./usr/share/icons/hicolor/scalable/apps/qrouton.svg \
 		./usr/share/doc/ ./usr/share/doc/qrouton/ ./usr/share/doc/qrouton/licenses/
-	printf './usr/bin/%s\n' $programs
+	printf './usr/%s\n' $programs
 	printf './usr/share/doc/qrouton/licenses/%s\n' $notices
 } | sort > "$work/expected"
 diff -u "$work/expected" "$work/actual" || fail 'unexpected package contents'
 tar --numeric-owner -tvf "$work/payload.tar" > "$work/modes"
 awk '$2 != "0/0" { exit 1 }
 	$NF ~ /\/$/ { if ($1 != "drwxr-xr-x") exit 1; next }
-	$NF ~ /^\.\/usr\/bin\// { if ($1 != "-rwxr-xr-x") exit 1; next }
+	$NF ~ /^\.\/usr\/(bin|lib)\// { if ($1 != "-rwxr-xr-x") exit 1; next }
 	$1 != "-rw-r--r--" { exit 1 }' \
 	"$work/modes" || fail 'payload must have root ownership and standard file modes'
 dpkg-deb --ctrl-tarfile "$package" > "$work/control.tar"
@@ -75,7 +75,7 @@ printf '%s\n' ./ ./control > "$work/expected"
 diff -u "$work/expected" "$work/actual" || fail 'unexpected package control files'
 dpkg-deb --extract "$package" "$work/root"
 for program in $programs; do
-	readelf -h "$work/root/usr/bin/$program" > "$work/elf"
+	readelf -h "$work/root/usr/$program" > "$work/elf"
 	grep -Eq 'Class: +ELF64' "$work/elf" || fail "$program is not ELF64"
 	grep -Eq 'Machine: +Advanced Micro Devices X86-64' "$work/elf" || fail "$program is not amd64"
 done
@@ -100,17 +100,17 @@ docker run --rm --platform linux/amd64 \
 		dpkg --force-unsafe-io -i /package.deb
 		test "$(dpkg-query -W -f="\${Status}" qrouton)" = "install ok installed"
 		/usr/bin/qrouton --help
-		build=$(qrouton-gpui --build)
+		build=$(/usr/lib/qrouton/qrouton-window --build)
 		build=${build#*\"build\":\"}
 		qrouton possess
 		qrouton possess status | tee /tmp/status
 		grep -Fx "build: ${build%%\"*}, the same as this qrouton" /tmp/status || {
-			echo "qrouton-gpui says it is ${build%%\"*}"
+			echo "the window says it is ${build%%\"*}"
 			exit 1
 		}
 		qrouton possess stop
 		dpkg --force-unsafe-io --remove qrouton
 		test ! -e /usr/bin/qrouton
-		test ! -e /usr/bin/qrouton-gpui
+		test ! -e /usr/lib/qrouton
 	' || fail 'isolated dependency resolution or install/reinstall/remove check failed'
 printf 'Verified %s, including isolated install, reinstall and removal.\n' "$archive"

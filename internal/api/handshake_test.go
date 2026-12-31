@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -132,4 +134,16 @@ func TestClientGraceFollowsOnlyTheCurrentSubscription(t *testing.T) {
 			t.Fatal("a disconnected client survived grace")
 		}
 	})
+}
+
+// Catches the window renamed on one side only, after which the daemon stops asking
+// it for a summary. No generated code is shared by the two languages.
+func TestTheWindowCallsItselfWhatTheDaemonExpects(t *testing.T) {
+	source, err := os.ReadFile("../../desktop/src/session.rs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := fmt.Sprintf("name: %q,", WindowClient); !strings.Contains(string(source), want) {
+		t.Fatalf("the window's handshake has no %s", want)
+	}
 }
