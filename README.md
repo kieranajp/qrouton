@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/brand/logo-lockup-descriptor.png" width="424" alt="qrouton — multi-repo agent workspaces">
+  <img src="docs/brand/logo-lockup-descriptor.png" width="362" alt="qrouton — multi-repo agent workspaces">
 </p>
 
 # One conversation across all the repos a change touches
