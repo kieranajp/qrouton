@@ -1180,7 +1180,11 @@ impl Workbench {
                     Decision::Discard {
                         leave: Leave::Swap(id),
                     } => self.agree_to_lose(id, window, cx),
-                    Decision::Discard { .. } if !self.settings_can_close(None, cx) => (),
+                    Decision::Discard { leave }
+                        if !self.settings_let_go(leave == Leave::Quit, cx) =>
+                    {
+                        ()
+                    }
                     Decision::Discard { leave: Leave::Quit } => cx.quit(),
                     Decision::Discard { .. } => window.remove_window(),
                 }

@@ -72,14 +72,6 @@ pub(super) fn icon_button(
 ) -> Control {
     Control::feature(id, label).content(|d| d.px_0().size(units(26.)).child(icon(symbol, QUIET)))
 }
-impl Form {
-    pub(super) fn invalid(&self, cx: &App) -> bool {
-        self.editor_invalid(cx)
-            || self.commands.value(cx).is_err()
-            || self.sticker_invalid(cx)
-            || self.shared.iter().any(|r| r.invalid(cx))
-    }
-}
 impl Settings {
     pub(super) fn flow(&self) -> Div {
         if self.stacked {
@@ -144,10 +136,14 @@ impl Settings {
     }
     fn warning(&self, page: Page, cx: &App) -> bool {
         let Some(f) = &self.form else { return false };
+        let failed = |on: fn(&Target) -> bool| self.troubles.iter().any(|t| on(&t.target));
         match page {
-            Page::General => f.editor_invalid(cx),
+            Page::General => {
+                f.editor_invalid(cx) || failed(|t| matches!(t, Target::Editor | Target::Chime))
+            }
             Page::Agents => {
                 self.profile_error.is_some()
+                    || failed(|t| matches!(t, Target::Json | Target::Command(_)))
                     || self
                         .statuses
                         .as_ref()
@@ -160,12 +156,14 @@ impl Settings {
             }
             Page::Connections => {
                 self.github_error.is_some()
+                    || failed(|t| *t == Target::NewOwner)
                     || self.github.as_ref().is_some_and(|s| s.check != "valid")
                     || self.linear_result.as_ref().is_some_and(Result::is_err)
                     || self.here() && f.base.linear.as_ref().is_some_and(|l| !l.error.is_empty())
             }
             Page::Folders => {
                 f.shared.iter().any(|r| r.missing(cx) || r.invalid(cx))
+                    || failed(|t| matches!(t, Target::Root | Target::Thoughts | Target::Shared(_)))
                     || self.search_error.is_some()
                     || self
                         .search
@@ -173,7 +171,7 @@ impl Settings {
                         .is_some_and(|s| !matches!(s.state.as_str(), "ready" | "pulling"))
             }
             Page::Machines => false,
-            Page::Stickers => f.sticker_invalid(cx),
+            Page::Stickers => f.sticker_invalid(cx) || failed(|t| matches!(t, Target::Sticker(_))),
         }
     }
     pub(super) fn pages(&self) -> &'static [Page] {
@@ -232,7 +230,7 @@ impl Settings {
                 .child(icon(Icon::Doc, DIM))
                 .when(!compact, |d| d.child(strings::OPEN_CONFIG))
         });
-        Some(if self.writable() {
+        Some(if self.rpc.active() {
             key.on_activate(cx.listener(|this, _, _, cx| this.open_config(cx)))
         } else {
             key.disabled()
@@ -249,81 +247,40 @@ impl Settings {
             .pb(units(18.))
             .child(body)
     }
-    fn footer(&self, cx: &mut Context<Self>) -> Div {
-        let dirty = self.dirty(cx);
-        let mut bar = column()
-            .flex_none()
-            .gap(units(9.))
-            .px(units(16.))
-            .pb(units(14.));
+    fn footer(&self) -> Option<Div> {
         let status = self.status();
-        if !status.is_empty()
-            && status != strings::SAVED
-            && (self.recovery.pending.is_none() || !self.rpc.active())
-        {
-            bar = bar.child(
+        (!status.is_empty()).then(|| {
+            column().flex_none().px(units(16.)).pb(units(14.)).child(
                 column()
                     .id("settings-error")
                     .max_h(units(76.))
                     .overflow_y_scroll()
                     .child(warning(status)),
             )
-        }
-        if self.restart && self.writable() {
-            bar = bar.child(
-                self.setting(
-                    strings::RESTART_FOLDERS,
-                    if self.drafting {
-                        strings::RESTART_ENDS_DRAFT
-                    } else {
-                        strings::RESTART_HINT
-                    },
-                )
-                .child(row().child({
-                    let key = Control::button("restart", RESTART, Button::Neutral);
-                    if self.drafting {
-                        key.disabled()
-                    } else {
-                        key.on_activate(cx.listener(|this, _, _, cx| this.restart(cx)))
-                    }
-                })),
-            )
-        }
-        if !self.accounts.saving
-            && !self.installing
-            && self.recovery.pending.is_none()
-            && self.rpc.active()
-            && dirty
-        {
-            let save = Control::button("settings-save", strings::SAVE_CHANGES, Button::Primary);
-            bar = bar.child(
+        })
+    }
+    /// What the last change did, and a way back from a removal.
+    fn news(&self, narrow: bool, cx: &mut Context<Self>) -> Option<Div> {
+        if let Some(undo) = &self.undo {
+            let key = Control::button("undo-remove", strings::UNDO, Button::Neutral)
+                .size(ui::KeySize::Small)
+                .on_activate(cx.listener(|this, _, _, cx| this.undo(cx)));
+            return Some(
                 row()
-                    .flex_wrap()
-                    .justify_end()
+                    .min_w_0()
+                    .flex_shrink_1()
                     .gap(units(10.))
-                    .child(
-                        Control::button(
-                            "settings-reload",
-                            strings::DISCARD_RELOAD,
-                            Button::Neutral,
-                        )
-                        .on_activate(cx.listener(|this, _, _, cx| this.reload(cx))),
-                    )
-                    .child(
-                        if self.writable() && self.form.as_ref().is_some_and(|f| !f.invalid(cx)) {
-                            save.on_activate(cx.listener(|this, _, _, cx| this.save(cx)))
-                        } else {
-                            save.disabled()
-                        },
-                    ),
-            )
+                    .child(code(removed(&undo.name)).truncate())
+                    .child(key),
+            );
         }
-        bar
+        (self.saved.is_some() && !narrow).then(|| code(strings::SAVED))
     }
 }
 impl Render for Settings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         set_scale(window, self.scale);
+        self.follow_focus(window, cx);
         self.menu_focus.clear();
         self.restore_account_focus(window, cx);
         let width = f32::from(window.viewport_size().width) / self.scale;
@@ -360,7 +317,6 @@ impl Render for Settings {
             )
             .children(self.config_key(false, cx))
             .children(self.whose_settings());
-        let dirty = self.dirty(cx);
         let mut header = row()
             .flex_none()
             .h(units(if compact { 54. } else { 74. }))
@@ -387,20 +343,7 @@ impl Render for Settings {
         } else {
             header = header.child(tight(title()).flex_1().child(self.page.label()))
         }
-        if self.message == strings::SAVED && !dirty && width >= 400. {
-            header = header.child(code(strings::SAVED))
-        }
-        if !dirty
-            && !self.accounts.saving
-            && !self.installing
-            && self.recovery.pending.is_none()
-            && self.rpc.active()
-        {
-            header = header.child(
-                icon_button("settings-reload", RELOAD, Icon::Refresh)
-                    .on_activate(cx.listener(|this, _, _, cx| this.reload(cx))),
-            )
-        }
+        header = header.children(self.news(width < 400., cx));
         if !cfg!(target_os = "macos") {
             header = header.child(
                 icon_button("close-settings", CLOSE_SETTINGS, Icon::Close)
@@ -438,32 +381,30 @@ impl Render for Settings {
         if self.page == Page::Machines {
             let body = self.machines(window, cx);
             content = content.child(self.body(pad, body));
-        } else if self.recovery.pending.is_none() || !self.rpc.active() {
-            if let Some(f) = &self.form {
-                let body = match self.page {
-                    Page::General => self.general(f, cx),
-                    Page::Agents => self.agents(f, cx),
-                    Page::Connections => self.connections(f, cx),
-                    Page::Folders => self.folders(f, cx),
-                    Page::Machines => unreachable!("drawn without a form"),
-                    Page::Stickers => self.stickers(f, cx),
-                };
-                content = content.child(self.body(pad, body));
-            } else {
-                content = content.child(div().flex_1())
-            }
+        } else if let Some(f) = &self.form {
+            let body = match self.page {
+                Page::General => self.general(f, cx),
+                Page::Agents => self.agents(f, cx),
+                Page::Connections => self.connections(f, cx),
+                Page::Folders => self.folders(f, cx),
+                Page::Machines => unreachable!("drawn without a form"),
+                Page::Stickers => self.stickers(f, cx),
+            };
+            content = content.child(self.body(pad, body));
         } else {
-            content = content.child(div().flex_1().p(units(pad)).child(
-                if self.recovery.pending == Some(Pending::Load) {
-                    LOADING
-                } else {
-                    SAVING
-                },
-            ))
+            let retry = Control::button("load-again", strings::TRY_AGAIN, Button::Neutral)
+                .on_activate(cx.listener(|this, _, _, cx| this.reload(cx)));
+            content = content.child(
+                div()
+                    .flex_1()
+                    .p(units(pad))
+                    .when(self.loading, |d| d.child(LOADING))
+                    .when(!self.loading && self.rpc.active(), |d| {
+                        d.child(row().child(retry))
+                    }),
+            );
         }
-        if dirty || self.restart || (!self.status().is_empty() && self.status() != strings::SAVED) {
-            content = content.child(self.footer(cx))
-        }
+        content = content.children(self.footer());
         if self.discard {
             if self.origin.is_none() {
                 self.origin = Some(window.focused(cx).unwrap_or_else(|| self.focus.clone()));

@@ -111,7 +111,7 @@ pub(crate) fn choose_folder(
                 let _ = target.update(cx, |input, cx| match selected {
                     Some(value) => input.set(value, cx),
                     None => {
-                        input.error = Some("Couldn’t use this folder. Enter a UTF-8 path.");
+                        input.error = Some(strings::FOLDER_UNUSABLE);
                         cx.notify()
                     }
                 });

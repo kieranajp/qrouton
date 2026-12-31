@@ -1950,6 +1950,42 @@ fn settings() {
     }
 }
 
+/// What a change leaves behind: saved, refused, waiting for a restart, or undone.
+#[test]
+#[ignore]
+fn settings_changes() {
+    let (_runtime, rpc) = offline();
+    for (page, name) in [
+        (0, "saved"),
+        (0, "refused"),
+        (3, "blocked"),
+        (3, "ready"),
+        (5, "undo"),
+        (5, "new"),
+    ] {
+        for (width, scale) in [(920., 100), (640., 100), (920., 150)] {
+            let view = v1::SettingsView {
+                root: "~/work".into(),
+                editor: "code --wait {path}".into(),
+                chime: true,
+                stickers: base().chrome.stickers,
+                ..Default::default()
+            };
+            capture(
+                &format!("settings-change-{name}"),
+                (width, 690., scale),
+                |window, cx| {
+                    let scale = scale as f32 / 100.;
+                    let owner = gpui::WeakEntity::new_invalid();
+                    Settings::sample(owner, rpc.clone(), page, scale, view, window, cx)
+                },
+                |settings, _, cx| settings.sample_change(name, cx),
+                None,
+            );
+        }
+    }
+}
+
 /// An agent's start command, and Linear before and after it is installed.
 #[test]
 #[ignore]

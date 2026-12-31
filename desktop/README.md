@@ -131,12 +131,29 @@ The × on a shell tab closes the tab and can stop the process. To return, run
 Observers follow the current terminal size when the daemon supplies it.
 The protocol lacks historical sizes, so replay after resize may wrap differently.
 
+## Change settings
+
+There is no Save key. A switch, menu or picker saves when you press it. A text
+field saves when you press Enter or leave it for another part of Settings.
+Looking at another app saves nothing, so half a path never makes a folder.
+The JSON box saves when you leave it.
+
+If a value can’t be saved, it stays in its field with the reason and **Save
+again**. The same happens if another window changed that setting first. Changes
+to different settings, or to different items in one list, are both kept.
+
+**Esc** puts the saved value back. A second **Esc** closes the window. Closing
+saves first, and asks only about what can’t be saved. Removing a sticker, owner
+or shared folder offers **Undo** until your next change.
+
+A new sessions or thoughts folder needs a restart. The notice under **Sessions
+folder** counts what is running, and its key waits until that has stopped.
+
 ## Manage accounts
 
 Open **Settings → Agents** and expand an installed provider. **Add profile**
 suggests an ID and folder. The profile menu lets you rename the label or
-delete the profile. These changes apply immediately. **Discard and reload**
-only discards other draft edits, including changes to start commands.
+delete the profile. Like every setting, these [save by themselves](#change-settings).
 
 A session keeps its profile ID. Deleting a profile leaves its folder,
 login and history intact. To resume a pinned session, add a profile with

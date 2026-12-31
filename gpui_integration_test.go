@@ -565,7 +565,7 @@ printf '%s' "$QROUTON_GPUI_REPLACE.next.grpc"
 	if err := os.WriteFile(filepath.Join(dir, appName), []byte(resolver), 0700); err != nil {
 		t.Fatal(err)
 	}
-	const settings = "settings_preserves_cross_page_drafts_and_close_focus_while_managing_profiles_and_targeting_login"
+	const settings = "settings_saves_each_change_and_keeps_focus_while_managing_profiles_and_targeting_login"
 	// The player is replaced for every test, so none can make a sound.
 	player := t.TempDir()
 	if err := os.WriteFile(filepath.Join(player, "canberra-gtk-play"), []byte("#!/bin/sh\necho \"$*\" >>\"${QROUTON_GPUI_PLAYED:-/dev/null}\"\n"), 0700); err != nil {

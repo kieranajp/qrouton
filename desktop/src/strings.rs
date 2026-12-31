@@ -129,14 +129,8 @@ pub fn checks(met: usize, total: usize) -> String {
 
 pub const SETTINGS_OFFLINE: &str =
     "Disconnected. Your edits are still here. Waiting for the workbench to reconnect.";
-pub const SETTINGS_REPLACED: &str =
-    "The workbench restarted. Copy any edits you need, then discard and reload before saving.";
-pub const SETTINGS_UNCONFIRMED: &str =
-    "Save could not be confirmed. Check your changes, then reload or save again.";
 pub const SETTINGS_CONFLICT: &str =
     "These settings changed elsewhere. Reload before editing again.";
-pub const SETTINGS_SAVED_REFRESH_FAILED: &str =
-    "Settings were saved. Reload to see the latest values.";
 
 pub const INTERRUPTED: &str = "The workbench request was interrupted. Check the current selection.";
 pub const RESUME_DRAFT: &str =
@@ -336,12 +330,12 @@ pub const MEANING: &str = "Meaning";
 pub const COLOUR: &str = "Colour";
 pub const SYMBOL: &str = "Symbol";
 pub const REMOVE: &str = "Remove";
-pub const RESTART_FOLDERS: &str = "Restart to use the new folders";
+pub const UNDO: &str = "Undo";
+pub const FOLDER_UNUSABLE: &str = "Couldn’t use this folder. Enter a UTF-8 path.";
+pub const RESTART_FOLDERS: &str = "Saved. qrouton uses the new folder after a restart";
 pub const RESTART_HINT: &str = "Finish or unload running agents and shells first.";
 pub const RESTART_ENDS_DRAFT: &str =
     "A restart would end the session you are making. Create or cancel it first.";
-pub const DISCARD_RELOAD: &str = "Discard and reload";
-pub const SAVE_CHANGES: &str = "Save changes";
 
 pub const DIAGRAM_FAILED: &str = "Couldn’t display the diagram.";
 
@@ -669,7 +663,6 @@ pub(crate) mod machines {
     pub const ANSWER_FIRST: &str = "Answer the question in this window first.";
     pub const DISCARD_SESSION: &str = "Discard the unfinished new session?";
     pub const DISCARD_SESSION_DETAIL: &str = "It can’t be finished until the connection is back.";
-    pub const SAVING: &str = "Settings is still saving. Try again when it has finished.";
     pub fn connect_to(name: &str) -> String {
         format!("Connect to {name}")
     }
@@ -748,9 +741,67 @@ pub(crate) mod prefs {
     pub const ATTENTION: &str = "Needs attention";
     pub const PAGE_PICKER: &str = "Settings page";
     pub const CLOSE_SETTINGS: &str = "Close Settings";
-    pub const RELOAD: &str = "Reload Settings";
     pub const SAVING: &str = "Saving…";
     pub const LOADING: &str = "Loading settings…";
+    pub const NOT_SAVED: &str = "Couldn’t save this";
+    pub const SAVE_AGAIN: &str = "Save again";
+    pub const UNCONFIRMED: &str = "Couldn’t confirm that this was saved.";
+    pub const KEEPS_CHANGING: &str = "These settings keep changing elsewhere.";
+    pub const REMOVED_ELSEWHERE: &str = "This was removed elsewhere. Yours isn’t saved.";
+    pub fn not_saved(reason: &str) -> String {
+        sentence(NOT_SAVED, reason)
+    }
+    /// The daemon begins its reason with a field's name in config.json, which means nothing here.
+    fn sentence(lead: &str, reason: &str) -> String {
+        let reason = match reason.split_once(": ") {
+            Some((field, rest)) if !field.contains(' ') => rest,
+            _ => reason,
+        };
+        let reason = reason.trim().trim_end_matches('.');
+        let mut letters = reason.chars();
+        match letters.next() {
+            Some(first) => format!("{lead}. {}{}.", first.to_uppercase(), letters.as_str()),
+            None => format!("{lead}."),
+        }
+    }
+    pub fn changed_elsewhere(value: &str) -> String {
+        if value.is_empty() {
+            "This changed elsewhere. Yours isn’t saved.".into()
+        } else {
+            format!("This changed elsewhere to “{value}”. Yours isn’t saved.")
+        }
+    }
+    pub fn removed(name: &str) -> String {
+        format!("Removed {name}")
+    }
+    pub fn not_removed(name: &str, reason: &str) -> String {
+        sentence(&format!("Couldn’t remove {name}"), reason)
+    }
+    /// What stops a restart, if anything does.
+    pub fn running_now(agents: i32, shells: i32, commands: i32) -> Option<String> {
+        let counts = [(agents, "agent"), (shells, "shell"), (commands, "command")];
+        let mut parts: Vec<_> = counts
+            .iter()
+            .filter(|(n, _)| *n > 0)
+            .map(|(n, what)| format!("{n} {what}{}", if *n == 1 { "" } else { "s" }))
+            .collect();
+        let last = parts.pop()?;
+        let (are, them) = if agents + shells + commands == 1 {
+            ("is", "it")
+        } else {
+            ("are", "them")
+        };
+        let all = if parts.is_empty() {
+            last
+        } else {
+            format!("{} and {last}", parts.join(", "))
+        };
+        Some(format!(
+            "{all} {are} running. Finish or unload {them} first."
+        ))
+    }
+    pub const UNTITLED: &str = "Untitled";
+    pub const WHAT_IT_MEANS: &str = "What it means";
     pub const RESTART: &str = "Restart";
     pub const FILES: &str = "Files";
     pub const DISPLAY: &str = "Display";

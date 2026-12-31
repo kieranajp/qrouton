@@ -297,7 +297,11 @@ impl Workbench {
             }
             return false;
         }
-        if !self.settings_can_close(swap, cx) {
+        let clear = match swap {
+            Some(_) => self.settings_can_close(swap, cx),
+            None => self.settings_let_go(leave == Leave::Quit, cx),
+        };
+        if !clear {
             return false;
         }
         if swap.is_some() && self.reports.creating(cx) {

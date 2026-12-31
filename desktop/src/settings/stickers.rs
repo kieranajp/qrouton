@@ -2,9 +2,9 @@ use super::*;
 use ui::{COLOURS, SYMBOLS, glyph, ink};
 
 impl Form {
-    fn invalid_mark(&self, index: usize, cx: &App) -> bool {
+    pub(super) fn invalid_mark(&self, index: usize, cx: &App) -> bool {
         let s = &self.stickers[index];
-        s.label.read(cx).text().trim().is_empty()
+        s.seen.is_some() && s.empty(cx)
             || self.stickers.iter().enumerate().any(|(i, other)| {
                 i != index && s.symbol == other.symbol && s.colour == other.colour
             })
@@ -23,10 +23,19 @@ impl Form {
                     .any(|s| s.colour == colour && s.symbol == symbol)
             })
     }
-    fn remove_mark(&mut self, index: usize) {
-        self.stickers.remove(index);
+    pub(super) fn remove_mark(&mut self, index: usize) -> Sticker {
+        let removed = self.stickers.remove(index);
         if index < self.selected || self.selected == self.stickers.len() {
             self.selected = self.selected.saturating_sub(1)
+        }
+        removed
+    }
+}
+impl Sticker {
+    pub(super) fn name<'a>(&self, cx: &'a App) -> &'a str {
+        match self.label.read(cx).text().trim() {
+            "" => UNTITLED,
+            name => name,
         }
     }
 }
@@ -77,6 +86,8 @@ impl Settings {
                         } else {
                             s.symbol = name.into()
                         }
+                        let target = s.target();
+                        this.commit(&target, true, cx);
                         cx.notify()
                     }
                 }))
@@ -89,8 +100,8 @@ impl Settings {
         let mut list = column().when(!self.stacked, |d| d.flex_1());
         for (index, s) in f.stickers.iter().enumerate() {
             let active = f.selected == index;
-            let name = s.label.read(cx).text();
-            let label = if name.is_empty() { &s.symbol } else { name };
+            let label = s.name(cx);
+            let warn = f.invalid_mark(index, cx) || self.troubled(&s.target());
             let key = Control::feature(("sticker", index), label.to_owned())
                 .quiet_when(active)
                 .selected(active)
@@ -103,9 +114,7 @@ impl Settings {
                         .h(units(44.))
                         .child(glyph(&s.symbol, ink(&s.colour)))
                         .child(div().truncate().child(label.to_owned()))
-                        .when(f.invalid_mark(index, cx), |d| {
-                            d.child(icon(Icon::Warning, GOLD))
-                        })
+                        .when(warn, |d| d.child(icon(Icon::Warning, GOLD)))
                 });
             list = list.child(
                 row()
@@ -123,12 +132,9 @@ impl Settings {
                     )
                     .child(
                         remove(("remove-sticker", index), label)
-                            .on_activate(cx.listener(move |this, _, _, cx| {
-                                if let Some(f) = &mut this.form {
-                                    f.remove_mark(index);
-                                    cx.notify()
-                                }
-                            }))
+                            .on_activate(
+                                cx.listener(move |this, _, _, cx| this.remove_sticker(index, cx)),
+                            )
                             .reveal(self.scroll()),
                     ),
             );
@@ -180,7 +186,8 @@ impl Settings {
                     .child(div().mt(units(8.)).child(strings::COLOUR))
                     .child(self.palette(s, true, cx))
                     .child(div().mt(units(8.)).child(strings::SYMBOL))
-                    .child(self.palette(s, false, cx)),
+                    .child(self.palette(s, false, cx))
+                    .children(self.trouble(&s.target(), cx)),
             )
         }
         column()
@@ -231,8 +238,7 @@ fn exhausted_palette_releases_removed_pair_without_reassigning_ids(cx: &mut gpui
         assert_eq!(f.stickers[f.selected].id, "2");
         assert_eq!(f.unused(), Some(("star", "sapphire")));
         f.stickers.push(Sticker::new(Default::default(), cx));
-        let draft = f.draft(cx);
-        assert_eq!(draft.stickers[0].id, "0");
-        assert_eq!(draft.stickers.last().unwrap().id, "");
+        assert_eq!(f.stickers[0].value(cx).id, "0");
+        assert_eq!(f.stickers.last().unwrap().value(cx).id, "");
     })
 }

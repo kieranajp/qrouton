@@ -25,22 +25,29 @@ fn text(label: &'static str, value: String, cx: &mut App) -> Entity<Input> {
 }
 mod agents;
 mod connections;
+mod draft;
 mod folders;
 mod general;
 mod layout;
 mod machines;
 mod profiles;
+mod restart;
+mod save;
 mod search;
 mod stickers;
+#[cfg(test)]
+mod tests;
 
 use agents::Commands;
+use draft::{Draft, Seen, distinct_runners};
 pub(crate) use layout::Page;
 use layout::*;
+use save::{After, Change, Edit, Entry, Item, Overrides, Row, Sent, Target, Trouble, Undo};
 use strings::prefs::*;
 
 impl Workbench {
     /// Whether Settings has nothing unsaved. If it is in the way of a swap, it carries
-    /// that on once the user agrees to lose the edits.
+    /// that on once it has saved, or the user agrees to lose the edits.
     pub(crate) fn settings_can_close(&self, swap: Option<u64>, cx: &mut Context<Self>) -> bool {
         let Some(handle) = self.settings else {
             return true;
@@ -48,7 +55,7 @@ impl Workbench {
         handle
             .update(cx, |settings, window, cx| {
                 let allowed = settings.allow_leave(swap, cx);
-                if !allowed {
+                if !allowed && settings.after.is_none() {
                     window.activate_window();
                 }
                 allowed
@@ -58,6 +65,19 @@ impl Workbench {
                 let id = gpui::AnyWindowHandle::from(handle).window_id();
                 !cx.windows().iter().any(|window| window.window_id() == id)
             })
+    }
+
+    /// The same, for closing this window or all of qrouton, which goes on after a save.
+    pub(crate) fn settings_let_go(&self, quit: bool, cx: &mut Context<Self>) -> bool {
+        let gone = self.settings_can_close(None, cx);
+        if !gone && let Some(settings) = self.settings {
+            let _ = settings.update(cx, |settings, _, _| {
+                if settings.after.is_some() {
+                    settings.after = Some(After::Main { quit });
+                }
+            });
+        }
+        gone
     }
 
     pub(crate) fn open_settings(
@@ -167,14 +187,6 @@ fn merge(
     Ok(fresh)
 }
 
-fn save_error(error: tonic::Status) -> tonic::Status {
-    if qrouton_rpc::transient(&error) {
-        tonic::Status::new(error.code(), strings::SETTINGS_UNCONFIRMED)
-    } else {
-        error
-    }
-}
-
 pub async fn save_changes(
     rpc: Rpc,
     base: &v1::SettingsView,
@@ -195,14 +207,14 @@ pub async fn save_changes(
             input: Some(input),
             baseline,
         }))
-        .await
-        .map_err(save_error)?
+        .await?
         .into_inner();
     Ok((
         saved.result.is_some_and(|r| r.restart_required),
-        load(rpc).await.map_err(|error| {
-            tonic::Status::new(error.code(), strings::SETTINGS_SAVED_REFRESH_FAILED)
-        })?,
+        // Nothing was refused, so this must read as a save that nobody has confirmed.
+        load(rpc)
+            .await
+            .map_err(|error| tonic::Status::unavailable(error.message()))?,
     ))
 }
 
@@ -212,24 +224,25 @@ struct Shared {
     name: Entity<Input>,
     path: Entity<Input>,
     orgs: Entity<Input>,
+    seen: Option<v1::ThoughtsRow>,
 }
 struct Sticker {
     id: String,
     label: Entity<Input>,
     symbol: String,
     colour: String,
+    seen: Option<v1::Sticker>,
 }
-/// All that can be lost with this window, as typed, since a draft leaves out what is bad
-/// or not added yet.
+/// All that can be lost with this window, as typed.
 #[derive(PartialEq)]
 struct Edits {
-    form: Option<(v1::SettingsInput, Vec<String>)>,
+    form: Vec<(Target, String)>,
     profile: Option<profiles::Typed>,
 }
 
 struct Form {
     base: v1::SettingsView,
-    save_error: Option<String>,
+    seen: Seen,
     root: Entity<Input>,
     thoughts: Entity<Input>,
     editor: Entity<Input>,
@@ -247,9 +260,7 @@ struct Form {
 
 impl Form {
     fn new(mut base: v1::SettingsView, cx: &mut App) -> Self {
-        // Runner legends may repeat the provider for each named profile.
-        let mut seen = std::collections::HashSet::new();
-        base.runners.retain(|r| seen.insert(r.id.clone()));
+        distinct_runners(&mut base);
         let thoughts = base.thoughts.clone().unwrap_or_default();
         let shared = thoughts
             .roots
@@ -262,7 +273,7 @@ impl Form {
             .map(|s| Sticker::new(s.clone(), cx))
             .collect();
         Self {
-            save_error: None,
+            seen: Seen::new(&base),
             root: text(strings::SESSIONS_FOLDER, base.root.clone(), cx),
             thoughts: text(strings::USE_DEFAULT_FOLDER, thoughts.default_root, cx),
             editor: text(COMMAND, base.editor.clone(), cx),
@@ -278,114 +289,6 @@ impl Form {
             stickers,
             base,
         }
-    }
-    fn saved(
-        &mut self,
-        result: Result<(bool, v1::SettingsView), String>,
-        cx: &mut App,
-    ) -> Option<bool> {
-        match result {
-            Err(error) => {
-                self.save_error = Some(error);
-                None
-            }
-            Ok((restart, view)) => {
-                *self = Self::new(view, cx);
-                Some(restart)
-            }
-        }
-    }
-
-    fn edits(&self, cx: &App) -> (v1::SettingsInput, Vec<String>) {
-        let typed = self.commands.fields.iter().map(|(_, field)| field);
-        let typed = typed.chain([&self.commands.raw, &self.new_owner]);
-        (
-            self.draft(cx),
-            typed
-                .map(|field| field.read(cx).text().to_owned())
-                .collect(),
-        )
-    }
-
-    fn draft(&self, cx: &App) -> v1::SettingsInput {
-        let get = |input: &Entity<Input>| input.read(cx).text().to_owned();
-        v1::SettingsInput {
-            root: get(&self.root),
-            orgs: self.owners.clone(),
-            editor: get(&self.editor),
-            launch: self.commands.value(cx).unwrap_or_default(),
-            chime: self.chime,
-            ui_scale: self.base.ui_scale,
-            thoughts: (self.base.thoughts.is_some()
-                || !self.shared.is_empty()
-                || !get(&self.thoughts).is_empty())
-            .then(|| v1::ThoughtsInput {
-                default_root: get(&self.thoughts),
-                roots: self
-                    .shared
-                    .iter()
-                    .map(|r| v1::ThoughtsRow {
-                        id: get(&r.name),
-                        orgs: get(&r.orgs),
-                        path: get(&r.path),
-                        missing: false,
-                    })
-                    .collect(),
-            }),
-            stickers: self
-                .stickers
-                .iter()
-                .map(|s| v1::Sticker {
-                    id: s.id.clone(),
-                    label: get(&s.label),
-                    symbol: s.symbol.clone(),
-                    colour: s.colour.clone(),
-                })
-                .collect(),
-        }
-    }
-}
-
-impl Shared {
-    fn new(row: v1::ThoughtsRow, cx: &mut App) -> Self {
-        Self {
-            missing_path: row.missing.then(|| row.path.clone()),
-            editing: row.id.is_empty(),
-            name: text(NAME, row.id, cx),
-            path: text(SHARED, row.path, cx),
-            orgs: text(ORGS, row.orgs, cx),
-        }
-    }
-}
-impl Sticker {
-    fn new(row: v1::Sticker, cx: &mut App) -> Self {
-        Self {
-            id: row.id,
-            label: text(strings::MEANING, row.label, cx),
-            symbol: row.symbol,
-            colour: row.colour,
-        }
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Pending {
-    Load,
-    Save,
-}
-
-#[derive(Default)]
-struct Recovery {
-    pending: Option<Pending>,
-    reload_required: bool,
-    unconfirmed: bool,
-}
-
-impl Recovery {
-    fn reconnect(&mut self, same_instance: bool, has_form: bool) -> bool {
-        self.reload_required |= !same_instance;
-        self.unconfirmed |= self.pending.take() == Some(Pending::Save);
-        !has_form && !self.reload_required
     }
 }
 
@@ -420,12 +323,29 @@ pub struct Settings {
     profiles: Option<v1::ProfilesView>,
     github: Option<v1::GitHubStatus>,
     search: Option<v1::OllamaStatus>,
-    recovery: Recovery,
+    loading: bool,
+    /// The changes that are saved one after another, and the one being saved.
+    waiting: std::collections::VecDeque<Sent>,
+    sending: Option<Sent>,
+    /// A change whose answer was lost with the connection.
+    doubt: Option<Sent>,
+    troubles: Vec<Trouble>,
+    undo: Option<Undo>,
+    saved: Option<std::time::Instant>,
+    after: Option<After>,
+    /// The item that has the keyboard, which is saved when it is left.
+    editing: Option<Target>,
+    choose_root: FocusHandle,
+    own: gpui::AnyWindowHandle,
+    #[cfg(test)]
+    store: Option<tests::Daemon>,
     restart: bool,
+    running: restart::Running,
+    watching: bool,
     /// Whether the main window has a new session half made, copied for drawing.
     drafting: bool,
     discard: bool,
-    /// The swap to carry on with if the edits are discarded. Without one, the question
+    /// The swap to carry on with once there is nothing to lose. Without one, the question
     /// is about closing this window.
     swap: Option<u64>,
     /// The edits that the user has agreed to lose, and the swap they agreed to.
@@ -501,8 +421,22 @@ impl Settings {
             profiles: None,
             github: None,
             search: None,
-            recovery: Recovery::default(),
+            loading: false,
+            waiting: Default::default(),
+            sending: None,
+            doubt: None,
+            troubles: Vec::new(),
+            undo: None,
+            saved: None,
+            after: None,
+            editing: None,
+            choose_root: cx.focus_handle().tab_stop(true),
+            own: window.window_handle(),
+            #[cfg(test)]
+            store: None,
             restart: false,
+            running: Default::default(),
+            watching: false,
             drafting: false,
             discard: false,
             swap: None,
@@ -518,6 +452,13 @@ impl Settings {
             keep: cx.focus_handle().tab_stop(true),
             message: String::new(),
         };
+        cx.observe_window_activation(window, |this, window, cx| {
+            // Another window or a text editor may have changed the file.
+            if window.is_window_active() && !this.saving() && !this.unsaved(cx) {
+                this.reload(cx)
+            }
+        })
+        .detach();
         this.reload(cx);
         observe(&this.another, &this.scroll[Page::Machines as usize], cx);
         cx.on_release(|this, cx| this.stop_picking(cx)).detach();
@@ -555,6 +496,9 @@ impl Settings {
             if self.alone() && self.page != Page::Machines {
                 self.page(Page::Machines, cx);
             }
+            if self.after.is_some() && !self.rpc.active() {
+                self.go_on(cx);
+            }
             cx.notify();
             return;
         };
@@ -578,14 +522,16 @@ impl Settings {
         if !same_instance {
             self.restart = false;
         }
-        let initial_load = self.recovery.reconnect(same_instance, self.form.is_some());
-        if !self.recovery.reload_required {
+        self.loading = false;
+        // It may have been saved, so it is compared and never sent again.
+        self.doubt = self.sending.take().or(self.doubt.take());
+        if same_instance {
             self.placement.update(cx, |p, cx| p.rebind(rpc.clone(), cx));
-            if initial_load {
-                self.reload(cx);
-            }
-            self.page(self.page, cx);
+        } else {
+            self.placement = cx.new(|cx| Placement::new(rpc.clone(), true, cx));
         }
+        self.reload(cx);
+        self.page(self.page, cx);
         cx.notify();
     }
     /// Whether signing in or restarting would harm a new session in the main window.
@@ -602,83 +548,82 @@ impl Settings {
     fn alone(&self) -> bool {
         self.form.is_none() && !self.rpc.active()
     }
-    fn writable(&self) -> bool {
-        self.rpc.active() && !self.recovery.reload_required
-    }
     fn status(&self) -> String {
-        let connection = if self.alone() {
-            ""
+        if self.alone() {
+            String::new()
         } else if !self.rpc.active() {
-            strings::SETTINGS_OFFLINE
-        } else if self.recovery.reload_required {
-            strings::SETTINGS_REPLACED
-        } else if self.recovery.unconfirmed {
-            strings::SETTINGS_UNCONFIRMED
+            strings::SETTINGS_OFFLINE.into()
         } else {
-            ""
-        };
-        [
-            connection,
-            self.form
-                .as_ref()
-                .and_then(|f| f.save_error.as_deref())
-                .unwrap_or_default(),
-            if self.rpc.active() { &self.message } else { "" },
-        ]
-        .into_iter()
-        .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ")
+            self.message.clone()
+        }
     }
     fn observe_fields(&self, cx: &mut Context<Self>) {
         let Some(f) = &self.form else { return };
-        let watch =
-            |field, page, cx: &mut Context<Self>| observe(field, &self.scroll[page as usize], cx);
-        watch(&f.editor, Page::General, cx);
-        watch(&f.new_owner, Page::Connections, cx);
-        watch(&f.commands.raw, Page::Agents, cx);
-        for (_, field) in &f.commands.fields {
-            watch(field, Page::Agents, cx)
-        }
-        for field in [&f.root, &f.thoughts]
-            .into_iter()
-            .chain(f.shared.iter().flat_map(|r| [&r.name, &r.orgs, &r.path]))
-        {
-            watch(field, Page::Folders, cx)
-        }
-        for sticker in &f.stickers {
-            watch(&sticker.label, Page::Stickers, cx)
+        for (target, field) in f.fields() {
+            if field.read(cx).scroll.is_none() {
+                let page = match target {
+                    Target::Editor | Target::Chime => Page::General,
+                    Target::Json | Target::Command(_) => Page::Agents,
+                    Target::NewOwner | Target::Owner(_) => Page::Connections,
+                    Target::Root | Target::Thoughts | Target::Shared(_) => Page::Folders,
+                    Target::Sticker(_) => Page::Stickers,
+                };
+                observe(field, &self.scroll[page as usize], cx);
+            }
         }
     }
     pub(crate) fn checking(&self, cx: &App) -> bool {
-        self.writable() && self.placement.read(cx).checking
+        self.rpc.active() && self.placement.read(cx).checking
     }
-    /// Whether the form has something to save.
-    fn dirty(&self, cx: &App) -> bool {
-        self.form
-            .as_ref()
-            .is_some_and(|f| f.commands.value(cx).is_err() || input_from(&f.base) != f.draft(cx))
-    }
-    /// Whether closing this window loses something, which its Save may know nothing of.
+    /// Whether closing this window loses something.
     fn unsaved(&self, cx: &App) -> bool {
-        let owner = self.form.as_ref().map(|f| f.new_owner.read(cx).text());
-        self.dirty(cx)
-            || owner.is_some_and(|owner| !owner.trim().is_empty())
+        self.saving()
+            || self.doubt.is_some()
+            || self
+                .form
+                .as_ref()
+                .is_some_and(|f| !f.unsaved(cx).is_empty())
             || self.accounts.typed(cx).is_some()
     }
     fn edits(&self, cx: &App) -> Edits {
+        let form = self.form.as_ref().map(|form| form.unsaved(cx));
         Edits {
-            form: self.form.as_ref().map(|form| form.edits(cx)),
+            form: form.unwrap_or_default(),
             profile: self.accounts.typed(cx),
+        }
+    }
+    /// The item whose field, or key to fill it, has the keyboard.
+    fn focused(&self, window: &Window, cx: &App) -> Option<(Target, Option<Entity<Input>>)> {
+        let form = self.form.as_ref()?;
+        if self.choose_root.is_focused(window) {
+            return Some((Target::Root, None));
+        }
+        let mut fields = form.fields();
+        let (target, field) = fields.find(|(_, field)| field.read(cx).in_use(window))?;
+        Some((target, Some(field.clone())))
+    }
+    /// Saves the item that the keyboard has left for another part of this window. GPUI's
+    /// own blur would also come when the user looks at another app.
+    fn follow_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.discard {
+            return;
+        }
+        let now = self.focused(window, cx).map(|(target, _)| target);
+        if self.editing == now {
+            return;
+        }
+        if let Some(left) = std::mem::replace(&mut self.editing, now) {
+            cx.defer_in(window, move |this, _, cx| this.commit(&left, false, cx));
         }
     }
     fn allow_close(&mut self, cx: &mut Context<Self>) -> bool {
         self.allow_leave(None, cx)
     }
     pub(crate) fn asks_to_discard(&self, swap: u64) -> bool {
-        self.discard && self.swap == Some(swap)
+        self.swap == Some(swap) && (self.discard || self.after == Some(After::Swap))
     }
     fn allow_leave(&mut self, swap: Option<u64>, cx: &mut Context<Self>) -> bool {
+        self.after = None;
         if swap.is_none() {
             // Any question is now about closing, so the swap no longer has an answer.
             // Whoever then keeps the edits no longer agrees to lose them.
@@ -690,14 +635,15 @@ impl Settings {
             cx.notify();
             return false;
         }
-        if (self.accounts.saving || self.recovery.pending.is_some())
-            && self.rpc.active()
-            && self.form.is_some()
-        {
-            if swap.is_some() {
-                self.message = strings::machines::SAVING.into();
-                cx.notify();
-            }
+        self.commit_all(cx);
+        if (self.accounts.saving || self.saving()) && self.rpc.active() && self.form.is_some() {
+            self.discard = false;
+            self.after = Some(match swap {
+                Some(_) => After::Swap,
+                None => After::Close,
+            });
+            self.swap = swap;
+            cx.notify();
             return false;
         }
         let forgone = self.forgone.as_ref().filter(|(id, _)| swap == Some(*id));
@@ -715,91 +661,55 @@ impl Settings {
             window.remove_window()
         }
     }
+    /// Reads the settings again, and keeps what is typed.
     fn reload(&mut self, cx: &mut Context<Self>) {
-        if self.accounts.saving
-            || self.installing
-            || self.recovery.pending.is_some()
-            || !self.rpc.active()
-        {
+        if self.loading || self.sending.is_some() || !self.rpc.active() {
             return;
         }
-        self.message.clear();
-
-        self.recovery.pending = Some(Pending::Load);
+        self.loading = true;
         cx.notify();
-        request(cx, &self.rpc, load, |this, r, cx| {
-            this.recovery.pending = None;
-            match r {
-                Ok(view) => {
-                    this.form = Some(Form::new(view, cx));
-                    this.observe_fields(cx);
-                    this.linear_result = None;
-                    if this.recovery.reload_required {
-                        this.recovery.reload_required = false;
-                        this.placement = cx.new(|cx| Placement::new(this.rpc.clone(), true, cx));
-                    }
-                    this.recovery = Recovery::default();
-                    this.page(this.page, cx);
-                }
-                Err(e) => this.message = e,
-            }
-        });
+        #[cfg(test)]
+        if let Some(store) = self.store.clone() {
+            cx.spawn(async move |this, cx| {
+                let view = save::Store::load(&store).await;
+                let view = view.map_err(|error| error.message().to_owned());
+                let _ = this.update(cx, |this, cx| this.loaded(view, cx));
+            })
+            .detach();
+            return;
+        }
+        request(cx, &self.rpc, load, Self::loaded);
     }
-    fn save(&mut self, cx: &mut Context<Self>) {
-        if self.accounts.saving
-            || self.installing
-            || self.recovery.pending.is_some()
-            || !self.writable()
-        {
-            return;
-        }
-        let Some(f) = &mut self.form else { return };
-        if f.invalid(cx) {
-            return;
-        }
-        f.save_error = None;
-        let base = f.base.clone();
-        let draft = f.draft(cx);
-        self.recovery.pending = Some(Pending::Save);
-        self.recovery.unconfirmed = false;
-        self.message = SAVING.into();
-        request(
-            cx,
-            &self.rpc,
-            |rpc| async move { save_changes(rpc, &base, &draft).await },
-            |this, r, cx| {
-                this.recovery.pending = None;
-                if let Some(restart) = this.form.as_mut().and_then(|f| f.saved(r, cx)) {
-                    this.observe_fields(cx);
-                    this.accounts.next_probe();
-                    this.profiles = None;
-                    this.statuses = None;
-                    if this.page == Page::Agents {
-                        this.profiles(cx)
+    fn loaded(&mut self, view: Result<v1::SettingsView, String>, cx: &mut Context<Self>) {
+        self.loading = false;
+        let first = self.form.is_none();
+        let doubt = self.doubt.take();
+        match view {
+            Ok(view) => {
+                self.message.clear();
+                match doubt {
+                    Some(sent) => {
+                        let outcome = save::judge(&sent.change, view);
+                        self.finish(sent, outcome, cx)
                     }
-                    this.restart = restart;
-                    this.message = strings::SAVED.into();
-                    cx.spawn(async move |this, cx| {
-                        cx.background_executor()
-                            .timer(std::time::Duration::from_millis(1600))
-                            .await;
-                        let _ = this.update(cx, |this, cx| {
-                            if this.message == strings::SAVED {
-                                this.message.clear();
-                                cx.notify()
-                            }
-                        });
-                    })
-                    .detach();
-                } else {
-                    this.message.clear();
+                    None => self.take_in(view, cx),
                 }
-            },
-        );
-        cx.notify()
+                if first {
+                    self.page(self.page, cx);
+                }
+            }
+            Err(error) => {
+                if let Some(sent) = doubt {
+                    self.finish(sent, save::Outcome::Unconfirmed(None), cx);
+                }
+                self.message = error;
+            }
+        }
+        self.pump(cx);
+        cx.notify();
     }
     fn zoom(&mut self, zoom: Zoom, cx: &mut Context<Self>) {
-        if !self.writable() {
+        if !self.rpc.active() {
             return;
         }
         let _ = self
@@ -838,14 +748,19 @@ impl Settings {
             cx.stop_propagation();
             return;
         }
+        let field = if self.discard {
+            None
+        } else {
+            self.focused(window, cx)
+        };
         if e.keystroke.key == "enter"
-            && !self.discard
-            && self
-                .form
-                .as_ref()
-                .is_some_and(|f| f.new_owner.read(cx).focus.is_focused(window))
+            && let Some((target, Some(_))) = &field
         {
-            self.add_owner(cx)
+            if *target == Target::NewOwner {
+                self.add_owner(cx)
+            } else {
+                self.commit(target, true, cx)
+            }
         } else if e.keystroke.key == "enter"
             && !e.is_held
             && !self.discard
@@ -854,6 +769,13 @@ impl Settings {
         } else if e.keystroke.key == "escape" {
             if self.discard {
                 self.keep_editing(window, cx)
+            } else if let Some((target, Some(field))) = &field
+                && self
+                    .form
+                    .as_ref()
+                    .is_some_and(|f| f.saved_text(field) != field.read(cx).text())
+            {
+                self.revert(target, field, cx)
             } else {
                 self.close(window, cx)
             }
@@ -913,7 +835,7 @@ impl Settings {
     }
 
     fn github(&mut self, cx: &mut Context<Self>) {
-        if !self.writable() {
+        if !self.rpc.active() {
             return;
         }
         let ticket = self.next_probe();
@@ -945,7 +867,7 @@ impl Settings {
         );
     }
     fn search(&mut self, operation: &'static str, cx: &mut Context<Self>) {
-        if !self.writable() {
+        if !self.rpc.active() {
             return;
         }
         let ticket = self.next_probe();
@@ -1016,7 +938,7 @@ impl Settings {
         );
     }
     fn open_config(&mut self, cx: &mut Context<Self>) {
-        if !self.here() || !self.writable() {
+        if !self.here() || !self.rpc.active() {
             return;
         }
         request(
@@ -1039,7 +961,7 @@ impl Settings {
         );
     }
     fn install_linear(&mut self, cx: &mut Context<Self>) {
-        if !self.here() || !self.writable() || self.installing || self.recovery.pending.is_some() {
+        if !self.here() || !self.rpc.active() || self.installing {
             return;
         }
         self.installing = true;
@@ -1070,30 +992,17 @@ impl Settings {
             },
         );
     }
-    fn restart(&mut self, cx: &mut Context<Self>) {
-        if !self.writable() || self.draft_open(cx) {
-            return;
-        }
-        request(
-            cx,
-            &self.rpc,
-            |rpc| async move {
-                SettingsServiceClient::new(rpc.channel)
-                    .relaunch(rpc.identity.request(v1::SettingsServiceRelaunchRequest {}))
-                    .await?;
-                Ok(())
-            },
-            |this, r, _| this.message = r.err().unwrap_or_else(|| "Reconnecting…".into()),
-        );
-    }
     fn next_probe(&mut self) -> u64 {
         self.probe += 1;
         self.probe
     }
     fn current(&self, ticket: u64) -> bool {
-        self.probe == ticket && self.writable()
+        self.probe == ticket && self.rpc.active()
     }
     fn page(&mut self, page: Page, cx: &mut Context<Self>) {
+        if self.page != page {
+            self.commit_all(cx);
+        }
         self.next_probe();
         self.download = Default::default();
         self.page = page;
@@ -1106,6 +1015,7 @@ impl Settings {
             Page::Machines => self.desk.list(None),
             _ => (),
         }
+        self.watch_running(cx);
         cx.notify()
     }
 }
@@ -1123,7 +1033,7 @@ impl Settings {
         let main = window.window_handle();
         let (desk, _) = crate::machines::desk();
         let mut this = Self::new(owner, main, rpc, desk, PAGES[page], scale, window, cx);
-        this.recovery = Recovery::default();
+        this.loading = false;
         this.form = Some(Form::new(view, cx));
         this
     }
@@ -1181,6 +1091,45 @@ impl Settings {
         self.restart = true;
     }
 
+    /// The page as it looks after a change of this kind.
+    pub(crate) fn sample_change(&mut self, case: &str, cx: &mut Context<Self>) {
+        let refused = |target, change| Trouble {
+            target,
+            change,
+            kind: save::Kind::Refused("editor: no such program: kode".into()),
+        };
+        let counted = |agents, shells| restart::Running::Counted {
+            agents,
+            shells,
+            commands: 0,
+        };
+        self.watching = true;
+        match case {
+            "saved" => self.saved = Some(std::time::Instant::now()),
+            "refused" => {
+                let form = self.form.as_ref().unwrap();
+                form.editor
+                    .update(cx, |field, cx| field.set("kode {path}".into(), cx));
+                let change = form.change(&Target::Editor, cx).unwrap();
+                self.troubles.push(refused(Target::Editor, change));
+            }
+            "blocked" => (self.restart, self.running) = (true, counted(2, 1)),
+            "ready" => (self.restart, self.running) = (true, counted(0, 0)),
+            "undo" => self.remove_sticker(1, cx),
+            _ => {
+                let new = v1::Sticker {
+                    symbol: "dot".into(),
+                    colour: "green".into(),
+                    ..Default::default()
+                };
+                let form = self.form.as_mut().unwrap();
+                form.selected = form.stickers.len();
+                form.stickers.push(Sticker::new(new, cx));
+            }
+        }
+        cx.notify();
+    }
+
     pub(crate) fn sample_machines(&mut self, hosts: &[&str], attempt: Option<Attempt>) {
         self.machines.hosts = hosts.iter().map(|host| (*host).into()).collect();
         self.attempt = attempt;
@@ -1189,178 +1138,4 @@ impl Settings {
 fn observe(field: &Entity<Input>, scroll: &gpui::ScrollHandle, cx: &mut Context<Settings>) {
     field.update(cx, |field, _| field.scroll = Some(scroll.clone()));
     cx.observe(field, |_, _, cx| cx.notify()).detach()
-}
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn settings_save_transport_failure_warns_about_unknown_outcome_but_conflicts_keep_their_reason()
-    {
-        let lost = save_error(tonic::Status::unavailable("lost"));
-        assert_eq!(lost.message(), strings::SETTINGS_UNCONFIRMED);
-        let conflict = save_error(tonic::Status::aborted("editor changed"));
-        assert_eq!(conflict.message(), "editor changed");
-    }
-
-    #[test]
-    fn reconnect_resumes_initial_settings_load_without_replaying_a_save() {
-        let mut recovery = Recovery {
-            pending: Some(Pending::Load),
-            ..Default::default()
-        };
-        assert!(recovery.reconnect(true, false));
-        assert_eq!(recovery.pending, None);
-        recovery.pending = Some(Pending::Save);
-        assert!(!recovery.reconnect(true, true));
-        assert_eq!(recovery.pending, None);
-        assert!(recovery.unconfirmed);
-        assert!(!recovery.reload_required);
-        assert!(!recovery.reconnect(false, true));
-        assert!(recovery.reload_required);
-        assert!(!recovery.reconnect(true, true));
-        assert!(recovery.reload_required);
-    }
-
-    #[gpui::test]
-    fn conflicting_save_keeps_the_edited_field_and_original_until_reload(
-        cx: &mut gpui::TestAppContext,
-    ) {
-        cx.update(|cx| {
-            let mut form = Form::new(
-                v1::SettingsView {
-                    editor: "vim".into(),
-                    ..Default::default()
-                },
-                cx,
-            );
-            form.editor
-                .update(cx, |field, cx| field.set("zed".into(), cx));
-            assert_eq!(form.saved(Err("Reload Settings".into()), cx), None);
-            assert_eq!(form.draft(cx).editor, "zed");
-            assert_eq!(form.base.editor, "vim");
-            assert_eq!(form.save_error.as_deref(), Some("Reload Settings"));
-            let latest = v1::SettingsView {
-                editor: "code".into(),
-                ..Default::default()
-            };
-            form = Form::new(latest, cx);
-            assert_eq!(form.draft(cx).editor, "code");
-            assert!(form.save_error.is_none());
-        });
-    }
-
-    #[test]
-    fn changing_chime_keeps_another_windows_zoom_and_folders() {
-        let base = v1::SettingsInput {
-            chime: true,
-            ..Default::default()
-        };
-        let mut fresh = base.clone();
-        fresh.ui_scale = 130;
-        fresh.root = "~/projects".into();
-        let mut draft = base.clone();
-        draft.chime = false;
-        let merged = merge(fresh.clone(), base, draft).unwrap();
-        fresh.chime = false;
-        assert_eq!(merged, fresh);
-    }
-    #[test]
-    fn a_second_window_cannot_overwrite_a_concurrent_editor_change() {
-        let base = v1::SettingsInput::default();
-        let mut fresh = base.clone();
-        fresh.editor = "zed {path}".into();
-        let mut draft = base.clone();
-        draft.editor = "code {path}".into();
-        assert!(merge(fresh, base, draft).is_err());
-    }
-
-    // Catches the Dashboard's key landing on whichever page Settings opens at, or was left on.
-    #[gpui::test]
-    fn github_settings_opens_on_connections(cx: &mut gpui::TestAppContext) {
-        let (bench, main) = crate::assembly::tests::Bench::open(cx);
-        bench.change(main, |view| {
-            view.chrome.slug.clear();
-            std::sync::Arc::make_mut(&mut view.dashboard).signed_out = true;
-        });
-        for _ in 0..2 {
-            let key = main.debug_bounds("github-settings").unwrap().center();
-            main.simulate_click(key, Default::default());
-            main.run_until_parked();
-            let settings = bench.root.read_with(main, |w, _| w.settings.unwrap());
-            let settings = settings.root(main).unwrap();
-            settings.update(main, |s, _| {
-                assert!(s.page == Page::Connections);
-                s.page = Page::General;
-            });
-        }
-    }
-
-    // Catches a Settings window that opens, picks or installs something on this
-    // computer for a daemon that is on another.
-    #[gpui::test]
-    fn remote_settings_have_no_control_that_acts_here(cx: &mut gpui::TestAppContext) {
-        use crate::{session, session::View};
-        let runtime = tokio::runtime::Runtime::new().unwrap();
-        for (machine, here) in [(Machine::default(), true), (Machine::away("forge"), false)] {
-            let endpoint = std::path::PathBuf::new().into();
-            let (commands, _, _task) = session::channels(endpoint, Mode::Normal);
-            let mut view = View {
-                status: State::Connected,
-                rpc: Some(Rpc::away(&runtime, machine.clone())),
-                machine,
-                ..Default::default()
-            };
-            view.chrome.slug = "first".into();
-            let (_sender, updates) = tokio::sync::watch::channel(std::sync::Arc::new(view));
-            let (root, main) =
-                cx.add_window_view(|window, cx| Workbench::new(commands, updates, window, cx));
-            root.update_in(main, |w, window, cx| w.open_settings(None, window, cx));
-            main.run_until_parked();
-            let handle = root.read_with(main, |w, _| w.settings.unwrap());
-            let settings = handle.root(main).unwrap();
-            let cx = &mut gpui::VisualTestContext::from_window(handle.into(), main);
-            // A request has nowhere to go, so sending one leaves its failure behind.
-            let spoke = |cx: &mut gpui::VisualTestContext| {
-                for _ in 0..40 {
-                    std::thread::sleep(std::time::Duration::from_millis(10));
-                    cx.run_until_parked();
-                    if settings.update(cx, |s, _| !std::mem::take(&mut s.message).is_empty()) {
-                        return true;
-                    }
-                }
-                false
-            };
-            assert!(spoke(cx), "the first load is still going");
-            settings.update(cx, |s, cx| {
-                s.recovery.pending = None;
-                s.profiles = Some(v1::ProfilesView {
-                    can_choose_folder: true,
-                    ..Default::default()
-                });
-                let view = v1::SettingsView {
-                    linear: Some(Default::default()),
-                    ..Default::default()
-                };
-                s.form = Some(Form::new(view, cx));
-                assert_eq!(s.picker().is_some(), here);
-                let root = s.form.as_ref().unwrap().root.clone();
-                assert_eq!(s.choose(&root, CHOOSE).is_some(), here);
-                s.page = Page::Connections;
-                cx.notify();
-            });
-            cx.run_until_parked();
-            cx.update(|window, cx| window.draw(cx).clear(cx));
-            assert!(cx.debug_bounds("add-owner").is_some());
-            for control in ["open-config", "show-linear", "linear"] {
-                assert_eq!(cx.debug_bounds(control).is_some(), here, "{control}");
-            }
-            settings.update(cx, |s, cx| {
-                s.install_linear(cx);
-                assert_eq!(s.installing, here);
-                s.installing = false;
-                s.open_config(cx);
-            });
-            assert_eq!(spoke(cx), here);
-        }
-    }
 }

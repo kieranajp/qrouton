@@ -65,6 +65,7 @@ impl Settings {
     pub(crate) fn drop_question(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
         if self.swap.take_if(|swap| *swap == id).is_some() {
             self.discard = false;
+            self.after = None;
             if let Some(origin) = self.origin.take() {
                 origin.focus(window, cx);
             }
@@ -73,7 +74,7 @@ impl Settings {
     }
 
     /// The main window asks this one about unsaved edits, so this must be done here.
-    fn with_main(
+    pub(super) fn with_main(
         &self,
         cx: &mut Context<Self>,
         act: impl FnOnce(&mut Workbench, &mut Window, &mut Context<Workbench>) + 'static,
@@ -377,15 +378,14 @@ fn ui_block(scale: f32) -> Div {
 
 #[cfg(test)]
 impl Settings {
+    /// An edit that cannot be saved, since anything else would save itself.
     pub(crate) fn edit_for_test(&mut self, cx: &mut Context<Self>) {
-        self.recovery = Recovery::default();
-        let mut form = Form::new(Default::default(), cx);
-        form.chime = !form.chime;
-        self.form = Some(form);
-        cx.notify();
+        self.clean_for_test(cx);
+        let editor = &self.form.as_ref().unwrap().editor;
+        editor.update(cx, |field, cx| field.set("no file".into(), cx));
     }
     pub(crate) fn clean_for_test(&mut self, cx: &mut Context<Self>) {
-        self.recovery = Recovery::default();
+        self.loading = false;
         self.form = Some(Form::new(Default::default(), cx));
         cx.notify();
     }
@@ -393,14 +393,14 @@ impl Settings {
         self.allow_close(cx)
     }
     pub(crate) fn edit_more_for_test(&mut self, cx: &mut Context<Self>) {
-        self.form.as_mut().unwrap().owners.push("more".into());
-        cx.notify();
+        let owner = self.owner_for_test();
+        owner.update(cx, |field, cx| field.set("more".into(), cx));
     }
     pub(crate) fn leave_for_test(&mut self, cx: &mut Context<Self>) {
         self.page(Page::General, cx);
     }
     pub(crate) fn dirty_for_test(&self, cx: &App) -> bool {
-        self.dirty(cx)
+        self.unsaved(cx)
     }
     pub(crate) fn owner_for_test(&self) -> Entity<Input> {
         self.form.as_ref().unwrap().new_owner.clone()
