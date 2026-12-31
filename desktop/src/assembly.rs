@@ -262,7 +262,8 @@ impl Workbench {
                         d.fetching = false;
                         d.stale = true;
                         d.menu = None;
-                        d.repos.refreshing = false;
+                        // Whatever was fetching went with the connection.
+                        d.fetched &= !std::mem::take(&mut d.repos.refreshing);
                         d.abort = None;
                         d.preview_seq += 1;
                         let busy = d.busy.take();
@@ -521,6 +522,8 @@ struct Dialog {
     ask_for_summary: bool,
     seed: v1::AssemblySeed,
     repos: Repositories,
+    /// Whether an empty list has been fetched without being asked.
+    fetched: bool,
     name: Entity<Input>,
     description: Entity<Input>,
     branch: Entity<Input>,
@@ -620,6 +623,7 @@ impl Dialog {
             ask_for_summary: false,
             seed: Default::default(),
             repos: Default::default(),
+            fetched: false,
             name,
             description,
             branch,
@@ -700,20 +704,21 @@ impl Dialog {
         let generation = self.repos.generation;
         self.call(
             |rpc| async move {
-                Ok(RepositoryServiceClient::new(rpc.channel)
+                let list = RepositoryServiceClient::new(rpc.channel.clone())
                     .cached(rpc.identity.request(v1::RepositoryServiceCachedRequest {}))
                     .await?
                     .into_inner()
-                    .repos)
+                    .repos;
+                let owned = list.is_empty()
+                    && crate::setup::load(rpc).await.is_ok_and(|settings| {
+                        !settings.orgs.is_empty() || settings.pinned.is_some_and(|p| p.orgs)
+                    });
+                Ok((list, owned))
             },
-            move |this, result, _| {
+            move |this, result, cx| {
                 if generation == this.repos.generation {
                     match result {
-                        Ok(list) => {
-                            let current = this.highlight();
-                            this.repos.available = list;
-                            this.restore_highlight(current);
-                        }
+                        Ok((list, owned)) => this.cached(list, owned, cx),
                         Err(error) => this.repos.refresh_error = error.message().into(),
                     }
                 }
@@ -767,6 +772,38 @@ impl Dialog {
                 cx,
             );
         }
+    }
+
+    /// Takes the saved list. An empty one is fetched, once, if there is an owner to ask about.
+    fn cached(&mut self, list: Vec<v1::Repository>, owned: bool, cx: &mut Context<Self>) {
+        let fetch = list.is_empty() && owned && !self.fetched && !self.repos.refreshing;
+        let current = self.highlight();
+        self.repos.available = list;
+        self.restore_highlight(current);
+        if fetch {
+            self.fetched = true;
+            self.refresh_repos(cx);
+        }
+    }
+
+    fn refresh_repos(&mut self, cx: &mut Context<Self>) {
+        self.repos.refreshing = true;
+        self.repos.refresh_error.clear();
+        self.call(
+            |rpc| async move {
+                RepositoryServiceClient::new(rpc.channel)
+                    .refresh(rpc.identity.request(v1::RepositoryServiceRefreshRequest {}))
+                    .await?;
+                Ok(())
+            },
+            |d, result, _| {
+                if let Err(error) = result {
+                    d.repos.refreshing = false;
+                    d.repos.refresh_error = error.message().into()
+                }
+            },
+            cx,
+        );
     }
 
     fn reset_draft(&mut self, cx: &mut Context<Self>) {

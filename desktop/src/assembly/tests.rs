@@ -724,6 +724,32 @@ fn a_switch_under_a_form_forgets_the_control_that_opened_it(cx: &mut TestAppCont
     assert_eq!(bench.typed(cx), ["agent x"]);
 }
 
+// Catches New session after the tour staying empty, and an owner with no repositories being
+// fetched again and again.
+#[gpui::test]
+fn an_empty_repository_list_fetches_once(cx: &mut TestAppContext) {
+    let (bench, cx) = Bench::open(cx);
+    bench.new_session(cx);
+    let dialog = bench.dialog(cx);
+    let cached = |list: Vec<v1::Repository>, owned, cx: &mut VisualTestContext| {
+        dialog.update(cx, |d, cx| {
+            d.cached(list, owned, cx);
+            d.repos.refreshing
+        })
+    };
+    assert!(!cached(vec![], false, cx));
+    assert!(!cached(vec![Default::default()], true, cx));
+    assert!(cached(vec![], true, cx));
+    dialog.update(cx, |d, _| {
+        d.repos.refresh(&v1::RepositoryRefresh {
+            generation: 1,
+            state: "complete".into(),
+            ..Default::default()
+        })
+    });
+    assert!(!cached(vec![], true, cx));
+}
+
 // Catches a ticket from another window replacing a form in use, or being lost.
 #[gpui::test]
 fn a_ticket_waits_for_the_open_form_to_close(cx: &mut TestAppContext) {

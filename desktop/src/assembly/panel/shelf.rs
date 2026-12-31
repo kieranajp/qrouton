@@ -357,28 +357,7 @@ impl Dialog {
                     .child(if self.repos.refreshing {
                         refresh.disabled()
                     } else {
-                        bind(cx, refresh, |d, cx| {
-                            d.repos.refreshing = true;
-                            d.repos.refresh_error.clear();
-                            d.call(
-                                |rpc| async move {
-                                    RepositoryServiceClient::new(rpc.channel)
-                                        .refresh(
-                                            rpc.identity
-                                                .request(v1::RepositoryServiceRefreshRequest {}),
-                                        )
-                                        .await?;
-                                    Ok(())
-                                },
-                                |d, result, _| {
-                                    if let Err(error) = result {
-                                        d.repos.refreshing = false;
-                                        d.repos.refresh_error = error.message().into()
-                                    }
-                                },
-                                cx,
-                            );
-                        })
+                        bind(cx, refresh, Dialog::refresh_repos)
                     }),
             );
         if !self.repos.refresh_error.is_empty() {
@@ -425,7 +404,8 @@ impl Dialog {
             }
         }
         let available = self.candidates();
-        if available.is_empty() && picked == 0 {
+        let fetching = self.repos.refreshing && self.repos.available.is_empty();
+        if available.is_empty() && picked == 0 && !fetching {
             list = list.child(secondary().child(if self.repos.available.is_empty() {
                 strings::NO_REPOS
             } else {
