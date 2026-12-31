@@ -25,7 +25,15 @@ impl View {
 }
 
 impl Workbench {
-    pub(crate) fn update_control(&self, wide: bool, cx: &mut Context<Self>) -> Option<Action> {
+    /// The one key above New session. A build that waits for a restart comes before a
+    /// release, even a newer one.
+    pub(crate) fn upgrade_key(&self, wide: bool, cx: &mut Context<Self>) -> Option<Div> {
+        let release =
+            |cx: &mut _| Some(column().pb(units(8.)).child(self.update_control(wide, cx)?));
+        self.restart_key(wide, cx).or_else(|| release(cx))
+    }
+
+    fn update_control(&self, wide: bool, cx: &mut Context<Self>) -> Option<Action> {
         let release = self.view.release()?;
         let opens_page = self.view.update_command().is_none();
         let key = Control::update(strings::update_to(&release.version), opens_page, wide);

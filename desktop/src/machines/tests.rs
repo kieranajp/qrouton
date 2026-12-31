@@ -23,17 +23,19 @@ const PASSWORD: &str = "me@forge's password: ";
 
 /// A window with a qrouton beside it that does what a script says. Its own daemon and
 /// link are only what the test sends it.
-struct Rig {
-    dir: tempfile::TempDir,
+pub(crate) struct Rig {
+    pub(crate) dir: tempfile::TempDir,
     _runtime: tokio::runtime::Runtime,
     /// What the window's real link says, which the test passes on when it wants to.
     real: watch::Receiver<Arc<View>>,
-    root: Entity<Workbench>,
-    views: watch::Sender<Arc<View>>,
+    pub(crate) root: Entity<Workbench>,
+    /// Leads to a daemon that never answers.
+    pub(crate) rpc: Rpc,
+    pub(crate) views: watch::Sender<Arc<View>>,
 }
 
 /// forge is the script of its connect, and opens that of a launcher.
-fn rig<'a>(
+pub(crate) fn rig<'a>(
     host: Option<&str>,
     forge: &str,
     opens: &str,
@@ -55,6 +57,8 @@ done; echo gone >> "$0.own" ;;
 internal*)
   case "$3" in --forget=*) grep -vx "${{3#--forget=}}" "$0.hosts" > "$0.next"; mv "$0.next" "$0.hosts" ;; esac
   awk 'BEGIN {{ printf "[" }} {{ printf "%s\"%s\"", (NR > 1 ? "," : ""), $0 }} END {{ print "]" }}' "$0.hosts" ;;
+possess*) echo "$*" >> "$0.restarts"
+  . "$0.restart" ;;
 --desktop*) echo "$*" >> "$0.opened"
 {opens} ;;
 esac"#
@@ -80,7 +84,7 @@ esac"#
         epoch: 1,
         active: pane.target.id.clone(),
         panes: vec![pane],
-        rpc: Some(rpc),
+        rpc: Some(rpc.clone()),
         machine,
         ..Default::default()
     };
@@ -96,6 +100,7 @@ esac"#
         _runtime: runtime,
         real,
         root,
+        rpc,
         views,
     };
     rig.until(cx, "the worker", |rig, cx| {
@@ -106,15 +111,15 @@ esac"#
 }
 
 impl Rig {
-    fn read(&self, name: &str) -> String {
+    pub(crate) fn read(&self, name: &str) -> String {
         std::fs::read_to_string(self.dir.path().join(format!("qrouton.{name}"))).unwrap_or_default()
     }
 
-    fn write(&self, name: &str) {
+    pub(crate) fn write(&self, name: &str) {
         std::fs::write(self.dir.path().join(format!("qrouton.{name}")), "").unwrap();
     }
 
-    fn until(
+    pub(crate) fn until(
         &self,
         cx: &mut VisualTestContext,
         what: &str,
@@ -134,25 +139,28 @@ impl Rig {
         }
     }
 
-    fn step(&self, cx: &mut VisualTestContext) -> Option<Step> {
+    pub(crate) fn step(&self, cx: &mut VisualTestContext) -> Option<Step> {
         let attempt = |w: &Workbench| w.swapping.news.attempt.clone();
         self.root
             .read_with(cx, |w, _| attempt(w))
             .map(|attempt| attempt.step)
     }
 
-    fn reaches(&self, cx: &mut VisualTestContext, step: impl Fn(&Step) -> bool) {
+    pub(crate) fn reaches(&self, cx: &mut VisualTestContext, step: impl Fn(&Step) -> bool) {
         self.until(cx, "the next step", |rig, cx| {
             rig.step(cx).is_some_and(|now| step(&now))
         });
     }
 
-    fn send(&self, change: impl FnOnce(&mut View)) {
+    pub(crate) fn send(&self, change: impl FnOnce(&mut View)) {
         self.views.send_modify(|view| change(Arc::make_mut(view)));
     }
 
     /// Settings on its Machines pane, with the hosts it lists.
-    fn settings(&self, cx: &mut VisualTestContext) -> (Entity<Settings>, VisualTestContext) {
+    pub(crate) fn settings(
+        &self,
+        cx: &mut VisualTestContext,
+    ) -> (Entity<Settings>, VisualTestContext) {
         self.root.update_in(cx, |w, window, cx| {
             w.open_settings(Some(crate::settings::Page::Machines), window, cx)
         });
@@ -185,32 +193,32 @@ impl Rig {
     }
 }
 
-fn tree(cx: &mut VisualTestContext) -> String {
+pub(crate) fn tree(cx: &mut VisualTestContext) -> String {
     cx.update(|window, cx| {
         window.draw(cx).clear(cx);
         window.debug_a11y_tree_json().unwrap()
     })
 }
 
-fn focused(cx: &mut VisualTestContext) -> String {
+pub(crate) fn focused(cx: &mut VisualTestContext) -> String {
     let tree: serde_json::Value = serde_json::from_str(&tree(cx)).unwrap();
     let node = &tree["nodes"][tree["gpui_focus"].as_str().unwrap()]["aria"];
     node["label"].as_str().unwrap_or_default().to_owned()
 }
 
-fn shown(cx: &mut VisualTestContext, id: &'static str) -> bool {
+pub(crate) fn shown(cx: &mut VisualTestContext, id: &'static str) -> bool {
     tree(cx);
     cx.debug_bounds(id).is_some()
 }
 
-fn click(cx: &mut VisualTestContext, id: &'static str) {
+pub(crate) fn click(cx: &mut VisualTestContext, id: &'static str) {
     assert!(shown(cx, id), "{id} is not there");
     let at = cx.debug_bounds(id).unwrap().center();
     cx.simulate_click(at, Default::default());
     cx.run_until_parked();
 }
 
-fn press(cx: &mut VisualTestContext, key: &'static str) {
+pub(crate) fn press(cx: &mut VisualTestContext, key: &'static str) {
     cx.simulate_keystrokes(key);
     cx.simulate_event(gpui::KeyUpEvent {
         keystroke: gpui::Keystroke::parse(key).unwrap(),
@@ -770,7 +778,7 @@ fn a_withdrawn_question_takes_the_answer_from_any_page(cx: &mut TestAppContext) 
     assert!(settings.read_with(own, |s, _| s.prompt.is_none()));
 }
 
-fn draft(rig: &Rig, cx: &mut VisualTestContext, name: &str) {
+pub(crate) fn draft(rig: &Rig, cx: &mut VisualTestContext, name: &str) {
     rig.root.update(cx, |w, _| {
         let unsaved = crate::answers::Answers::unsaved();
         w.answers

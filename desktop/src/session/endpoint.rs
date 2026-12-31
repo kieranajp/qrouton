@@ -31,6 +31,8 @@ pub struct Endpoint {
     way: Way,
     pub(super) machine: Machine,
     pub(super) notice: Option<String>,
+    /// The session to open on, in place of the dashboard.
+    pub(super) session: Option<String>,
     revivals: Revivals,
     /// Whether the daemon last connected to said that the user stopped it.
     stopped: bool,
@@ -76,6 +78,7 @@ impl From<PathBuf> for Endpoint {
             way: Way::Socket(socket),
             machine: Machine::default(),
             notice: None,
+            session: None,
             revivals: Revivals::default(),
             stopped: false,
         }
@@ -96,6 +99,7 @@ impl Endpoint {
             way: Way::Published { socket, launcher },
             machine: Machine::default(),
             notice,
+            session: None,
             revivals: Revivals::default(),
             stopped: false,
         }
@@ -118,9 +122,14 @@ impl Endpoint {
             way: Way::Link(Box::new(Link::new(host.into(), launcher, dir, false))),
             machine: Machine::away(host),
             notice,
+            session: None,
             revivals: Revivals::default(),
             stopped: false,
         }
+    }
+
+    pub fn opening_on(self, session: Option<String>) -> Self {
+        Self { session, ..self }
     }
 
     /// Why the window cannot attach yet, if a link says so.

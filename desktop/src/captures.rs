@@ -3,6 +3,7 @@ use crate::{
     document::Op,
     link,
     machine::Machine,
+    machines::Halt,
     session::{self, ChoiceResult, Mode, Rpc, State, View},
     session_menu::{Operation, Request},
     settings::Settings,
@@ -1839,6 +1840,97 @@ fn updates() {
     }
 }
 
+/// The key that finishes an update, its panel in each state, and the card that follows.
+#[test]
+#[ignore]
+fn restarts() {
+    let view = |problem: &'static str| {
+        move || {
+            let mut view = overview_view();
+            view.update = v1::UpdateState {
+                running: "1.7.0".into(),
+                installed: "1.8.0".into(),
+                problem: problem.into(),
+                ..Default::default()
+            };
+            let names = [
+                "Currency rounding audit",
+                "Upgrade Postgres",
+                "Rotate staging keys",
+            ];
+            for name in names {
+                let row = session(name, &["ledger"], "", ("idle", 0), 60, (0, 0));
+                view.chrome.sessions.push(row);
+            }
+            view
+        }
+    };
+    let held = |index: usize, agents, working, state: &str, shells, commands: &[&str]| {
+        v1::RunningSession {
+            slug: view("")().chrome.sessions[index].slug.clone(),
+            agents,
+            working,
+            state: state.into(),
+            shells,
+            commands: commands.iter().map(|&name| name.into()).collect(),
+        }
+    };
+    let last = view("")().chrome.sessions.len();
+    let several = vec![
+        held(0, 2, 2, "waiting_agents", 1, &["go test"]),
+        held(1, 1, 1, "working", 0, &[]),
+        held(2, 1, 1, "working", 0, &[]),
+        held(3, 1, 0, "needs_you", 0, &["npm run dev"]),
+        held(4, 1, 0, "needs_you", 0, &[]),
+    ];
+    let mut many = several.clone();
+    many.extend([
+        held(last - 3, 1, 0, "your_turn", 0, &[]),
+        held(last - 1, 1, 0, "idle", 0, &[]),
+        held(last - 2, 0, 0, "", 1, &[]),
+    ]);
+    let sizes = [SIZES[1], SIZES[3], SIZES[4], SIZES[5]];
+    draw("restart-key", &sizes, None, view(""), |_, _, _| ());
+    for (name, running) in [
+        ("several", several.clone()),
+        ("many", many),
+        ("waiting", vec![held(3, 1, 0, "needs_you", 0, &[])]),
+        ("shell", vec![held(last - 2, 0, 0, "", 1, &[])]),
+        ("nothing", Vec::new()),
+    ] {
+        let name = format!("restart-panel-{name}");
+        draw(&name, &sizes, None, view(""), |w, window, cx| {
+            w.run(Intent::Restart, window, cx);
+            w.found_running(w.offer.round, Some(running.clone()));
+        });
+    }
+    let reason = "qrouton 1.8.0: exec format error";
+    draw(
+        "restart-unfit",
+        &sizes,
+        None,
+        view(reason),
+        |w, window, cx| w.run(Intent::Restart, window, cx),
+    );
+    let refused = "systemd runs this daemon, which cannot restart with work running yet; finish the work, then run qrouton possess";
+    for (name, halt) in [
+        ("refused", Halt::Refused(refused.into())),
+        (
+            "unknown",
+            Halt::Unknown("workbench unreachable: EOF".into()),
+        ),
+    ] {
+        let name = format!("restart-{name}");
+        draw(&name, &sizes, None, view(""), |w, window, cx| {
+            w.found_running(w.offer.round, Some(Vec::new()));
+            w.halted(0, halt.clone(), window, cx)
+        });
+    }
+    draw("restart-card", &sizes, None, view(""), |w, window, cx| {
+        w.restart(window, cx)
+    });
+}
+
 #[test]
 #[ignore]
 fn machines() {
@@ -1878,6 +1970,7 @@ fn machines() {
                         id: 1,
                         machine: Machine::away("forge"),
                         picked: true,
+                        restart: None,
                     };
                     let step = step.clone();
                     settings.sample_machines(&["forge", "studio"], Some(Attempt { swap, step }));

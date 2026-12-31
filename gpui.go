@@ -87,6 +87,8 @@ func configureDesktop(app *cli.App) {
 		&cli.BoolFlag{Name: gpuiEndpointFlag, Hidden: true},
 		&cli.BoolFlag{Name: gpuiReviveFlag, Hidden: true},
 		&cli.StringFlag{Name: hostFlag, Hidden: true},
+		&cli.StringFlag{Name: sessionFlag, Hidden: true},
+		&cli.StringFlag{Name: noticeFlag, Hidden: true},
 	)
 	app.Before = validateDesktop
 }
@@ -111,6 +113,9 @@ func validateDesktop(c *cli.Context) error {
 			return remote.ErrNoHost
 		}
 		return nil
+	}
+	if (c.IsSet(sessionFlag) || c.IsSet(noticeFlag)) && c.String(desktopFlag) != desktopGPUI {
+		return errGPUISession
 	}
 	if !c.IsSet(desktopFlag) {
 		return nil
@@ -147,6 +152,10 @@ func openDesktop(c *cli.Context) error {
 		return openRemoteGPUI(c.Context, bin, host)
 	}
 	return launchDesktop(c, func(launcher string, window launch.WorkbenchSpec, env []string) error {
+		window.Session = c.String(sessionFlag)
+		if notice := c.String(noticeFlag); notice != "" {
+			window.Notices = append(window.Notices, notice)
+		}
 		err := unusable
 		if err == nil {
 			err = openLocalGPUI(c.Context, bin, window, env)

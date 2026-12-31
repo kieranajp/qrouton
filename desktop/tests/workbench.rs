@@ -701,6 +701,7 @@ async fn remote_window_swaps_there_and_back() {
             id: 1,
             machine: next,
             picked: false,
+            restart: None,
         };
         assert!(desk.orders.send(Order::Connect(swap)).is_ok());
         loop {
@@ -3151,4 +3152,35 @@ async fn a_release_reaches_a_connected_window_and_one_that_reconnects() {
     let mut late = Session::default();
     let _late = late.connect(&socket).await.unwrap();
     assert_eq!(late.view.update.release, Some(release));
+}
+
+// Catches a window that forgets the session it was opened for or what it had to say, one
+// that stays shut over a session that has gone, and a panel with nothing to list.
+#[tokio::test]
+async fn a_window_opens_on_its_session_and_an_unknown_one_opens_the_dashboard() {
+    use qrouton_rpc::v1::update_service_client::UpdateServiceClient;
+    for (slug, shown) in [("harbour", "harbour"), ("missing", "")] {
+        let socket = PathBuf::from(env::var_os("QROUTON_GPUI_SESSION").unwrap());
+        let endpoint = Endpoint::launched(socket, Some("not reopened".into())).unwrap();
+        let (_commands, mut views, task) =
+            channels(endpoint.opening_on(Some(slug.into())), Mode::Normal);
+        let worker = tokio::spawn(task);
+        let first = timeout(
+            Duration::from_secs(20),
+            views.wait_for(|v| !matches!(v.status, State::Connecting)),
+        );
+        let view = first.await.unwrap().unwrap().as_ref().clone();
+        assert!(matches!(view.status, State::Connected), "{:?}", view.status);
+        assert_eq!(view.chrome.slug, shown);
+        assert_eq!(view.notice.as_deref(), Some("not reopened"));
+        let rpc = view.rpc.unwrap();
+        let running = UpdateServiceClient::new(rpc.channel.clone())
+            .running(rpc.identity.request(v1::UpdateServiceRunningRequest {}))
+            .await
+            .unwrap()
+            .into_inner();
+        let session = &running.sessions[0];
+        assert_eq!((session.slug.as_str(), session.agents), ("harbour", 1));
+        worker.abort();
+    }
 }

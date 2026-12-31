@@ -210,6 +210,7 @@ pub const DISCARD_ANSWERS_DETAIL: &str = "Includes other sessions’ drafts.";
 pub const DISCARD_QUIT: &str = "Discard and quit";
 pub const DISCARD_CLOSE: &str = "Discard and close";
 pub const DISCARD_SWITCH: &str = "Discard and switch";
+pub const DISCARD_RESTART: &str = "Discard and restart";
 pub const CONFIRM_SEND: &str = "Send and press Enter?";
 pub const TAKE_AND_SEND_DETAIL: &str = "This takes control of the provider terminal and submits any unfinished input. Clear any terminal draft first.";
 pub const SEND_DETAIL: &str = "This submits any unfinished input. Clear any terminal draft first.";
@@ -366,6 +367,198 @@ pub fn from_base(base: &str) -> String {
 
 pub const GUIDED: &str = "Guided";
 pub const OPEN_ENDED: &str = "Open-ended";
+pub(crate) mod restart {
+    use super::spoken;
+
+    pub const KEY: &str = "Restart to finish updating";
+    pub const MENU: &str = "Restart to Finish Updating…";
+    pub const QUESTION: &str = "Restart to finish updating?";
+    pub const RUNNING_NOW: &str = "Running now";
+    pub const CHECKING: &str = "Checking what is running…";
+    pub const UNCHECKED: &str =
+        "Couldn’t check what is running. Every agent, shell and command will be stopped.";
+    pub const NOW: &str = "Restart now";
+    pub const LATER: &str = "Later";
+    pub const FINISHING: &str = "Finishing the update";
+    pub const NOT_RESTARTED: &str = "qrouton didn’t restart";
+    pub const UNSURE: &str = "The restart may not have finished";
+    pub const UNSURE_DETAIL: &str = "It ended without a result, so agents may have been stopped.";
+    pub const UNCONFIRMED: &str = "The restart finished, but some sessions may not have reopened.";
+    pub const WORKING: &str = "Working";
+    pub const NEEDS_YOU: &str = "Needs you";
+    pub const NOT_WORKING: &str = "Not working";
+    pub const NO_AGENT: &str = "No agent";
+
+    fn version(installed: &str) -> &str {
+        if installed.is_empty() {
+            "A new version"
+        } else {
+            spoken(installed)
+        }
+    }
+    fn still(running: &str) -> &str {
+        if running.is_empty() {
+            "an older one"
+        } else {
+            spoken(running)
+        }
+    }
+    pub fn installed(version_: &str) -> String {
+        format!("{} is installed", version(version_))
+    }
+    /// The key's name where there is no room for the line above it.
+    pub fn key(installed_: &str) -> String {
+        format!("{}. {KEY}", installed(installed_))
+    }
+    pub fn versions(installed_: &str, running: &str) -> String {
+        format!(
+            "{}, but qrouton is still running {}.",
+            installed(installed_),
+            still(running)
+        )
+    }
+    pub fn didnt_start(installed: &str) -> String {
+        format!("{} didn’t start", version(installed))
+    }
+    pub fn nothing_stopped(running: &str) -> String {
+        format!(
+            "qrouton is still running {}, and nothing was stopped.",
+            still(running)
+        )
+    }
+    pub fn starting(installed: &str) -> String {
+        let version = if installed.is_empty() {
+            "the new version"
+        } else {
+            spoken(installed)
+        };
+        format!("Starting {version}. Your sessions reopen by themselves.")
+    }
+    pub fn not_reopened(session: &str, reason: &str) -> String {
+        if reason.is_empty() {
+            format!("“{session}” did not reopen")
+        } else {
+            format!("“{session}” did not reopen: {reason}")
+        }
+    }
+    pub fn no_window(reason: &str) -> String {
+        format!("qrouton restarted, but the new window didn’t open. {reason}")
+    }
+
+    fn counted(n: i32, one: &str) -> String {
+        format!("{n} {one}{}", if n == 1 { "" } else { "s" })
+    }
+    pub fn agents(n: i32) -> String {
+        counted(n, "agent")
+    }
+    /// First in a list the number is a digit, and after that one shell is “a shell”.
+    pub fn shells(n: i32, first: bool) -> String {
+        if n == 1 && !first {
+            "a shell".into()
+        } else {
+            counted(n, "shell")
+        }
+    }
+
+    /// What happens to the agents, split where its emphasis ends.
+    pub fn agents_stop(agents: i32, sessions: i32, working: i32) -> Option<(String, String)> {
+        if agents == 0 {
+            return None;
+        }
+        let left = if sessions == 1 { "it" } else { "they" };
+        let mut rest = if agents == sessions {
+            format!(", and will reopen where {left} left off.")
+        } else {
+            let whose = if sessions == 1 {
+                "session".to_owned()
+            } else {
+                format!("{sessions} sessions")
+            };
+            format!(". Their {whose} will reopen where {left} left off.")
+        };
+        rest.push_str(&match (agents, working) {
+            (_, 0) => String::new(),
+            (1, _) => {
+                " It will wait for you to continue. What it is doing right now is cut off.".into()
+            }
+            (_, 1) => " The one that was working will wait for you to continue. What it is doing right now is cut off.".into(),
+            (_, n) => format!(" Those that were working will wait for you to continue. What {n} of them are doing right now is cut off."),
+        });
+        Some((format!("{} will be stopped", self::agents(agents)), rest))
+    }
+
+    /// What happens to the tabs, split where its emphasis ends.
+    pub fn tabs_close(shells: i32, commands: i32) -> Option<(String, &'static str)> {
+        let what = match (shells, commands) {
+            (0, 0) => return None,
+            (n, 0) => counted(n, "shell"),
+            (0, n) => counted(n, "command"),
+            (a, b) => format!("{} shells and commands", a + b),
+        };
+        Some((format!("{what} will close"), ", and won’t come back."))
+    }
+
+    // Catches a wrong singular, helpers counted as sessions, a promise that an agent
+    // goes on working, and a line that counts nothing.
+    #[test]
+    fn the_consequences_count_only_what_is_there() {
+        let said = |line: Option<(String, String)>| line.map(|(bold, rest)| bold + &rest);
+        for ((agents, sessions, working), want) in [
+            (
+                (12, 12, 0),
+                "12 agents will be stopped, and will reopen where they left off.",
+            ),
+            (
+                (1, 1, 0),
+                "1 agent will be stopped, and will reopen where it left off.",
+            ),
+            (
+                (12, 9, 0),
+                "12 agents will be stopped. Their 9 sessions will reopen where they left off.",
+            ),
+            (
+                (3, 1, 0),
+                "3 agents will be stopped. Their session will reopen where it left off.",
+            ),
+            (
+                (12, 9, 8),
+                "12 agents will be stopped. Their 9 sessions will reopen where they left off. Those that were working will wait for you to continue. What 8 of them are doing right now is cut off.",
+            ),
+            (
+                (4, 4, 1),
+                "4 agents will be stopped, and will reopen where they left off. The one that was working will wait for you to continue. What it is doing right now is cut off.",
+            ),
+            (
+                (1, 1, 1),
+                "1 agent will be stopped, and will reopen where it left off. It will wait for you to continue. What it is doing right now is cut off.",
+            ),
+        ] {
+            assert_eq!(
+                said(agents_stop(agents, sessions, working)).as_deref(),
+                Some(want)
+            );
+        }
+        assert_eq!(agents_stop(0, 0, 0), None);
+        for ((shells, commands), want) in [
+            (
+                (3, 2),
+                "5 shells and commands will close, and won’t come back.",
+            ),
+            (
+                (1, 1),
+                "2 shells and commands will close, and won’t come back.",
+            ),
+            ((1, 0), "1 shell will close, and won’t come back."),
+            ((2, 0), "2 shells will close, and won’t come back."),
+            ((0, 1), "1 command will close, and won’t come back."),
+            ((0, 4), "4 commands will close, and won’t come back."),
+        ] {
+            let line = tabs_close(shells, commands).map(|(bold, rest)| bold + rest);
+            assert_eq!(line.as_deref(), Some(want));
+        }
+        assert_eq!(tabs_close(0, 0), None);
+    }
+}
 pub(crate) mod machines {
     pub const NAME: &str = "Machines";
     pub const INTRO: &str = "Work with the sessions on another computer, over ssh. Connecting swaps this window for one that shows that machine.";
@@ -398,14 +591,13 @@ pub(crate) mod machines {
         "The two can’t talk to each other. Upgrade the one with the lower number.";
     pub const UPGRADE_OLDER: &str = "The two can’t talk to each other. Upgrade the older one.";
     pub const NO_WINDOW: &str = "Couldn’t open a window on this computer";
-    pub const FINISH_SESSION: &str = "Finish or close New session before you change machine.";
+    pub const FINISH_SESSION: &str = "Finish or close New session first.";
     pub const ALREADY_OPENING: &str = "Another window is already opening.";
-    pub const STOPPED_ASKING: &str =
-        "The change of machine stopped while Settings had a question. Connect again.";
-    pub const ANSWER_FIRST: &str = "Answer the question in this window before you change machine.";
+    pub const STOPPED_ASKING: &str = "That stopped while Settings had a question. Try again.";
+    pub const ANSWER_FIRST: &str = "Answer the question in this window first.";
     pub const DISCARD_SESSION: &str = "Discard the unfinished new session?";
     pub const DISCARD_SESSION_DETAIL: &str = "It can’t be finished until the connection is back.";
-    pub const SAVING: &str = "Settings is still saving. Connect again when it has finished.";
+    pub const SAVING: &str = "Settings is still saving. Try again when it has finished.";
     pub fn connect_to(name: &str) -> String {
         format!("Connect to {name}")
     }

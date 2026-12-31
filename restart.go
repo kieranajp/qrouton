@@ -30,6 +30,8 @@ const (
 // a field may be added but never renamed.
 type restartReport struct {
 	workbench.RestartAnswer
+	// Program is the qrouton that the daemon now runs from, which may not be this one.
+	Program string `json:"program,omitempty"`
 	// Unopened names each session that did not reopen, with why.
 	Unopened []string `json:"unopened,omitempty"`
 	// Unconfirmed says that the new daemon never said whether they all did.
@@ -44,7 +46,7 @@ func possessRestart(c *cli.Context) error {
 	var next, log string
 	err := workbench.WithLaunchLockContext(c.Context, func() (err error) {
 		report.RestartAnswer, err = askRestart(c.Context, c.Bool(forceFlag))
-		if report.Result == workbench.RestartDone {
+		if report.Result == workbench.RestartDone || report.Result == workbench.RestartNothing {
 			next = discoverProcess().Socket
 			log = daemonLog(next)
 		}
@@ -53,11 +55,11 @@ func possessRestart(c *cli.Context) error {
 	if err != nil {
 		return err
 	}
-	if report.Result == workbench.RestartDone {
-		// Without the lock, which a window looking for the new daemon needs.
-		var known bool
-		report.Unopened, known = awaitReopened(c.Context, next)
-		report.Unconfirmed = !known
+	if next != "" {
+		// Without the lock, which a window looking for the new daemon needs. A restart
+		// that another one overtook has the same sessions to wait for.
+		status, known := awaitReopened(c.Context, next)
+		report.Program, report.Unopened, report.Unconfirmed = status.Program, status.Unopened, !known
 	}
 	if c.Bool(jsonFlag) {
 		err = json.NewEncoder(c.App.Writer).Encode(report)
@@ -105,22 +107,24 @@ func askRestart(ctx context.Context, force bool) (answer workbench.RestartAnswer
 	return answer, err
 }
 
-// awaitReopened answers which sessions the daemon at socket could not reopen, once
-// it has tried them all. It is not known if that daemon goes first.
-func awaitReopened(ctx context.Context, socket string) (unopened []string, known bool) {
+// awaitReopened answers what the daemon at socket last said, once it has tried to
+// reopen every session. It is not known whether they all did if that daemon goes first.
+func awaitReopened(ctx context.Context, socket string) (last workbench.StatusAnswer, known bool) {
 	ctx, cancel := context.WithTimeout(ctx, reopenWait)
 	defer cancel()
 	for workbench.Answered(socket) {
-		if status, err := workbench.Status(ctx, socket); err == nil && !status.Reopening {
-			return status.Unopened, true
+		if status, err := workbench.Status(ctx, socket); err == nil {
+			if last = status; !last.Reopening {
+				return last, true
+			}
 		}
 		select {
 		case <-ctx.Done():
-			return nil, false
+			return last, false
 		case <-time.After(closingInterval):
 		}
 	}
-	return nil, false
+	return last, false
 }
 
 // restart gives way to the installed build. Nothing stops until that build's
@@ -172,7 +176,8 @@ func (d *daemon) restart(req workbench.RestartRequest) (workbench.RestartAnswer,
 // succeedWithWork leaves the successor a list of the sessions to reopen, and takes
 // it back if none comes up.
 func (d *daemon) succeedWithWork(bin string, offer func() (string, string)) error {
-	list := workbench.ReopenList{Socket: d.ports.spec.Socket, Root: d.sessionsRoot(), Written: time.Now(), Sessions: d.core.Sessions.Live()}
+	list := workbench.ReopenList{Socket: d.ports.spec.Socket, Root: d.sessionsRoot(), Written: time.Now(),
+		Sessions: d.core.Sessions.Live(), Rail: d.core.Sessions.Rail()}
 	if err := workbench.SaveReopen(list); err != nil {
 		return err
 	}
@@ -209,6 +214,7 @@ func (d *daemon) reopen() error {
 	}
 	// The list goes before they start, so this is the only record of a crash's victims.
 	log.Printf(reopeningLogFormat, strings.Join(list.Sessions, ", "))
+	d.core.Sessions.SetRail(list.Rail)
 	return d.core.Reopen(list.Sessions, func(ctx context.Context) error { return takeOver(ctx, list.Socket) })
 }
 

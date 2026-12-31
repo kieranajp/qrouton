@@ -69,7 +69,7 @@ fn has_display(var: impl Fn(&str) -> Option<OsString>) -> bool {
 
 fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    let (path, mode, ready, notice, host) = match args.as_slice() {
+    let (path, mode, ready, notice, host, session) = match args.as_slice() {
         [flag] if flag == "--font-licenses" => {
             println!(
                 "{}\n{}\n{}\n{}\n{}",
@@ -88,14 +88,35 @@ fn main() -> ExitCode {
             );
             return ExitCode::SUCCESS;
         }
-        [fixture, socket] if fixture == "--fixture" => (socket, Mode::Fixture, None, None, None),
+        [fixture, socket] if fixture == "--fixture" => {
+            (socket, Mode::Fixture, None, None, None, None)
+        }
         [socket, name, flag, notice] if flag == "--start" => {
-            (socket, Mode::Normal, Some(name), said(notice), None)
+            (socket, Mode::Normal, Some(name), said(notice), None, None)
         }
         [socket, name, flag, notice, remote, host]
             if flag == "--start" && remote == "--host" && said(host).is_some() =>
         {
-            (socket, Mode::Normal, Some(name), said(notice), said(host))
+            (
+                socket,
+                Mode::Normal,
+                Some(name),
+                said(notice),
+                said(host),
+                None,
+            )
+        }
+        [socket, name, flag, notice, on, session]
+            if flag == "--start" && on == "--session" && said(session).is_some() =>
+        {
+            (
+                socket,
+                Mode::Normal,
+                Some(name),
+                said(notice),
+                None,
+                said(session),
+            )
         }
         _ => {
             let _ = writeln!(io::stderr(), "{}", strings::USAGE);
@@ -126,7 +147,7 @@ fn main() -> ExitCode {
             let _ = writeln!(io::stderr(), "{}", strings::BAD_LAUNCHER);
             return ExitCode::FAILURE;
         };
-        endpoint
+        endpoint.opening_on(session)
     } else {
         socket.into()
     };

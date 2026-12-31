@@ -422,8 +422,8 @@ impl Workbench {
                 rail.label(index, *slug == chrome.slug, opening(slug))
             }))
             .children(
-                self.update_control(wide, cx)
-                    .map(|key| column().px(units(pad)).pb(units(8.)).flex_none().child(key)),
+                self.upgrade_key(wide, cx)
+                    .map(|key| column().px(units(pad)).flex_none().child(key)),
             )
             .child(column().px(units(pad)).flex_none().child(self.bind(
                 Control::icon(

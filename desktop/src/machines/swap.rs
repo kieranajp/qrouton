@@ -1,4 +1,4 @@
-use super::{Attempt, News, Order, Step, Swap, headline};
+use super::{Attempt, News, Order, Restart, Step, Swap, headline};
 use crate::{machine::Machine, strings, tabs::Decision, window::Workbench};
 use gpui::{Context, Window};
 
@@ -60,13 +60,31 @@ impl Swapping {
         }
     }
 
-    /// One that Settings does not show.
+    /// A swap to another machine that Settings does not show.
     pub fn unseen(&self) -> Option<&Attempt> {
-        self.news.attempt.as_ref().filter(|a| !a.swap.picked)
+        let attempt = self.news.attempt.as_ref();
+        attempt.filter(|a| !a.swap.picked && a.swap.restart.is_none())
+    }
+
+    /// Whether the daemon is on its way out for an update, or the new window on its way in.
+    fn restarting(&self) -> bool {
+        let pending = self.pending.as_ref();
+        pending.is_some_and(|p| p.sent && p.swap.restart.is_some())
     }
 }
 
 impl Workbench {
+    /// Whether the card for a restart covers this window.
+    pub(crate) fn restarting(&self) -> bool {
+        self.swapping.restarting()
+    }
+
+    /// Whether the swap with this number restarts the daemon.
+    pub(crate) fn swap_restarts(&self, id: u64) -> bool {
+        let pending = self.swapping.pending.as_ref();
+        pending.is_some_and(|p| p.swap.id == id && p.swap.restart.is_some())
+    }
+
     /// Follows the attempt, and carries it on when it needs this window's leave.
     pub(crate) fn watch_machines(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut news = self.commands.machines.news.clone();
@@ -120,6 +138,10 @@ impl Workbench {
                     self.commands.machines.order(Order::Cancel(id));
                 }
             }
+            Step::Halted(halt) => {
+                self.finish(id, cx);
+                self.halted(id, halt, window, cx);
+            }
             _ => (),
         }
     }
@@ -129,6 +151,17 @@ impl Workbench {
         &mut self,
         machine: Machine,
         picked: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.change_window(machine, picked, None, window, cx);
+    }
+
+    pub(crate) fn change_window(
+        &mut self,
+        machine: Machine,
+        picked: bool,
+        restart: Option<Restart>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -147,6 +180,7 @@ impl Workbench {
                 id,
                 machine,
                 picked,
+                restart,
             },
             sent: false,
             opening: false,
@@ -303,6 +337,10 @@ impl Workbench {
 
     /// Whether there are answers nobody has saved or agreed to lose.
     pub(crate) fn unsaved_answers(&self) -> bool {
+        if self.restarting() {
+            // The user was asked before it began, and the card has let nothing in since.
+            return false;
+        }
         let pending = self.swapping.pending.as_ref();
         self.answers.iter().any(|(key, answers)| {
             let agreed = pending.and_then(|p| p.forgone.get(key));

@@ -1241,6 +1241,21 @@ func without(history []*SessionState, state *SessionState) []*SessionState {
 	return kept
 }
 
+// Rail is the order that the user keeps the sessions in, for the next daemon.
+func (s *Sessions) Rail() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.rail)
+}
+
+// SetRail takes up the order that the daemon before this one kept.
+func (s *Sessions) SetRail(slugs []string) {
+	s.mu.Lock()
+	s.rail = slices.Clone(slugs)
+	s.mu.Unlock()
+	s.Touch()
+}
+
 // railOrder preserves user moves and prepends newly discovered sessions.
 func (s *Sessions) railOrder(rows []status.SessionRow) []status.SessionRow {
 	found := make(map[string]status.SessionRow, len(rows))

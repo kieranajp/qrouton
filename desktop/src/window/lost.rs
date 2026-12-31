@@ -166,7 +166,7 @@ impl Workbench {
             card = card.child(title(NEEDS_ANSWER.into())).child(
                 machines::question(&host, question, prompt, self.bind_lost(cx)).mt(units(12.)),
             );
-            return Some(self.over_everything(card, cx));
+            return Some(self.over_everything(card, Layer::Lost, cx));
         }
         let mut again = TRY_NOW;
         match news.map(|news| news.status) {
@@ -182,7 +182,7 @@ impl Workbench {
                         .child(machines::busy())
                         .child(cancel),
                 );
-                return Some(self.over_everything(card, cx));
+                return Some(self.over_everything(card, Layer::Lost, cx));
             }
             Some(Status::Down(down)) if !down.again => {
                 again = strings::TRY_AGAIN;
@@ -237,7 +237,7 @@ impl Workbench {
                     Intent::StopSwap,
                     cx,
                 ));
-                return Some(self.over_everything(card.child(keys), cx));
+                return Some(self.over_everything(card.child(keys), Layer::Lost, cx));
             }
             Some(attempt) => {
                 if let Step::Failed(down) = &attempt.step {
@@ -276,7 +276,7 @@ impl Workbench {
                 Button::Lifted,
                 Intent::Lost(Press::Again),
             ));
-        Some(self.over_everything(card.child(keys), cx))
+        Some(self.over_everything(card.child(keys), Layer::Lost, cx))
     }
 
     fn lost_words(
@@ -299,7 +299,12 @@ impl Workbench {
     }
 
     /// Covers the window, except for the keys that close and move it.
-    fn over_everything(&self, card: gpui::Stateful<Div>, cx: &mut Context<Self>) -> Div {
+    pub(crate) fn over_everything(
+        &self,
+        card: gpui::Stateful<Div>,
+        layer: Layer,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let frame = crate::frame::header(
             row()
                 .absolute()
@@ -308,9 +313,9 @@ impl Workbench {
                 .right_0()
                 .h(units(HEADER))
                 .px_3()
-                .children(self.frame_buttons(Layer::Lost, true, cx))
+                .children(self.frame_buttons(layer, true, cx))
                 .child(div().flex_1())
-                .children(self.frame_buttons(Layer::Lost, false, cx)),
+                .children(self.frame_buttons(layer, false, cx)),
         )
         // The keys under the card have the same names, and would share each other's state.
         .id("lost-frame");

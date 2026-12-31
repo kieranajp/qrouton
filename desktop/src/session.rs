@@ -928,6 +928,16 @@ impl Session {
         Ok(())
     }
 
+    /// Enters the session a new window was opened on. One that has gone, or that will not
+    /// open, leaves the dashboard.
+    async fn begin(&mut self, conn: &mut Connection, slug: String) -> Result<(), Status> {
+        let notice = self.view.notice.take();
+        let entered = self.enter(conn, slug).await;
+        self.view.notice = notice;
+        self.view.choice = None;
+        entered
+    }
+
     fn invalidate_rpc(&mut self) {
         if let Some(rpc) = self.view.rpc.take() {
             rpc.live.expire();
@@ -991,6 +1001,7 @@ async fn run(
     views: watch::Sender<Arc<View>>,
 ) {
     session.view.notice = endpoint.notice.take();
+    let mut first = endpoint.session.take();
     let mut retries = 0;
     let mut connected_since = None;
     const BACKOFF: [u64; 3] = [300, 900, 2400];
@@ -1074,7 +1085,11 @@ async fn run(
                     Ok(conn)=>{
                         if session.view.chrome.slug.is_empty() {resume=None;}
                         let conn=connection.insert(conn);
-                        bounded(session.terminals.sync(conn,&mut session.view,Sync::Reconnect,resume.as_deref())).await
+                        let synced=bounded(session.terminals.sync(conn,&mut session.view,Sync::Reconnect,resume.as_deref())).await;
+                        match first.take() {
+                            Some(slug) if synced.is_ok()=>bounded(session.begin(conn,slug)).await,
+                            _=>synced,
+                        }
                     }
                     Err(err)=>Err(err),
                 }

@@ -608,3 +608,31 @@ func TestInterruptingALocalGPUILaunchEndsItsWindow(t *testing.T) {
 		t.Error("the daemon went with the window")
 	}
 }
+
+// Catches a restart whose new window opens elsewhere or without its notice, and a
+// flag that is quietly ignored.
+func TestGPUIOpensOnTheSessionAndNoticeItIsGiven(t *testing.T) {
+	in := newInstall(t)
+	bin := in.gpuiLauncher(t)
+	stub := in.companion(t, `printf '%s\n' "$@" > "$0.args"; printf 1 > "$ready"`)
+	for _, args := range [][]string{{"--session", "octopus"}, {"--notice", "late"}, {"--desktop", "wails", "--session", "octopus"}} {
+		if out, err := exec.CommandContext(t.Context(), bin, args...).CombinedOutput(); err == nil || !strings.Contains(string(out), errGPUISession.Error()) {
+			t.Fatalf("%v = %q, %v", args, out, err)
+		}
+	}
+	if d := workbench.Discover(); d.Socket != "" {
+		t.Fatal("a daemon started here")
+	}
+	for _, tc := range []struct{ args, want []string }{
+		{[]string{"--session=octopus", "--notice=Couldn’t reopen squid."}, []string{"--start", "Couldn’t reopen squid.", "--session", "octopus"}},
+		{nil, []string{"--start", ""}},
+	} {
+		if out, err := exec.CommandContext(t.Context(), bin, append([]string{"--desktop", "gpui"}, tc.args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s (%v)", tc.args, out, err)
+		}
+		said, err := os.ReadFile(stub + ".args")
+		if got := strings.Split(strings.TrimSuffix(string(said), "\n"), "\n"); err != nil || len(got) < 2 || !slices.Equal(got[2:], tc.want) {
+			t.Fatalf("%v gave the window %q, %v", tc.args, got, err)
+		}
+	}
+}

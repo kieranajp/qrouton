@@ -109,12 +109,16 @@ type daemon struct {
 	// restoreEvery is restoreInterval outside tests.
 	restoreEvery time.Duration
 	installed    *installWatch
+	// program is the file this daemon runs from, with no symlink in its path.
+	program string
 }
 
 func newDaemon(p workbenchPorts) *daemon {
 	d := &daemon{ports: p, build: api.Build(version), replaced: make(chan struct{}), stopped: make(chan struct{}), restoreEvery: restoreInterval,
 		abandon: func() {}}
 	d.installed = watchInstall(p.bin, d.build)
+	// Read now, since an update may later put another program at that path.
+	d.program, _ = filepath.EvalSymlinks(p.bin)
 	d.interactive.Store(p.spec.Interactive)
 	d.retire = sync.OnceFunc(func() { close(d.replaced) })
 	d.stop = sync.OnceFunc(func() { close(d.stopped) })
@@ -292,7 +296,7 @@ func (d *daemon) wasStopped() bool {
 func (d *daemon) status() workbench.StatusAnswer {
 	update := d.core.Updates.State()
 	reopening, unopened := d.core.Reopened()
-	return workbench.StatusAnswer{Build: d.build, Windows: d.remote.Windows(), Working: d.core.Working(),
+	return workbench.StatusAnswer{Build: d.build, Program: d.program, Windows: d.remote.Windows(), Working: d.core.Working(),
 		Installed: update.Installed, Problem: update.Problem, Reopening: reopening, Unopened: unopened}
 }
 

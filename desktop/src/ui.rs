@@ -15,7 +15,7 @@ use gpui::{
 pub(crate) use session::RowState;
 pub(crate) use session::{COLOURS, SYMBOLS, glyph, ink};
 pub use session::{OptionRow, SessionContent};
-pub(crate) use session::{SelectionEdges, age, crumb_cells};
+pub(crate) use session::{SelectionEdges, age, crumb_cells, small_crumb};
 use std::{cell::RefCell, rc::Rc};
 
 pub const FEEDBACK_DURATION: std::time::Duration = std::time::Duration::from_millis(1400);
@@ -544,6 +544,7 @@ impl Key {
         let pad = match (self.square, self.strength, self.size) {
             (true, _, _) => 0.,
             (_, Button::Primary, _) => 16.,
+            (_, Button::Strong, KeySize::Form) => 18.,
             (_, _, KeySize::Small) => 9.,
             _ => 11.,
         };
@@ -1419,6 +1420,20 @@ impl Control {
             .content(|el| el.when(!wide, |el| el.tip(tooltip)))
             .key(Button::Neutral, face, false)
     }
+    pub(crate) fn restart(name: String, wide: bool) -> Self {
+        let glyph = icon(Icon::Restart, if wide { ON_KEY } else { STANDARD.label });
+        let face = row().justify_center();
+        let face = if wide {
+            face.child(glyph.size(units(15.))).child(name.clone())
+        } else {
+            face.child(glyph)
+        };
+        let tooltip = name.clone();
+        Self::new("restart", name, Role::Button)
+            .content(|el| el.when(!wide, |el| el.tip(tooltip)))
+            .key(Button::Neutral, face, false)
+            .size(KeySize::Large)
+    }
     pub fn title(id: impl Into<ElementId>, name: &'static str, title: gpui::SharedString) -> Self {
         Self::new(id, name, Role::Button).content(|el| {
             el.flex_shrink(1.)
@@ -2000,6 +2015,11 @@ impl Action {
         if let Some((_, heading)) = &mut self.scroll {
             *heading = height;
         }
+        self
+    }
+    /// For a control in a menu that is not in the part that scrolls.
+    pub(crate) fn unscrolled(mut self) -> Self {
+        self.scroll = None;
         self
     }
     pub(crate) fn reveal(mut self, handle: &ScrollHandle) -> Self {

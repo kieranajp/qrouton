@@ -62,6 +62,8 @@ type WorkbenchSpec struct {
 	Interactive bool `json:"interactive,omitempty"`
 	// Notices are shown in the window when no terminal can print them.
 	Notices []string `json:"notices,omitempty"`
+	// Session is the one a window opens on. Empty, or not found, is the dashboard.
+	Session string `json:"session,omitempty"`
 }
 
 func (s WorkbenchSpec) Marshal() string {
