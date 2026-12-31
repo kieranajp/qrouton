@@ -173,7 +173,8 @@ func (d *daemon) restart(req workbench.RestartRequest) (workbench.RestartAnswer,
 // succeedWithWork leaves the successor a list of the sessions to reopen, and takes
 // it back if none comes up.
 func (d *daemon) succeedWithWork(bin string, offer func() (string, string)) error {
-	list := workbench.ReopenList{Socket: d.ports.spec.Socket, Root: d.sessionsRoot(), Written: time.Now(), Sessions: d.core.Sessions.Live()}
+	list := workbench.ReopenList{Socket: d.ports.spec.Socket, Root: d.sessionsRoot(), Written: time.Now(),
+		Sessions: d.core.Sessions.Live(), Rail: d.core.Sessions.Rail()}
 	if err := workbench.SaveReopen(list); err != nil {
 		return err
 	}
@@ -210,6 +211,7 @@ func (d *daemon) reopen() error {
 	}
 	// The list goes before they start, so this is the only record of a crash's victims.
 	log.Printf(reopeningLogFormat, strings.Join(list.Sessions, ", "))
+	d.core.Sessions.SetRail(list.Rail)
 	return d.core.Reopen(list.Sessions, func(ctx context.Context) error { return takeOver(ctx, list.Socket) })
 }
 

@@ -7,16 +7,19 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	v1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/config"
 	"github.com/kieranajp/qrouton/internal/launch"
 	"github.com/kieranajp/qrouton/internal/session"
 	"github.com/kieranajp/qrouton/internal/workbench"
+	"google.golang.org/grpc"
 )
 
 // upgrade is a host whose daemon runs 1.0.0 from a program that a test can
@@ -158,6 +161,24 @@ func TestRestartMovesABusyDaemonAndReopensItsSessions(t *testing.T) {
 		t.Fatalf("a refused restart left %s, %v, agent gone %v", found, ok, gone(before[1].pid))
 	}
 
+	conn := up.window(t, old)
+	rail := func(conn grpc.ClientConnInterface) (slugs []string) {
+		t.Helper()
+		snap, err := v1.NewEventServiceClient(conn).Snapshot(t.Context(), &v1.EventServiceSnapshotRequest{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range snap.GetChrome().GetSessions() {
+			slugs = append(slugs, row.GetSlug())
+		}
+		return slugs
+	}
+	eventually(t, "both sessions in the rail", func() bool { return len(rail(conn)) == 2 })
+	kept := rail(conn)
+	slices.Reverse(kept)
+	if _, err := v1.NewSessionServiceClient(conn).Reorder(t.Context(), &v1.SessionServiceReorderRequest{Slug: kept[0], TargetSlug: kept[1]}); err != nil {
+		t.Fatal(err)
+	}
 	report, out, err := up.restart(t, "--"+forceFlag)
 	if err != nil || report.Result != workbench.RestartDone || report.Build != "2.0.0" {
 		t.Fatalf("a forced restart = %+v, %v", report, err)
@@ -170,6 +191,8 @@ func TestRestartMovesABusyDaemonAndReopensItsSessions(t *testing.T) {
 		t.Fatalf("after the restart %s, %v is published and the old daemon answers %v", next, ok, workbench.Answered(old))
 	}
 	eventually(t, "the agents to come back", func() bool { return len(up.ran(t)) == 5 })
+	conn = up.window(t, next)
+	eventually(t, "the sessions in the order they were dragged to", func() bool { return slices.Equal(rail(conn), kept) })
 	for _, run := range up.ran(t)[3:] {
 		if run.slug == "broken" || !strings.Contains(run.argv, "resume") || run.secret != secret {
 			t.Fatalf("%s came back with %q", run.slug, run.argv)
