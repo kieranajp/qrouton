@@ -42,6 +42,8 @@ A few values on the boards differ from the design. Build these versions.
 | Near-duplicate greys | `#eaedfd` and `#edf0fe`; `#3a4460` and `#3c4663`; `#1d2030` and `#1e2131` | The token in the colour chapter |
 | Example root folder in Settings | `~/work` | `~/qrouton` |
 | Focus ring | Butter in some base styles, overridden to blue | Blue, always |
+| Refresh on the Dashboard | An arrow leaving a box | The Refresh icon, because it turns while a check runs |
+| A draft whose to-do is gone | “The agent rewrote this item” | “The agent changed or removed an item while you were editing it”, because the app can’t tell which |
 
 
 ---
@@ -60,7 +62,7 @@ Think of a good mechanical keyboard: solid, a bit playful, obviously made by som
 
 ### Tactile, everywhere
 
-Every control is an object with a top face and an edge. This is the most recognisable thing about qrouton and the easiest to lose, because each exception looks harmless. “Connect Linear” and “Connect GitHub” are keys, even though links would take less room, because a link reads as a different app. A text link is allowed only inside a sentence the agent wrote, pointing at another document.
+Every control is an object with a top face and an edge. This is the most recognisable thing about qrouton and the easiest to lose, because each exception looks harmless. “Connect Linear” and “Connect GitHub” are keys, even though links would take less room, because a link reads as a different app. A text link is allowed inside a sentence the agent wrote, pointing at another document. The one other text link is the Ollama download address in Settings. It is the second way to install it, and a key there would compete with **Copy** and **Check again**.
 
 ### Quiet until it matters
 
