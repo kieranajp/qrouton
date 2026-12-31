@@ -180,9 +180,14 @@ const (
 // gitErrorPrefix is who is speaking, which the reader does not need.
 var gitErrorPrefix = regexp.MustCompile(`^(?:(?:fatal|error|ERROR|ssh|git@[^:\s]+):\s*)+`)
 
-// addressSecrets finds the login and the query in an address. A raw slash in a password
-// must not end the match early, so the login runs to the last @.
-var addressSecrets = regexp.MustCompile(`(\w+://)(?:\S*@)?([^\s?'\]]*)(?:\?[^\s'\]]*)?`)
+// addressPattern takes everything up to a space, as a password may hold any other character.
+var addressPattern = regexp.MustCompile(`\w+://\S+`)
+
+const (
+	// addressTrail is what git may write straight after an address.
+	addressTrail  = `'":,;)].`
+	addressHidden = "[hidden]"
+)
 
 // gitChatter starts lines that never say what went wrong.
 var gitChatter = []string{

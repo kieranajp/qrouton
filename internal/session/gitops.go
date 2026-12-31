@@ -1,6 +1,7 @@
 package session
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -56,7 +57,18 @@ func gitFailed(ctx context.Context, args []string, err error, output []byte) err
 // withoutSecrets drops the login and the query from every address in text, since either
 // can hold a token.
 func withoutSecrets(text string) string {
-	return addressSecrets.ReplaceAllString(text, "$1$2")
+	return addressPattern.ReplaceAllStringFunc(text, func(address string) string {
+		bare := strings.TrimRight(address, addressTrail)
+		scheme, rest, _ := strings.Cut(bare, "://")
+		if i := strings.IndexAny(rest, "?#"); i >= 0 {
+			// An @ after this may end a password or sit in a query, so nothing is safe to show.
+			if strings.Contains(rest[i:], "@") {
+				return scheme + "://" + addressHidden + address[len(bare):]
+			}
+			rest = rest[:i]
+		}
+		return scheme + "://" + rest[strings.LastIndex(rest, "@")+1:] + address[len(bare):]
+	})
 }
 
 // mirrorFailed shortens a failed clone or fetch to one line and keeps git's own error inside.
@@ -187,6 +199,7 @@ func (w *stallWatch) Write(p []byte) (int, error) {
 type progressScanner struct {
 	onProgress  func(phase string, percent int)
 	tailText    []byte
+	cut         bool
 	lastPhase   string
 	lastPercent int
 	lastEmit    time.Time
@@ -196,6 +209,7 @@ func (s *progressScanner) Write(p []byte) (int, error) {
 	chunk := string(p)
 	s.tailText = append(s.tailText, p...)
 	if extra := len(s.tailText) - progressTailLimit; extra > 0 {
+		s.cut = true
 		s.tailText = slices.Delete(s.tailText, 0, extra)
 	}
 	if s.onProgress == nil {
@@ -214,7 +228,18 @@ func (s *progressScanner) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func (s *progressScanner) tail() string { return strings.TrimSpace(string(s.tailText)) }
+// tail starts at a whole line. A cut one could begin inside an address, where
+// withoutSecrets would no longer recognise the password.
+func (s *progressScanner) tail() string {
+	text := s.tailText
+	if s.cut {
+		text = text[bytes.IndexAny(text, "\r\n")+1:]
+		if len(text) == len(s.tailText) {
+			return ""
+		}
+	}
+	return strings.TrimSpace(string(text))
+}
 
 // lastProgress reports the most recent phase and percentage in a chunk of git's
 // stderr; a chunk may carry several updates and only the newest is worth drawing.

@@ -395,6 +395,9 @@ func TestAFailedCloneNeverShowsASecretInItsAddress(t *testing.T) {
 		"https://user:SEC/SECRET@example.invalid/org/svc.git",
 		"https://SECRET@example.invalid/org/svc.git",
 		"https://example.invalid/org/svc.git?token=SECRET",
+		"https://example.invalid/org/svc.git?contact=me@example.invalid&token=SECRET",
+		"https://user:SEC?SECRET@example.invalid/org/svc.git",
+		"https://user:SEC#SECRET@example.invalid/org/svc.git",
 	} {
 		t.Setenv("FAKE_GIT_SAYS", "fatal: unable to access '"+address+"/': refused\n")
 		fakeGit(t, "printf %s \"$FAKE_GIT_SAYS\" >&2; exit 128\n")
@@ -403,14 +406,38 @@ func TestAFailedCloneNeverShowsASecretInItsAddress(t *testing.T) {
 			t.Fatal("the clone passed")
 		}
 		detail := GitDetail(err)
-		if strings.Contains(detail, "SECRET") || strings.Contains(err.Error(), "SECRET") {
+		if strings.Contains(detail, "SEC") || strings.Contains(err.Error(), "SEC") {
 			t.Errorf("%s leaked: %q, %q", address, err, detail)
 		}
-		if !strings.Contains(detail, "https://example.invalid/org/svc.git") {
+		if !strings.Contains(detail, "https://example.invalid/org/svc.git") && !strings.Contains(detail, addressHidden) {
 			t.Errorf("the log lost the address: %q", detail)
 		}
 	}
 	if got, want := withoutSecrets("git@example.invalid:org/svc.git"), "git@example.invalid:org/svc.git"; got != want {
 		t.Errorf("an SSH address = %q", got)
+	}
+}
+
+// Catches the cap on git's output starting inside a login, where nothing marks it as an address.
+func TestCappedGitOutputNeverStartsInsideAnAddress(t *testing.T) {
+	const reason = "fatal: Authentication failed"
+	secret := strings.Repeat("SECRET", 100)
+	for name, filler := range map[string]int{
+		"the login is cut":        progressTailLimit - len(reason) - len(secret)/2,
+		"one line fills the tail": progressTailLimit * 2,
+	} {
+		t.Setenv("FAKE_GIT_SAYS", "fatal: https://user:"+secret+"@example.invalid/"+strings.Repeat("x", filler)+"\n"+reason+"\n")
+		fakeGit(t, "printf %s \"$FAKE_GIT_SAYS\" >&2; exit 128\n")
+		err := ensureMirror(t.Context(), t.TempDir(), "org", "svc", "https://example.invalid/org/svc.git", "main", nil)
+		if err == nil {
+			t.Fatal("the clone passed")
+		}
+		detail := GitDetail(err)
+		if strings.Contains(detail, "SECRET") || strings.Contains(err.Error(), "SECRET") {
+			t.Errorf("%s: a login leaked: %q, %q", name, err, detail)
+		}
+		if !strings.Contains(detail, reason) {
+			t.Errorf("%s: the log lost git's reason: %q", name, detail)
+		}
 	}
 }
