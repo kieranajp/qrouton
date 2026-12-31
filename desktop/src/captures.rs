@@ -5,7 +5,10 @@ use crate::{
     machine::Machine,
     machines::Halt,
     session::{self, ChoiceResult, Mode, Rpc, State, View},
-    session_menu::{Operation, Request},
+    session_menu::{
+        Operation, Request,
+        clean_up::{Check, Found, Stage},
+    },
     settings::Settings,
     setup::Setup,
     slides, strings,
@@ -1663,40 +1666,96 @@ fn clean_up() {
         view.chrome.sessions[3].name = "Settle ledger rounding".into();
         view
     };
-    let many = || (1..=12).map(|n| format!("ledger-service-{n}")).collect();
-    let ask = |check: Result<Vec<String>, String>| {
+    let ask = |stage: fn(&mut Request), check: Check| {
         move |this: &mut Workbench, _: &mut Window, cx: &mut Context<Workbench>| {
-            this.confirm_action(
-                Decision::Session(Request {
-                    slug: "webhook-retries".into(),
-                    operation: Operation::Clean,
-                    check: Some(check.clone()),
-                }),
-                cx,
-            )
+            let mut request = Request::new("webhook-retries".into(), Operation::Clean);
+            request.check = Some(check.clone());
+            stage(&mut request);
+            this.confirm_action(Decision::Session(request), cx);
         }
     };
-    window(
-        "clean-up",
-        view,
-        ask(Ok(vec!["webhooks".into(), "provider-sdk".into()])),
-    );
-    window("clean-up-many", view, ask(Ok(many())));
-    window("clean-up-failed", view, ask(Err("offline".into())));
-    let wheel = Pointer {
-        x: 720.,
-        y: 460.,
-        pressed: false,
-        carried: None,
-        wheel: -100.,
-        rest: Duration::ZERO,
+    let repo = |name: &str, total, files: &[(&str, &str)]| v1::UncommittedRepository {
+        name: name.into(),
+        total,
+        files: files
+            .iter()
+            .map(|(state, path)| v1::UncommittedFile {
+                path: (*path).into(),
+                state: (*state).into(),
+            })
+            .collect(),
     };
-    draw(
-        "clean-up-scrolled",
-        &SIZES[1..2],
-        Some(wheel),
+    let found = |changes: Vec<v1::UncommittedRepository>, unchecked: &[&str]| {
+        Ok(Found {
+            repositories: changes.iter().map(|repo| repo.name.clone()).collect(),
+            changes,
+            unchecked: unchecked.iter().map(|name| (*name).into()).collect(),
+            state: "sample".into(),
+        })
+    };
+    let few = || {
+        vec![
+            repo(
+                "harbour/ledger",
+                2,
+                &[
+                    ("changed", "settle/round.go"),
+                    ("new", "settle/round_test.go"),
+                ],
+            ),
+            repo(
+                "harbour/payments-api",
+                1,
+                &[("changed", "refunds/amount.go")],
+            ),
+        ]
+    };
+    let many = || {
+        let files = [
+            ("changed", "settle/round.go"),
+            ("deleted", "settle/legacy/half_even.go"),
+            (
+                "new",
+                "settle/testdata/exports/2026/quarter-four/rounding-differences-by-currency.csv",
+            ),
+        ];
+        vec![
+            repo("harbour/ledger", 212, &files),
+            repo("harbour/payments-api", 61, &files),
+            repo("harbour/merchant-web", 24, &files),
+            repo("harbour/infra", 3, &files),
+        ]
+    };
+    let asks: fn(&mut Request) = |_| ();
+    window("clean-up-files", view, ask(asks, found(few(), &[])));
+    window("clean-up-folded", view, ask(asks, found(many(), &[])));
+    window(
+        "clean-up-open",
         view,
-        ask(Ok(many())),
+        ask(
+            |request| request.clean.unfold("harbour/ledger"),
+            found(many(), &[]),
+        ),
+    );
+    window(
+        "clean-up-unchecked",
+        view,
+        ask(asks, found(few(), &["harbour/webhooks"])),
+    );
+    window(
+        "clean-up-failed",
+        view,
+        ask(
+            |request| {
+                request.clean.turn(Stage::Failed {
+                    reason:
+                        "remove harbour/ledger worktree after git cleanup failed: permission denied"
+                            .into(),
+                    unheard: false,
+                })
+            },
+            found(few(), &[]),
+        ),
     );
 }
 

@@ -417,9 +417,9 @@ impl Render for Settings {
                 .child(ui::confirmation(
                     ui::Prompt {
                         title: strings::DISCARD_SETTINGS.into(),
-                        detail: strings::DISCARD_DETAIL,
+                        detail: strings::DISCARD_DETAIL.into(),
                         id: "discard-settings",
-                        action: strings::DISCARD,
+                        action: Some(strings::DISCARD),
                         safe: strings::KEEP_EDITING,
                     },
                     None,

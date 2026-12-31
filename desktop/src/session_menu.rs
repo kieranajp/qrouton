@@ -10,6 +10,10 @@ use crate::{
 use gpui::{Context, Div, Window, div, prelude::*};
 use qrouton_rpc::v1::{self, session_service_client::SessionServiceClient};
 
+pub(crate) mod clean_up;
+
+use clean_up::{Check, Stage};
+
 #[derive(Clone, PartialEq)]
 pub(crate) enum Operation {
     Reload,
@@ -28,32 +32,32 @@ pub(crate) struct Request {
     pub slug: String,
     pub operation: Operation,
     pub check: Option<Check>,
-}
-
-/// The repositories with uncommitted changes, or why nobody knows.
-type Check = Result<Vec<String>, String>;
-
-/// Allows a deletion only where the dialog warned about everything that is there now.
-fn may_delete(shown: Option<&Check>, now: &Check) -> Result<(), String> {
-    match (shown, now) {
-        (Some(Err(_)), Ok(found)) if !found.is_empty() => Err(strings::changes_found(found)),
-        (Some(Err(_)), _) => Ok(()),
-        (Some(Ok(shown)), Ok(found)) if shown == found => Ok(()),
-        (_, Err(message)) => Err(message.clone()),
-        _ => Err(strings::SESSION_CHANGED.into()),
-    }
+    pub clean: clean_up::Progress,
 }
 
 impl Request {
-    pub fn ready(&self) -> bool {
-        self.operation != Operation::Clean || self.check.is_some()
+    pub fn new(slug: String, operation: Operation) -> Self {
+        Self {
+            slug,
+            operation,
+            check: None,
+            clean: Default::default(),
+        }
     }
-    pub fn prompt(&self, name: &str) -> ui::Prompt {
+    pub fn ready(&self) -> bool {
+        self.operation != Operation::Clean
+            || match self.clean.stage {
+                Stage::Asking => self.check.is_some(),
+                Stage::Failed { .. } => true,
+                Stage::Cleaning | Stage::Lost => false,
+            }
+    }
+    /// `name` is missing once the session has left the list.
+    pub fn prompt(&self, name: Option<&str>) -> ui::Prompt {
         let (action, detail) = match self.operation {
-            Operation::Clean => (
-                "Clean up",
-                "Its worktrees and session files will be deleted. Commits, branches and documents stay.",
-            ),
+            Operation::Clean => {
+                return self.clean_prompt(name.unwrap_or(&self.clean.name), name.is_some());
+            }
             Operation::Profile(_) => (
                 "Switch account",
                 "Stops the agent, copies its saved conversation to the chosen account and resumes it there.",
@@ -67,31 +71,13 @@ impl Request {
                 "Stops the agent and its running tabs, then resumes the saved conversation.",
             ),
         };
-        let clean = self.operation == Operation::Clean;
-        let dirty = clean && matches!(&self.check,Some(Ok(repos)) if !repos.is_empty());
         ui::Prompt {
-            title: if clean {
-                format!("Clean up {name}?")
-            } else {
-                format!("{action} · {name}?")
-            },
-            detail,
+            title: format!("{action} · {}?", name.unwrap_or_default()),
+            detail: detail.into(),
             id: "apply-session",
-            action: if dirty {
-                "Clean up and lose them"
-            } else {
-                action
-            },
-            safe: if clean { "Keep it" } else { "Cancel" },
+            action: Some(action),
+            safe: "Cancel",
         }
-    }
-
-    pub fn warning(&self, session: &v1::SessionRow) -> Option<Div> {
-        (self.operation == Operation::Clean).then(|| {
-            column()
-                .children(ui::still_working(working(session.summary.as_ref())))
-                .child(ui::cleanup_status(self.check.as_ref()))
-        })
     }
 }
 
@@ -108,16 +94,6 @@ fn working(summary: Option<&v1::AgentSummary>) -> i32 {
 }
 
 impl Rpc {
-    async fn dirty(&self, slug: String) -> Result<Vec<String>, tonic::Status> {
-        Ok(SessionServiceClient::new(self.channel.clone())
-            .uncommitted(self.identity.request(v1::SessionServiceUncommittedRequest {
-                slug,
-                ..Default::default()
-            }))
-            .await?
-            .into_inner()
-            .repositories)
-    }
     async fn execute(&self, req: Request) -> Result<(), tonic::Status> {
         let mut client = SessionServiceClient::new(self.channel.clone());
         let id = &self.identity;
@@ -156,20 +132,6 @@ impl Rpc {
             Operation::ShowFiles => {
                 client
                     .reveal(id.request(v1::SessionServiceRevealRequest { slug }))
-                    .await?;
-            }
-            Operation::Clean => {
-                let now = self.dirty(slug.clone()).await;
-                let now = now.map_err(|e| e.message().to_string());
-                may_delete(req.check.as_ref(), &now).map_err(tonic::Status::aborted)?;
-                if !self.active() {
-                    return Err(tonic::Status::aborted(strings::SESSION_CHANGED));
-                }
-                client
-                    .cleanup(id.request(v1::SessionServiceCleanupRequest {
-                        slug,
-                        ..Default::default()
-                    }))
                     .await?;
             }
             _ => (),
@@ -342,9 +304,9 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         self.popup = None;
-        let Some(rpc) = self.view.rpc.clone() else {
+        if self.view.rpc.is_none() {
             return;
-        };
+        }
         if operation == Operation::Add {
             self.add_repos(cx);
             return;
@@ -353,11 +315,7 @@ impl Workbench {
             self.switch_guided(cx);
             return;
         }
-        let request = Request {
-            slug: slug.clone(),
-            operation: operation.clone(),
-            check: None,
-        };
+        let mut request = Request::new(slug.clone(), operation.clone());
         if matches!(
             operation,
             Operation::Sticker | Operation::ShowFiles | Operation::MoveTo(_)
@@ -365,37 +323,22 @@ impl Workbench {
             self.apply_session(request, cx);
             return;
         }
-        let keep = self.confirm_session(request, window, cx);
+        request.clean.name = self.session_name(&slug).to_owned();
+        self.confirm_session(request, window, cx);
         if operation == Operation::Clean {
-            let task = rpc
-                .runtime
-                .clone()
-                .spawn(async move { rpc.dirty(slug).await.map_err(|e| e.message().to_string()) });
-            cx.spawn(async move |this, cx| {
-                let result = task.await.unwrap_or_else(|e| Err(e.to_string()));
-                let _ = this.update(cx, |this, cx| {
-                    if let Some(dialog) = &mut this.confirm
-                        && dialog.keep == keep
-                        && let Decision::Session(req) = &mut dialog.action
-                    {
-                        req.check = Some(result);
-                        cx.notify();
-                    }
-                });
-            })
-            .detach();
+            self.check_clean_up(cx);
         }
     }
-    fn confirm_session(
-        &mut self,
-        request: Request,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> gpui::FocusHandle {
+    fn confirm_session(&mut self, request: Request, window: &mut Window, cx: &mut Context<Self>) {
         self.confirm_action(Decision::Session(request), cx);
         let keep = self.confirm.as_ref().unwrap().keep.clone();
         keep.focus(window, cx);
-        keep
+    }
+
+    pub(crate) fn session_warning(&self, request: &Request, cx: &Context<Self>) -> Option<Div> {
+        (request.operation == Operation::Clean)
+            .then(|| self.clean_warning(request, cx))
+            .flatten()
     }
 
     pub(crate) fn apply_session(&mut self, request: Request, cx: &mut Context<Self>) {
@@ -430,7 +373,10 @@ impl Workbench {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        clean_up::{Found, may_delete},
+        *,
+    };
     use crate::{
         commands::Destination,
         session::{self, Mode, State, View},
@@ -489,11 +435,15 @@ mod tests {
         let (root, cx) =
             cx.add_window_view(|window, cx| Workbench::new(commands, updates, window, cx));
         cx.run_until_parked();
+        let names = (0..40).map(|i| format!("repo-{i}")).collect();
         for (i, check) in [
             None,
             Some(Err("offline".to_owned())),
-            Some(Ok(vec![])),
-            Some(Ok((0..40).map(|i| format!("repo-{i}")).collect())),
+            Some(Ok(Found::default())),
+            Some(Ok(Found {
+                repositories: names,
+                ..Default::default()
+            })),
         ]
         .into_iter()
         .enumerate()
@@ -502,13 +452,13 @@ mod tests {
                 root.update(cx, |w, cx| {
                     let req = Request {
                         slug: "second".into(),
-                        operation: Operation::Clean,
                         check,
+                        ..Request::new(String::new(), Operation::Clean)
                     };
                     assert_eq!(req.ready(), i >= 1);
-                    let prompt = req.prompt("second");
+                    let prompt = req.prompt(Some("second"));
                     assert_eq!(prompt.safe, "Keep it");
-                    assert_eq!(prompt.action == "Clean up and lose them", i == 3);
+                    assert_eq!(prompt.action == Some("Clean up and lose them"), i == 3);
                     w.confirm_session(req, window, cx);
                 })
             });
@@ -546,11 +496,15 @@ mod tests {
     // without a word.
     #[test]
     fn clean_up_deletes_only_what_the_dialog_warned_about() {
-        let found = |names: &[&str]| Ok(names.iter().map(|n| (*n).to_owned()).collect());
+        let found = |names: &[&str]| {
+            Ok(Found {
+                repositories: names.iter().map(|n| (*n).to_owned()).collect(),
+                ..Default::default()
+            })
+        };
         let failed = || Err("offline".to_owned());
-        let one =
-            "harbour/api has uncommitted changes, so nothing was deleted. Choose Clean up again.";
-        let many = "3 repositories have uncommitted changes, so nothing was deleted. Choose Clean up again.";
+        let one = "harbour/api has uncommitted changes, so nothing was deleted.";
+        let many = "3 repositories have uncommitted changes, so nothing was deleted.";
         for (shown, now, refusal) in [
             (Some(failed()), failed(), None),
             (Some(failed()), found(&[]), None),
@@ -597,12 +551,8 @@ mod tests {
             } else {
                 Rpc::unreachable(&runtime)
             };
-            let request = Request {
-                slug: "first".into(),
-                operation: Operation::Clean,
-                check: Some(Err("offline".into())),
-            };
-            let refused = runtime.block_on(rpc.execute(request)).unwrap_err();
+            let sent = clean_up::clean(&rpc, "first".into(), Err("offline".into()));
+            let refused = runtime.block_on(sent).unwrap_err();
             assert_eq!(refused.message() == strings::SESSION_CHANGED, replaced);
         }
     }
@@ -628,11 +578,7 @@ mod tests {
         cx.simulate_accessibility_activation();
         for enter in [true, false] {
             root.update_in(cx, |w, window, cx| {
-                let request = Request {
-                    slug: "second".into(),
-                    operation: Operation::Clean,
-                    check: None,
-                };
+                let request = Request::new("second".into(), Operation::Clean);
                 w.confirm_session(request, window, cx);
             });
             let look = |cx: &mut gpui::VisualTestContext| {
@@ -653,7 +599,7 @@ mod tests {
                     panic!("another dialog is open");
                 };
                 request.check = Some(Err("index file corrupt".into()));
-                assert_eq!(request.prompt("second").action, "Clean up");
+                assert_eq!(request.prompt(Some("second")).action, Some("Clean up"));
                 cx.notify();
             });
             let shown = look(cx);
@@ -671,7 +617,7 @@ mod tests {
                 cx.simulate_click(clean, Default::default());
             }
             root.read_with(cx, |w, _| {
-                assert!(w.confirm.is_none());
+                assert_eq!(w.confirm.is_none(), enter);
                 assert_eq!(w.asked.is_empty(), enter);
             });
         }
@@ -688,11 +634,7 @@ mod tests {
         for (machine, shown) in [(Machine::default(), true), (Machine::away("forge"), false)] {
             let (commands, _, _task) = session::channels(PathBuf::new().into(), Mode::Normal);
             let rpc = Rpc::away(&runtime, machine.clone());
-            let request = || Request {
-                slug: "first".into(),
-                operation: Operation::ShowFiles,
-                check: None,
-            };
+            let request = || Request::new("first".into(), Operation::ShowFiles);
             let refused = runtime.block_on(rpc.execute(request())).unwrap_err();
             assert_eq!(refused.message() == strings::ELSEWHERE, !shown);
             let mut view = View {

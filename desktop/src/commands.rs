@@ -182,6 +182,8 @@ pub(crate) enum Intent {
     Identity,
     CopyBranch,
     CopyWorkspace,
+    /// Opens or folds a repository's files in the Clean up dialog.
+    Unfold(String),
     RevealWorkspace,
     Submenu(SubmenuKind),
     RepositoryDocument(String, String),
@@ -440,7 +442,7 @@ impl Workbench {
         let drawn = Drawn {
             stamp: Stamp::new(&self.view),
             editor: intent.edits().then_some(self.editor_generation),
-            dialog: self.confirm.as_ref().map(|d| d.keep.clone()),
+            dialog: self.confirm.as_ref().map(|d| (d.keep.clone(), d.version())),
         };
         let action = control.on_activate(cx.listener(
             move |this, event: &gpui::ClickEvent, window, cx| {
@@ -448,7 +450,12 @@ impl Workbench {
                 if intent == Intent::RestartNow && event.click_count() > 1 {
                     return;
                 }
-                let intent = if layer == Layer::Confirm && ui::safe_enter(event) {
+                // A second click may land on a list that nobody has read.
+                if intent == Intent::Confirm && this.asks_to_clean_up() && event.click_count() > 1 {
+                    return;
+                }
+                let folds = matches!(intent, Intent::Unfold(_));
+                let intent = if layer == Layer::Confirm && !folds && ui::safe_enter(event) {
                     Intent::Keep
                 } else if intent == Intent::RestartNow && ui::safe_enter(event) {
                     Intent::DismissInfo
@@ -484,7 +491,7 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) -> bool {
         if self.layer() != layer
-            || self.confirm.as_ref().map(|d| &d.keep) != drawn.dialog.as_ref()
+            || self.confirm.as_ref().map(|d| (d.keep.clone(), d.version())) != drawn.dialog
             || drawn.editor.is_some_and(|n| n != self.editor_generation)
             || drawn.stamp != Stamp::new(&self.view)
         {
@@ -492,6 +499,10 @@ impl Workbench {
         }
         if layer == Layer::Confirm && matches!(intent, Intent::Keep) {
             self.keep_open(window, cx);
+            return true;
+        }
+        if let (Layer::Confirm, Intent::Unfold(name)) = (&layer, &intent) {
+            self.unfold(name, cx);
             return true;
         }
         let opens_menu = layer == Layer::Workbench && intent.opens_menu();
@@ -536,12 +547,17 @@ impl Workbench {
         }
         self.form_opened_from(from);
         if let Some(dialog) = &mut self.confirm {
-            dialog.origin = origin;
+            if layer != Layer::Confirm {
+                dialog.origin = origin;
+            }
             dialog.keep.focus(window, cx);
         }
         true
     }
     pub(crate) fn keep_open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.cleaning_up() {
+            return;
+        }
         let origin = self
             .confirm
             .as_ref()
@@ -598,7 +614,7 @@ impl Workbench {
                 self.setup.is_none() && self.assembly.drafting(cx)
             }
             _ if self.form_open() || self.presenting() => false,
-            Shortcut::CloseWindow | Shortcut::Quit => self.confirm.is_none(),
+            Shortcut::CloseWindow | Shortcut::Quit => self.confirm.is_none() || self.cleaning_up(),
             _ if self.full_screen.shows(Viewer::Gallery) => false,
             _ if self.switching.is_some() || self.discarded_preedit || self.composing() => false,
             Shortcut::Edit(_) => {
@@ -671,7 +687,7 @@ impl Workbench {
             Desktop(Shortcut::Minimize) => self.frame.controls.minimize,
             Desktop(Shortcut::Maximize) => self.frame.controls.maximize,
             Desktop(Shortcut::Scale(_)) => matches!(self.view.status, State::Connected),
-            Desktop(_) | AppMenu | DismissInfo | Keep | Confirm => true,
+            Desktop(_) | AppMenu | DismissInfo | Keep | Confirm | Unfold(_) => true,
             UseHere | Machines | StopSwap | Lost(_) | CopyPossess => true,
             _ if !matches!(self.view.status, State::Connected) => false,
             RevealWorkspace | Session(_, crate::session_menu::Operation::ShowFiles)
@@ -1170,6 +1186,10 @@ impl Workbench {
         if let Some(dialog) = &self.confirm {
             if matches!(intent, Intent::Keep) {
                 self.drop_confirm(cx);
+            } else if matches!(intent, Intent::Confirm) && self.asks_to_clean_up() {
+                if dialog.valid(self, cx) {
+                    self.press_clean_up(cx);
+                }
             } else if matches!(intent, Intent::Confirm) && dialog.valid(self, cx) {
                 match self.confirm.take().unwrap().action {
                     Decision::Session(req) => self.apply_session(req, cx),
@@ -1208,6 +1228,7 @@ impl Workbench {
                 self.menu_scroll = Default::default();
             }
             Session(slug, op) => self.session_operation(slug, op, window, cx),
+            Unfold(name) => self.unfold(&name, cx),
             Refresh => self.refresh_dashboard(cx),
             GitHubSettings => {
                 self.open_settings(Some(crate::settings::Page::Connections), window, cx)

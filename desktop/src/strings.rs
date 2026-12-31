@@ -224,18 +224,74 @@ pub const STOP_DETAIL: &str =
     "The process in this terminal will stop. The session and other tabs stay open.";
 pub const STOP_AND_CLOSE: &str = "Stop and close";
 pub const KEEP_OPEN: &str = "Keep open";
-pub const CHECKING_CHANGES: &str = "Checking for uncommitted changes…";
+pub const CHECKING_CHANGES: &str = "Checking for uncommitted files…";
 pub const NO_CHANGES: &str = "No uncommitted changes.";
 pub const CHANGES_LOST: &str = "Uncommitted changes will be lost";
 pub const CHANGES_UNKNOWN: &str =
     "Couldn’t check for uncommitted files. Any that are there will be lost.";
-pub const SESSION_CHANGED: &str = "The session changed. Check again before cleaning up.";
+pub const SESSION_CHANGED: &str = "The session changed, so nothing was deleted.";
 pub fn changes_found(repositories: &[String]) -> String {
     let subject = match repositories {
         [one] => format!("{one} has"),
         many => format!("{} repositories have", many.len()),
     };
-    format!("{subject} uncommitted changes, so nothing was deleted. Choose Clean up again.")
+    format!("{subject} uncommitted changes, so nothing was deleted.")
+}
+pub mod clean_up {
+    pub const CLEAN_UP: &str = "Clean up";
+    pub const LOSE_THEM: &str = "Clean up and lose them";
+    pub const CLEANING: &str = "Cleaning up…";
+    pub const KEEP_IT: &str = "Keep it";
+    pub const DETAIL: &str =
+        "Its worktrees and session files will be deleted. Commits, branches and documents stay.";
+    pub const LOST: &str =
+        "The connection was lost. This closes once the session is known to be gone.";
+    pub const UNHEARD: &str =
+        "The connection was lost before it finished, and the session is still here.";
+
+    pub fn failed(name: &str) -> String {
+        format!("Couldn’t clean up {name}")
+    }
+
+    /// Groups thousands, as in 1,204.
+    fn grouped(count: i32) -> String {
+        let digits = count.to_string();
+        let mut text = String::new();
+        for (i, digit) in digits.chars().enumerate() {
+            if i > 0 && (digits.len() - i).is_multiple_of(3) {
+                text.push(',');
+            }
+            text.push(digit);
+        }
+        text
+    }
+
+    pub fn files(count: i32) -> String {
+        format!(
+            "{} {}",
+            grouped(count),
+            if count == 1 { "file" } else { "files" }
+        )
+    }
+
+    pub fn files_lost(count: i32) -> String {
+        let files = files(count);
+        files.replacen(' ', " uncommitted ", 1) + " will be lost"
+    }
+
+    pub fn and_more(count: i32) -> String {
+        format!("and {} more", grouped(count))
+    }
+
+    pub fn unchecked(names: &[String]) -> String {
+        let names = match names {
+            [rest @ .., last] if !rest.is_empty() => format!("{} or {last}", rest.join(", ")),
+            names => names.concat(),
+        };
+        format!(
+            "Couldn’t check all of {names} for uncommitted files. Any that are there will be lost."
+        )
+    }
 }
 pub const COPY_DRAFT: &str = "Copy it";
 pub const DISCARD_DRAFT: &str = "Discard it";

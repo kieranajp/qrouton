@@ -655,7 +655,7 @@ printf '%s' "$QROUTON_GPUI_REPLACE.next.grpc"
 		"first_run_ticket_ownership_empty_draft_refusal_clone_retry_roles_and_cleanup",
 		"picker_enter_replaces_query_and_retains_role_after_resize",
 		"dragging_a_session_asks_the_daemon_to_move_it",
-		"clean_up_after_a_failed_check_spares_files_it_then_finds",
+		"clean_up_deletes_files_only_once_they_have_been_listed",
 		settings,
 		"vanished_tab_keeps_provider_writable",
 		"a_clicked_command_takes_the_keyboard_and_overview_gives_it_back",

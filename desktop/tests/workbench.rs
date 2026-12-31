@@ -2336,10 +2336,10 @@ fn dragging_a_session_asks_the_daemon_to_move_it(cx: &mut gpui::TestAppContext) 
     rt.block_on(other.shutdown());
 }
 
-// Catches files that appear after a failed check being deleted, and a check that keeps failing
-// leaving the session stuck.
+// Catches files that appear after a check being deleted unseen, a dialog that goes before it
+// has said why, and a second press that sends the first list.
 #[gpui::test]
-fn clean_up_after_a_failed_check_spares_files_it_then_finds(cx: &mut gpui::TestAppContext) {
+fn clean_up_deletes_files_only_once_they_have_been_listed(cx: &mut gpui::TestAppContext) {
     use gpui::{Modifiers, MouseButton};
     use qrouton_window::{strings, window::Workbench};
     let rt = tokio::runtime::Builder::new_current_thread()
@@ -2383,42 +2383,39 @@ fn clean_up_after_a_failed_check_spares_files_it_then_finds(cx: &mut gpui::TestA
         cx.update(|window, _| window.debug_a11y_tree_json().unwrap())
             .contains(text)
     };
-    let fail_the_check = |cx: &mut gpui::VisualTestContext| {
-        std::fs::write(&index, "not an index").unwrap();
-        until(cx, "session", &|cx| {
-            cx.debug_bounds("session-harbour").is_some()
-        });
-        let row = cx.debug_bounds("session-harbour").unwrap().center();
-        cx.simulate_mouse_down(row, MouseButton::Right, Modifiers::default());
-        cx.simulate_mouse_up(row, MouseButton::Right, Modifiers::default());
-        until(cx, "menu", &|cx| {
-            cx.debug_bounds("session-Clean up…").is_some()
-        });
-        let clean = cx.debug_bounds("session-Clean up…").unwrap().center();
-        cx.simulate_click(clean, Modifiers::default());
-        until(cx, "warning", &|cx| says(cx, strings::CHANGES_UNKNOWN));
-    };
+    std::fs::write(&index, "not an index").unwrap();
+    until(cx, "session", &|cx| {
+        cx.debug_bounds("session-harbour").is_some()
+    });
+    let row = cx.debug_bounds("session-harbour").unwrap().center();
+    cx.simulate_mouse_down(row, MouseButton::Right, Modifiers::default());
+    cx.simulate_mouse_up(row, MouseButton::Right, Modifiers::default());
+    until(cx, "menu", &|cx| {
+        cx.debug_bounds("session-Clean up…").is_some()
+    });
+    let clean = cx.debug_bounds("session-Clean up…").unwrap().center();
+    cx.simulate_click(clean, Modifiers::default());
+    let unchecked = strings::clean_up::unchecked(&["harbour/api".into()]);
+    until(cx, "warning", &|cx| says(cx, &unchecked));
     let press = |cx: &mut gpui::VisualTestContext| {
         let clean = cx.debug_bounds("apply-session").unwrap().center();
         cx.simulate_click(clean, Modifiers::default());
     };
 
-    fail_the_check(cx);
     std::fs::write(&index, &sound).unwrap();
-    let pending = checkout.join("pending");
+    let pending = checkout.join("folder/pending");
+    std::fs::create_dir(checkout.join("folder")).unwrap();
     std::fs::write(&pending, "local").unwrap();
     press(cx);
     until(cx, "refusal", &|cx| {
-        says(
-            cx,
-            "harbour/api has uncommitted changes, so nothing was deleted.",
-        )
+        says(cx, "The uncommitted files changed, so nothing was deleted.")
+            && says(cx, "new folder/pending")
     });
     assert_eq!(std::fs::read_to_string(&pending).unwrap(), "local");
 
-    fail_the_check(cx);
     press(cx);
-    until(cx, "deletion", &|_| !sessions.join("harbour").exists());
+    until(cx, "end", &|cx| cx.debug_bounds("apply-session").is_none());
+    assert!(!sessions.join("harbour").exists());
     assert!(sessions.join("orchard").exists());
     worker.abort();
 }

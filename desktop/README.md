@@ -23,16 +23,26 @@ repositories are saved yet, New session fetches them once by itself.
 Choose **New session** to start with a name or ticket
 and at least one repository to edit. You can add more later. Right-click
 a session for **Show files**, **Reload**, account switching when
-supported, and **Clean up**. Cleanup shows which repositories have
-uncommitted changes. It deletes worktrees and session files, keeping documents and branches.
+supported, and **Clean up**. It deletes worktrees and session files, keeping
+documents and branches.
+
+**Clean up** first lists the uncommitted files, or one row for each repository
+if there are more than eight. Press a row for its files. It names at most 500
+in each repository but always counts them all. Files that Git ignores are deleted
+without being listed. If a repository can’t be read, the dialog names it, warns
+that its files will be lost, and still lets you clean up.
+
+The daemon checks again before it stops the agent, and once more after. If the
+files have changed, nothing is deleted and the dialog lists them again. The
+dialog stays open until the session has gone. If that fails, it says why and
+offers **Try again**, which only checks. Closing the window doesn’t stop a clean
+up that has started.
 
 Use a matching daemon and desktop for session creation. Older daemons can
 broadcast a ticket to several windows or refuse setup without GitHub.
-Cleanup shows repository names only and rechecks them before deletion.
-If the check fails, the dialog warns that uncommitted files will be lost
-and you can still clean up. If the recheck then finds changes, nothing is
-deleted. Choose **Clean up** again to see which repositories have them.
-It cannot detect a change to the files within an already dirty repository.
+With an older daemon, Clean up shows repository names only. The window checks them
+again before it deletes, and can’t tell if files changed within a repository
+already named.
 
 **Switch to guided** needs a matching, identified build and a fresh summary
 from the outgoing agent. Copy the request into the provider terminal and

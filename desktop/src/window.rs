@@ -210,7 +210,8 @@ impl Workbench {
         })
         .detach();
         cx.on_focus_lost(window, |this, window, cx| {
-            this.focus.focus(window, cx);
+            let dialog = this.confirm.as_ref().map(|dialog| &dialog.keep);
+            dialog.unwrap_or(&this.focus).focus(window, cx);
             this.navigating = false;
             // GPUI schedules no frame here, and ignores a notify made while it draws.
             let workbench = cx.entity_id();
@@ -655,10 +656,11 @@ impl Workbench {
         if self
             .confirm
             .as_ref()
-            .is_some_and(|confirm| changed || !confirm.valid(self, cx))
+            .is_some_and(|confirm| changed && !confirm.moves() || !confirm.valid(self, cx))
         {
             self.drop_confirm(cx);
         }
+        self.settle_clean_up(cx);
         if let Some(Popup::Session(slug, _)) = &self.popup
             && !self
                 .view
@@ -919,7 +921,9 @@ impl Workbench {
     }
     fn replace_editor(&mut self, editor: Editor, cx: &mut Context<Self>) {
         self.popup = None;
-        self.drop_confirm(cx);
+        if !self.confirm.as_ref().is_some_and(|dialog| dialog.moves()) {
+            self.drop_confirm(cx);
+        }
         if let Some(id) = self.editor.finding() {
             self.reader
                 .update(cx, |pane, cx| pane.change(cx, |ws| ws.end_find(id)));

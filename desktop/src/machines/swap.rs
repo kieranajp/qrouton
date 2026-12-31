@@ -290,7 +290,8 @@ impl Workbench {
             Leave::Swap(id) => Some(*id),
             _ => None,
         };
-        if self.confirm.is_some() {
+        // The daemon finishes a clean up without this window.
+        if self.confirm.is_some() && !(swap.is_none() && self.cleaning_up()) {
             if swap.is_some() {
                 self.warning = Some(strings::machines::ANSWER_FIRST.into());
                 window.activate_window();

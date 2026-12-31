@@ -529,7 +529,6 @@ impl Render for Gallery {
                 Control::button("retry-save","Save again",Button::Neutral).disabled()
             )))
             .child(ui::setting("Sound","When an agent needs you").child(activate(Control::switch("sound","Chime",true),"Chime"))).child(ui::raised_panel().w(px(288.)).max_w_full().child(ui::setting("Chime","Waiting for you").child(Control::switch("quiet","Chime",false).disabled())).child(activate(Control::add_item("add-label","Add sticker"),"Add sticker"))).child(dialog)
-            .child(ui::cleanup_status(Some(&Ok(vec!["team/billing".into(),"team/web".into()]))))
             .child(icons)
             .child(tabs)
             .child(

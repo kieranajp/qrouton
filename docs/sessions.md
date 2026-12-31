@@ -32,8 +32,10 @@ working with sensitive repos.
 
 **Clean up** removes the session files and its worktrees, including
 uncommitted edits. It also removes `.qrouton/`, with any scratch work in it.
-Check each repo and commit or copy anything you want to keep first. The
-branches and separate thoughts folder survive.
+The dialog lists each repo’s uncommitted files, but not the ones Git ignores.
+Commit or copy anything you want to keep first. If the files change after you
+have seen the list, nothing is deleted and you are asked again. The branches
+and separate thoughts folder survive.
 
 If a file cannot be removed, the session stays listed and you can clean it
 up again once the cause is fixed. The exception is the very last step,
