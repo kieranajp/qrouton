@@ -65,9 +65,8 @@ func TestFinishingFirstRunRunsThePlacementCheckWithoutARelaunch(t *testing.T) {
 	p, reg, _ := newTestPlacement(t, cfg, misplacedReport())
 	f := newFirstRun(cfg, reg.Touch, nil, nil, nil)
 	f.onWelcomed = p.CheckOnce
-	result, err := f.Save(&qroutonv1.FirstRunInput{Orgs: []string{"acme"}, Root: root})
-	if err != nil || result.Relaunching {
-		t.Fatalf("Save = %+v, %v", result, err)
+	if err := f.Save(&qroutonv1.FirstRunInput{Orgs: []string{"acme"}, Root: root}); err != nil {
+		t.Fatal(err)
 	}
 	if !reg.Placing() {
 		t.Fatal("completing onboarding did not raise the popup for a misplaced session")
@@ -85,8 +84,8 @@ func TestACoresFirstRunRunsItsPlacementCheck(t *testing.T) {
 	}
 	kernel := testWorkbench(t, newFakeClient(), workbenchOptions{Options: Options{Root: root, Config: cfg}})
 	kernel.Placement.scan = func(*config.Config) (placement.Report, error) { return misplacedReport(), nil }
-	if result, err := kernel.FirstRun.Save(&qroutonv1.FirstRunInput{Orgs: []string{"acme"}, Root: root}); err != nil || result.Relaunching {
-		t.Fatalf("Save = %+v, %v", result, err)
+	if err := kernel.FirstRun.Save(&qroutonv1.FirstRunInput{Orgs: []string{"acme"}, Root: root}); err != nil {
+		t.Fatal(err)
 	}
 	waitFor(t, "the placement popup", kernel.Sessions.Placing)
 }

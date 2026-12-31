@@ -104,7 +104,6 @@ type BugReportPreview struct {
 	Title          string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	Body           string                 `protobuf:"bytes,3,opt,name=body,proto3" json:"body,omitempty"`
 	Destination    string                 `protobuf:"bytes,4,opt,name=destination,proto3" json:"destination,omitempty"`
-	ReviewLabel    string                 `protobuf:"bytes,5,opt,name=review_label,json=reviewLabel,proto3" json:"review_label,omitempty"`
 	CreateLabel    string                 `protobuf:"bytes,6,opt,name=create_label,json=createLabel,proto3" json:"create_label,omitempty"`
 	CancelLabel    string                 `protobuf:"bytes,7,opt,name=cancel_label,json=cancelLabel,proto3" json:"cancel_label,omitempty"`
 	CloseLabel     string                 `protobuf:"bytes,8,opt,name=close_label,json=closeLabel,proto3" json:"close_label,omitempty"`
@@ -167,13 +166,6 @@ func (x *BugReportPreview) GetBody() string {
 func (x *BugReportPreview) GetDestination() string {
 	if x != nil {
 		return x.Destination
-	}
-	return ""
-}
-
-func (x *BugReportPreview) GetReviewLabel() string {
-	if x != nil {
-		return x.ReviewLabel
 	}
 	return ""
 }
@@ -505,18 +497,17 @@ const file_qrouton_v1_bug_reports_proto_rawDesc = "" +
 	"\x06status\x18\x02 \x01(\tR\x06status\x12\x18\n" +
 	"\amessage\x18\x03 \x01(\tR\amessage\x12\x10\n" +
 	"\x03url\x18\x04 \x01(\tR\x03url\x12\x16\n" +
-	"\x06number\x18\x05 \x01(\x05R\x06number\"\xc0\x02\n" +
+	"\x06number\x18\x05 \x01(\x05R\x06number\"\xb1\x02\n" +
 	"\x10BugReportPreview\x12-\n" +
 	"\x06report\x18\x01 \x01(\v2\x15.qrouton.v1.BugReportR\x06report\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12\x12\n" +
 	"\x04body\x18\x03 \x01(\tR\x04body\x12 \n" +
 	"\vdestination\x18\x04 \x01(\tR\vdestination\x12!\n" +
-	"\freview_label\x18\x05 \x01(\tR\vreviewLabel\x12!\n" +
 	"\fcreate_label\x18\x06 \x01(\tR\vcreateLabel\x12!\n" +
 	"\fcancel_label\x18\a \x01(\tR\vcancelLabel\x12\x1f\n" +
 	"\vclose_label\x18\b \x01(\tR\n" +
 	"closeLabel\x12'\n" +
-	"\x0funknown_message\x18\t \x01(\tR\x0eunknownMessage\"P\n" +
+	"\x0funknown_message\x18\t \x01(\tR\x0eunknownMessageJ\x04\b\x05\x10\x06R\freview_label\"P\n" +
 	"\x1bBugReportServiceLoadRequest\x12\x12\n" +
 	"\x04slug\x18\x01 \x01(\tR\x04slug\x12\x1d\n" +
 	"\n" +

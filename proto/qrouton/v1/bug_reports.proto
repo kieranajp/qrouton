@@ -25,7 +25,8 @@ message BugReportPreview {
   string title = 2;
   string body = 3;
   string destination = 4;
-  string review_label = 5;
+  reserved 5;
+  reserved "review_label";
   string create_label = 6;
   string cancel_label = 7;
   string close_label = 8;

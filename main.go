@@ -376,16 +376,14 @@ func startDaemon(bin string, spec launch.WorkbenchSpec, env []string) error {
 	return startDetached(context.Background(), bin, spec, env)
 }
 
-// workbenchProcess runs a daemon. Any other request comes from an older release's
-// window, which waits to be told why it is refused.
+// workbenchProcess runs a daemon, the only process a spec starts.
 func workbenchProcess(marshalled string) error {
 	spec, err := launch.ParseWorkbenchSpec(marshalled)
 	if err != nil {
 		return err
 	}
 	if !spec.Daemon {
-		_ = spec.WindowFailed(errOldWindow)
-		return errOldWindow
+		return launch.ErrWorkbenchSpecIncomplete
 	}
 	bin, err := os.Executable()
 	if err != nil {

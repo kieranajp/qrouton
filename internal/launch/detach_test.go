@@ -269,43 +269,6 @@ func windowSpec(t *testing.T, dir string) WorkbenchSpec {
 	return WorkbenchSpec{Socket: filepath.Join(dir, "host.sock")}
 }
 
-// Catches a reason written outside the socket directory, or into a file whose
-// launcher has stopped waiting on it.
-func TestWindowFailedWritesOnlyTheLaunchersFile(t *testing.T) {
-	dir := shortDir(t)
-	spec, refused := windowSpec(t, dir), errors.New("refused")
-	if err := spec.WindowFailed(refused); err != nil {
-		t.Fatalf("a window nobody waits for = %v", err)
-	}
-	outside := filepath.Join(filepath.Dir(dir), "window-outside")
-	for _, name := range []string{"window-1/../../" + filepath.Base(outside), "host.sock", outside} {
-		spec.Ready = name
-		if err := spec.WindowFailed(refused); !errors.Is(err, ErrWorkbenchSpecIncomplete) {
-			t.Errorf("answered %q: %v", name, err)
-		}
-	}
-	spec.Ready = "window-1"
-	if err := spec.WindowFailed(refused); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("answered a launcher that had gone: %v", err)
-	}
-	path := filepath.Join(dir, spec.Ready)
-	if err := os.WriteFile(path, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := spec.WindowFailed(refused); err != nil {
-		t.Fatal(err)
-	}
-	if body, _ := os.ReadFile(path); string(body) != "failed: refused" {
-		t.Fatalf("the launcher was told %q", body)
-	}
-	if err := errors.Join(os.Remove(path), os.Symlink(filepath.Join(dir, "elsewhere"), path)); err != nil {
-		t.Fatal(err)
-	}
-	if err := spec.WindowFailed(refused); err == nil {
-		t.Fatal("followed a link out of the launcher's file")
-	}
-}
-
 // A stale file, replacement or live daemon must never satisfy a new window's wait.
 func TestGPUIReady(t *testing.T) {
 	dir := shortDir(t)

@@ -36,7 +36,7 @@ The Go daemon owns live sessions. Closing a desktop leaves them running.
 - Edit `prompts/` and `internal/launch/scripts/`. Launch and eval share
   `prompts.Stamp`. Keep user-owned files and links intact when stamping.
 - Edit schemas in `proto/qrouton/v1/` and run `make proto`.
-  Windows from release 0.21.0 can still call the daemon, so never reuse the
+  A new window can meet an older daemon during an upgrade, so never reuse the
   name or field number of a call that is gone.
 
 ## Read for the task

@@ -178,7 +178,7 @@ func TestAgyWithoutEventsKeepsTerminalTiming(t *testing.T) {
 	r.is("output", agentStateWorking, 0, false)
 	r.silence()
 	r.is("silence", agentStateIdle, 0, false)
-	if tree := agentTree(r.state.agents.snapshot(), "", ""); tree.Tools || !strings.Contains(tree.Coverage, "reports the root agent only") {
+	if tree := agentTree(r.state.agents.snapshot(), "", ""); !strings.Contains(tree.Coverage, "reports the root agent only") {
 		t.Fatalf("tree = %+v", tree)
 	}
 	r.send(agentevent.HookUserPromptSubmit, nil)
@@ -201,15 +201,15 @@ func TestAgyClaimsNoParentsOrOutcomes(t *testing.T) {
 		t.Fatalf("capabilities = %+v", snapshot.Capabilities)
 	}
 	tree := agentTree(snapshot, "", "")
-	if !tree.Tools || !strings.Contains(tree.Coverage, "not permission requests or which agent started another") {
+	if !strings.Contains(tree.Coverage, "not permission requests or which agent started another") {
 		t.Fatalf("tree = %+v", tree)
 	}
-	for _, node := range tree.Nodes {
-		if !node.Root && node.Placed {
-			t.Fatalf("the subagent is placed: %+v", node)
+	for _, record := range snapshot.Records {
+		if !record.Root && record.ParentKnown {
+			t.Fatalf("the subagent is placed: %+v", record)
 		}
 	}
-	if summary := agentSummary(snapshot); !summary.Tools || summary.Coverage != status.AgentCoverageFull || summary.Attention != status.AgentAttentionNone {
+	if summary := agentSummary(snapshot); summary.Coverage != status.AgentCoverageFull || summary.Attention != status.AgentAttentionNone {
 		t.Fatalf("summary = %+v", summary)
 	}
 }

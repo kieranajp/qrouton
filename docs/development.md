@@ -110,7 +110,7 @@ that changes a licence file listed there.
 
 `build/linux/verify-desktop.sh PACKAGE` needs Docker and a package numbered above
 0.21.0. It opens windows in containers, upgrades the published 0.21.0 to that
-package while an agent runs, and opens a 0.21.0 window on the new daemon.
+package while an agent runs, and goes back to 0.21.0.
 Screenshots go beside the package. CI runs it on `main`, on pull requests that
 touch `desktop/`, `rpc-rs/`, `proto/`, `build/`, `.github/` or the launcher’s own
 Go files, and on a manual run, which also keeps the package for 14 days.

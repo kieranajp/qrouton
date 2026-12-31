@@ -36,7 +36,6 @@ const (
 // draws.
 type WorkbenchSpec struct {
 	Daemon      bool   `json:"daemon,omitempty"`
-	Ready       string `json:"ready,omitempty"`
 	SessionRoot string `json:"session_root,omitempty"`
 	Socket      string `json:"socket"`
 	// Host is the machine a window reaches over ssh, or empty for this one. Its
@@ -153,24 +152,6 @@ func readRefusal(file io.ReaderAt, size int64) error {
 		return errors.New(reason)
 	}
 	return nil
-}
-
-// WindowFailed writes the reason there will be no window to the launcher's one-use
-// file in the socket directory.
-func (s WorkbenchSpec) WindowFailed(reason error) error {
-	if s.Ready == "" {
-		return nil
-	}
-	if filepath.Base(s.Ready) != s.Ready || !strings.HasPrefix(s.Ready, "window-") {
-		return ErrWorkbenchSpecIncomplete
-	}
-	f, err := os.OpenFile(filepath.Join(filepath.Dir(s.Socket), s.Ready), os.O_WRONLY|syscall.O_NOFOLLOW, 0)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	_, err = f.WriteString(windowFailed + reason.Error())
-	return err
 }
 
 // Creating an empty file can succeed even when quota prevents the first write.

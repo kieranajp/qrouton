@@ -316,13 +316,13 @@ func TestSessionsListsEverySessionUnderTheRoot(t *testing.T) {
 			t.Fatalf("row %#v claims a conversation; a file scan cannot know that", row)
 		}
 	}
-	if got := byslug["extract-billing"]; got.Name != "Extract billing" || got.Initials != "eb" || got.Mode != "RPI" {
+	if got := byslug["extract-billing"]; got.Name != "Extract billing" || got.Mode != "RPI" {
 		t.Fatalf("billing row = %#v", got)
 	}
 	if got := byslug["extract-billing"].Repos; len(got) != 1 || got[0].Name != "lifesum/api" {
 		t.Fatalf("billing row repositories = %#v, want the one its manifest names", got)
 	}
-	if got := byslug["flaky-suite"]; got.Name != "Flaky suite" || got.Initials != "fs" || got.Mode != "ASSISTANT" {
+	if got := byslug["flaky-suite"]; got.Name != "Flaky suite" || got.Mode != "ASSISTANT" {
 		t.Fatalf("flaky row = %#v", got)
 	}
 }
@@ -517,20 +517,6 @@ func TestSessionsPutTheMostRecentlyShownFirst(t *testing.T) {
 	want := []string{"newer", "older", "alpha", "beta"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("rail order = %v, want %v", got, want)
-	}
-}
-
-func TestInitialsSurviveShortAndPunctuatedNames(t *testing.T) {
-	for name, want := range map[string]string{
-		"Extract billing service": "eb",
-		"webhook":                 "we",
-		"a":                       "a",
-		"":                        "",
-		"lifesum-4f3a":            "l4",
-	} {
-		if got := initials(name); got != want {
-			t.Errorf("initials(%q) = %q, want %q", name, got, want)
-		}
 	}
 }
 

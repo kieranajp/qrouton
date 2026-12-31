@@ -27,7 +27,6 @@ type HeldRepo struct {
 	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Role          string                 `protobuf:"bytes,2,opt,name=role,proto3" json:"role,omitempty"`
 	Base          string                 `protobuf:"bytes,3,opt,name=base,proto3" json:"base,omitempty"`
-	Locked        bool                   `protobuf:"varint,4,opt,name=locked,proto3" json:"locked,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -81,13 +80,6 @@ func (x *HeldRepo) GetBase() string {
 		return x.Base
 	}
 	return ""
-}
-
-func (x *HeldRepo) GetLocked() bool {
-	if x != nil {
-		return x.Locked
-	}
-	return false
 }
 
 type PickerFields struct {
@@ -473,12 +465,11 @@ var File_qrouton_v1_picker_proto protoreflect.FileDescriptor
 const file_qrouton_v1_picker_proto_rawDesc = "" +
 	"\n" +
 	"\x17qrouton/v1/picker.proto\x12\n" +
-	"qrouton.v1\x1a\x1dqrouton/v1/repositories.proto\"Z\n" +
+	"qrouton.v1\x1a\x1dqrouton/v1/repositories.proto\"P\n" +
 	"\bHeldRepo\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04role\x18\x02 \x01(\tR\x04role\x12\x12\n" +
-	"\x04base\x18\x03 \x01(\tR\x04base\x12\x16\n" +
-	"\x06locked\x18\x04 \x01(\bR\x06locked\"R\n" +
+	"\x04base\x18\x03 \x01(\tR\x04baseJ\x04\b\x04\x10\x05R\x06locked\"R\n" +
 	"\fPickerFields\x12\x16\n" +
 	"\x06branch\x18\x01 \x01(\tR\x06branch\x12*\n" +
 	"\x05repos\x18\x02 \x03(\v2\x14.qrouton.v1.HeldRepoR\x05repos\"U\n" +

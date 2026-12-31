@@ -19,7 +19,7 @@ func repositoryRefresh(e core.RefreshEvent) *qroutonv1.RepositoryRefresh {
 }
 
 func repository(r github.Repo) *qroutonv1.Repository {
-	return &qroutonv1.Repository{Name: r.Name, Org: r.Org, SshUrl: r.SSHURL, DefaultBranch: r.DefaultBranch, PushedAt: timestamp(r.PushedAt)}
+	return &qroutonv1.Repository{Name: r.Name, Org: r.Org, DefaultBranch: r.DefaultBranch}
 }
 
 func assemblyProgress(e core.ProgressEvent) *qroutonv1.AssemblyProgress {

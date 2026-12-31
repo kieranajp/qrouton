@@ -53,10 +53,9 @@ func (p *Picker) Load(slug string) (*qroutonv1.PickerFields, error) {
 	held := make([]*qroutonv1.HeldRepo, 0, len(m.Repos))
 	for _, r := range m.Repos {
 		held = append(held, &qroutonv1.HeldRepo{
-			Id:     (github.Repo{Org: r.Org, Name: r.Name}).ID(),
-			Role:   string(r.Role.Effective()),
-			Base:   r.BaseBranch,
-			Locked: true,
+			Id:   (github.Repo{Org: r.Org, Name: r.Name}).ID(),
+			Role: string(r.Role.Effective()),
+			Base: r.BaseBranch,
 		})
 	}
 	return &qroutonv1.PickerFields{Branch: m.Branch(), Repos: held}, nil

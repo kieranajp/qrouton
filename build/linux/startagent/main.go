@@ -83,6 +83,19 @@ func connect(ctx context.Context, capabilities ...string) (grpc.ClientConnInterf
 	return api.Identified(raw, hello.GetClientId()), nil
 }
 
+// dashboard opens the event stream on no session, as a window does, and answers what it shows.
+func dashboard(ctx context.Context, conn grpc.ClientConnInterface) (*qroutonv1.EventServiceSnapshotResponse, error) {
+	events := qroutonv1.NewEventServiceClient(conn)
+	stream, err := events.Subscribe(ctx, &qroutonv1.SubscribeRequest{Session: new(string)})
+	if err != nil {
+		return nil, err
+	}
+	if _, err := stream.Header(); err != nil {
+		return nil, err
+	}
+	return events.Snapshot(ctx, &qroutonv1.EventServiceSnapshotRequest{})
+}
+
 func offer(ticket string) error {
 	daemon, err := workbench.Look()
 	if err != nil {
@@ -98,18 +111,13 @@ func show(ctx context.Context, slug string) error {
 	if err != nil {
 		return err
 	}
-	events := qroutonv1.NewEventServiceClient(conn)
-	stream, err := events.Subscribe(ctx, &qroutonv1.SubscribeRequest{Session: new(string)})
-	if err != nil {
-		return err
-	}
-	if _, err := stream.Header(); err != nil {
+	if _, err := dashboard(ctx, conn); err != nil {
 		return err
 	}
 	if _, err := qroutonv1.NewSessionServiceClient(conn).Show(ctx, &qroutonv1.SessionServiceShowRequest{Slug: slug}); err != nil {
 		return err
 	}
-	snapshot, err := events.Snapshot(ctx, &qroutonv1.EventServiceSnapshotRequest{})
+	snapshot, err := qroutonv1.NewEventServiceClient(conn).Snapshot(ctx, &qroutonv1.EventServiceSnapshotRequest{})
 	if err != nil {
 		return err
 	}
@@ -179,11 +187,11 @@ func read(ctx context.Context) error {
 			fmt.Printf("account: %s %q %q in %q\n", runner.GetId(), p.GetId(), p.GetLabel(), p.GetDir())
 		}
 	}
-	chrome, err := qroutonv1.NewChromeServiceClient(conn).Snapshot(ctx, &qroutonv1.ChromeServiceSnapshotRequest{})
+	snapshot, err := dashboard(ctx, conn)
 	if err != nil {
 		return err
 	}
-	for _, s := range chrome.GetFields().GetSessions() {
+	for _, s := range snapshot.GetChrome().GetSessions() {
 		fmt.Printf("session: %s %q", s.GetSlug(), s.GetName())
 		for _, repo := range s.GetRepos() {
 			fmt.Printf(", %s %s", repo.GetRole(), repo.GetName())

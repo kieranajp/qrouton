@@ -60,13 +60,13 @@ func (f *FirstRun) ThoughtsDefault(root string) string {
 // the gate or replaces the workbench. The marker reaches the live pointer only
 // when this process is carrying on, so a failed relaunch leaves the gate up
 // rather than a workbench on the old root.
-func (f *FirstRun) Save(in *qroutonv1.FirstRunInput) (*qroutonv1.FirstRunResult, error) {
+func (f *FirstRun) Save(in *qroutonv1.FirstRunInput) error {
 	orgs, root, expanded, err := validateOwnersAndRoot(in.GetOrgs(), in.GetRoot())
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if err := createSettingsRoot(expanded); err != nil {
-		return nil, err
+		return err
 	}
 	thoughts := strings.TrimSpace(in.GetThoughts())
 	if filepath.Clean(config.ExpandHome(thoughts)) == config.DefaultThoughtsRoot(expanded) {
@@ -109,7 +109,7 @@ func (f *FirstRun) Save(in *qroutonv1.FirstRunInput) (*qroutonv1.FirstRunResult,
 		return f.relaunch()
 	})
 	if err != nil {
-		return nil, err
+		return err
 	}
 
 	if !changed {
@@ -118,11 +118,11 @@ func (f *FirstRun) Save(in *qroutonv1.FirstRunInput) (*qroutonv1.FirstRunResult,
 		if f.onWelcomed != nil {
 			f.onWelcomed()
 		}
-		return &qroutonv1.FirstRunResult{}, nil
+		return nil
 	}
 
 	if f.applyHost == nil {
 		f.quit()
 	}
-	return &qroutonv1.FirstRunResult{Relaunching: true}, nil
+	return nil
 }

@@ -91,14 +91,8 @@ func (v *view) show(t *testing.T, slug string) {
 
 func (v *view) at(t *testing.T) string {
 	t.Helper()
-	resp, err := qroutonv1.NewWorkbenchServiceClient(v.conn).CurrentSession(t.Context(), &qroutonv1.WorkbenchServiceCurrentSessionRequest{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(resp.GetRoot()) == 0 {
-		return ""
-	}
-	return filepath.Base(string(resp.GetRoot()))
+	slug, _ := v.hub.target(metadata.NewIncomingContext(t.Context(), metadata.Pairs(ClientHeader, v.id)))
+	return slug
 }
 
 // Catches a client whose place is forgotten with its stream, so a call made

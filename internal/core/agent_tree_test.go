@@ -112,7 +112,7 @@ func TestAgentTreeReadsABackgroundOutcomeFromItsNotification(t *testing.T) {
 func TestAgentTreeReadsAForegroundOutcomeFromItsResult(t *testing.T) {
 	view := replayed(t, spikeEvents(t, "run3-fg-hooks")).snapshot()
 	child := delegatedRecord(t, view, "ab76fea07a9b71550")
-	if child.Outcome != "completed" || child.Tokens != 42191 || child.ToolCount != 1 || child.State != agentStateDone {
+	if child.Outcome != "completed" || child.Tokens != 42191 || child.State != agentStateDone {
 		t.Fatalf("foreground child = %+v", child)
 	}
 }
@@ -133,7 +133,7 @@ func TestAgentTreeToleratesReversedDelivery(t *testing.T) {
 		t.Fatalf("child = %+v", child)
 	}
 	root := recordForRun(t, view, agentRootID, 1)
-	if len(root.Tools) != 1 || root.ToolCount != 1 {
+	if len(root.Tools) != 1 {
 		t.Fatalf("root tools = %+v", root.Tools)
 	}
 }
@@ -300,12 +300,8 @@ func TestCodexIdentityArrivesOverLifecycleSocketAndProjectsToTree(t *testing.T) 
 			if node.TaskName != tc.name || node.Type != "codebase-researcher" || node.Parent != parent || node.State != agentStateDone {
 				t.Fatalf("node = %+v", node)
 			}
-			wire, _ := json.Marshal(node)
-			if tc.name != "" && !bytes.Contains(wire, []byte(`"taskName":"`+tc.name+`"`)) {
-				t.Fatalf("missing frontend taskName in %s", wire)
-			}
 		}
-		if !found || tree.Tools || tree.Coverage != "" {
+		if !found || tree.Coverage != "" {
 			t.Fatalf("tree = %+v", tree)
 		}
 	}

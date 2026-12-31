@@ -134,8 +134,7 @@ func TestAgyEndToEnd(t *testing.T) {
 			t.Fatal(err)
 		}
 		eventually(t, step.hook+" to read "+step.state, func() bool {
-			s := summary()
-			return s.GetTools() && s.GetState() == step.state
+			return summary().GetState() == step.state
 		})
 		eventually(t, "the answer to "+step.hook, func() bool {
 			got, _ := os.ReadFile(name + ".answer")

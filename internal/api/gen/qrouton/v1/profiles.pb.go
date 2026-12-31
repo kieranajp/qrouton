@@ -24,7 +24,6 @@ const (
 type ProfilesView struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
 	Runners         []*ProfileRunner       `protobuf:"bytes,1,rep,name=runners,proto3" json:"runners,omitempty"`
-	SessionShown    bool                   `protobuf:"varint,2,opt,name=session_shown,json=sessionShown,proto3" json:"session_shown,omitempty"`
 	CanChooseFolder bool                   `protobuf:"varint,3,opt,name=can_choose_folder,json=canChooseFolder,proto3" json:"can_choose_folder,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
@@ -67,13 +66,6 @@ func (x *ProfilesView) GetRunners() []*ProfileRunner {
 	return nil
 }
 
-func (x *ProfilesView) GetSessionShown() bool {
-	if x != nil {
-		return x.SessionShown
-	}
-	return false
-}
-
 func (x *ProfilesView) GetCanChooseFolder() bool {
 	if x != nil {
 		return x.CanChooseFolder
@@ -85,7 +77,6 @@ type ProfileRunner struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Label         string                 `protobuf:"bytes,2,opt,name=label,proto3" json:"label,omitempty"`
-	Credentials   []string               `protobuf:"bytes,3,rep,name=credentials,proto3" json:"credentials,omitempty"`
 	Warning       string                 `protobuf:"bytes,4,opt,name=warning,proto3" json:"warning,omitempty"`
 	Profiles      []*ProfileRow          `protobuf:"bytes,5,rep,name=profiles,proto3" json:"profiles,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -134,13 +125,6 @@ func (x *ProfileRunner) GetLabel() string {
 		return x.Label
 	}
 	return ""
-}
-
-func (x *ProfileRunner) GetCredentials() []string {
-	if x != nil {
-		return x.Credentials
-	}
-	return nil
 }
 
 func (x *ProfileRunner) GetWarning() string {
@@ -1066,17 +1050,15 @@ var File_qrouton_v1_profiles_proto protoreflect.FileDescriptor
 const file_qrouton_v1_profiles_proto_rawDesc = "" +
 	"\n" +
 	"\x19qrouton/v1/profiles.proto\x12\n" +
-	"qrouton.v1\"\x94\x01\n" +
+	"qrouton.v1\"\x84\x01\n" +
 	"\fProfilesView\x123\n" +
-	"\arunners\x18\x01 \x03(\v2\x19.qrouton.v1.ProfileRunnerR\arunners\x12#\n" +
-	"\rsession_shown\x18\x02 \x01(\bR\fsessionShown\x12*\n" +
-	"\x11can_choose_folder\x18\x03 \x01(\bR\x0fcanChooseFolder\"\xa5\x01\n" +
+	"\arunners\x18\x01 \x03(\v2\x19.qrouton.v1.ProfileRunnerR\arunners\x12*\n" +
+	"\x11can_choose_folder\x18\x03 \x01(\bR\x0fcanChooseFolderJ\x04\b\x02\x10\x03R\rsession_shown\"\x96\x01\n" +
 	"\rProfileRunner\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
-	"\x05label\x18\x02 \x01(\tR\x05label\x12 \n" +
-	"\vcredentials\x18\x03 \x03(\tR\vcredentials\x12\x18\n" +
+	"\x05label\x18\x02 \x01(\tR\x05label\x12\x18\n" +
 	"\awarning\x18\x04 \x01(\tR\awarning\x122\n" +
-	"\bprofiles\x18\x05 \x03(\v2\x16.qrouton.v1.ProfileRowR\bprofiles\"~\n" +
+	"\bprofiles\x18\x05 \x03(\v2\x16.qrouton.v1.ProfileRowR\bprofilesJ\x04\b\x03\x10\x04R\vcredentials\"~\n" +
 	"\n" +
 	"ProfileRow\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +

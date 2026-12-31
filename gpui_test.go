@@ -70,7 +70,7 @@ func TestGPUIRejectsRemovedFlagAndUntrustedCompanionBeforeStartup(t *testing.T) 
 	for _, tc := range []struct{ arg, want string }{
 		{"--attach", "flag provided but not defined: -attach"},
 		{"octopus", errUnknownCommand.Error()},
-		{`--workbench-spec={"host":"forge","socket":"/tmp/x.sock"}`, errOldWindow.Error()},
+		{`--workbench-spec={"socket":"/tmp/x.sock"}`, launch.ErrWorkbenchSpecIncomplete.Error()},
 		{"", errWindowBinary.Error()},
 	} {
 		var args []string
@@ -352,24 +352,6 @@ func TestAFailedLaunchSaysWhyAndExitsWithAnError(t *testing.T) {
 				eventually(t, "the hung window to end", func() bool { return gone(pid) })
 			}
 		})
-	}
-}
-
-// Catches a window from an older release that asks for another one and hears
-// nothing, or is given one that it cannot run.
-func TestAnOldWindowIsToldToCloseAndRunQroutonAgain(t *testing.T) {
-	in := newInstall(t)
-	spec := launch.WorkbenchSpec{Host: "forge", Ready: "window-1", Socket: filepath.Join(in.sockets, "ab.sock")}
-	answer := filepath.Join(in.sockets, spec.Ready)
-	if err := os.WriteFile(answer, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	out, err := exec.CommandContext(t.Context(), in.ports.bin, "--"+workbenchSpecFlag, spec.Marshal()).CombinedOutput()
-	if err == nil || !strings.Contains(string(out), errOldWindow.Error()) {
-		t.Fatalf("an old window's request = %q, %v", out, err)
-	}
-	if said, err := os.ReadFile(answer); err != nil || string(said) != "failed: "+errOldWindow.Error() {
-		t.Fatalf("the old window was told %q, %v", said, err)
 	}
 }
 

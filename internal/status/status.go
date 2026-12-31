@@ -133,7 +133,6 @@ func EmptyFields() Fields {
 type SessionRow struct {
 	Name     string        `json:"name"`
 	Slug     string        `json:"slug"`
-	Initials string        `json:"initials"`
 	Mode     string        `json:"mode"`
 	Repos    []SessionRepo `json:"repos"`
 	Terminal string        `json:"terminal"`
@@ -182,7 +181,6 @@ type AgentSummary struct {
 	Active    int    `json:"active"`
 	Coverage  string `json:"coverage"`
 	Running   bool   `json:"running"`
-	Tools     bool   `json:"tools"`
 	State     string `json:"state"`
 	Reason    string `json:"reason"`
 	Tool      string `json:"tool"`
@@ -198,11 +196,8 @@ type AgentTree struct {
 	// ProfileLabel is empty for the runner's default account.
 	ProfileLabel string `json:"profileLabel"`
 	// Coverage is an optional note about what the runner can report.
-	Coverage string `json:"coverage"`
-	// Tools means the runner reports its tool calls, so an agent between
-	// them can be told apart from one at work.
-	Tools bool        `json:"tools"`
-	Nodes []AgentNode `json:"nodes"`
+	Coverage string      `json:"coverage"`
+	Nodes    []AgentNode `json:"nodes"`
 }
 
 type AgentNode struct {
@@ -210,7 +205,6 @@ type AgentNode struct {
 	Run    string `json:"run"`
 	Parent string `json:"parent"`
 	Root   bool   `json:"root"`
-	Placed bool   `json:"placed"`
 	Type   string `json:"type"`
 	// Stage is the R, P or I a lead works on, and empty for any other agent.
 	Stage       string `json:"stage"`
@@ -223,23 +217,11 @@ type AgentNode struct {
 	Target      string    `json:"target"`
 	Started     time.Time `json:"started"`
 	Finished    time.Time `json:"finished"`
-	ToolCount   int       `json:"toolCount"`
 	Tokens      int       `json:"tokens"`
 	LastMessage string    `json:"lastMessage"`
 	Files       []string  `json:"files"`
 	// Documents are the workflow artifacts among Files, inside the session.
-	Documents []Document       `json:"documents"`
-	Tools     []AgentToolEvent `json:"tools"`
-}
-
-type AgentToolEvent struct {
-	Tool   string    `json:"tool"`
-	Target string    `json:"target"`
-	Start  time.Time `json:"start"`
-	End    time.Time `json:"end"`
-	Failed bool      `json:"failed"`
-	// Abandoned is a call whose turn ended with no result for it.
-	Abandoned bool `json:"abandoned"`
+	Documents []Document `json:"documents"`
 }
 
 type SessionRepo struct {
@@ -394,7 +376,7 @@ func Sessions(root string) []SessionRow {
 		name := m.DisplayName()
 		opened, _ := session.LastOpened(filepath.Join(root, m.Slug))
 		rows = append(rows, SessionRow{
-			Name: name, Slug: m.Slug, Initials: initials(name), Mode: modeLabel(m),
+			Name: name, Slug: m.Slug, Mode: modeLabel(m),
 			Repos: sessionRepos(m), Opened: opened,
 			Sticker: string(m.Sticker), Runner: m.Runner, Profile: m.Profile,
 			Summary: AgentSummary{Attention: AgentAttentionNone, Coverage: AgentCoverageNone},
@@ -434,24 +416,6 @@ func sessionRepos(m session.Manifest) []SessionRepo {
 	}
 	return out
 }
-
-// initials abbreviates a session to the two letters a rail row has room for.
-func initials(name string) string {
-	words := strings.Fields(nonLetter.ReplaceAllString(strings.ToLower(name), fieldSeparator))
-	switch len(words) {
-	case 0:
-		return ""
-	case 1:
-		if len(words[0]) == 1 {
-			return words[0]
-		}
-		return words[0][:2]
-	default:
-		return words[0][:1] + words[1][:1]
-	}
-}
-
-var nonLetter = regexp.MustCompile(`[^a-z0-9]+`)
 
 func documents(root string, scan *titleScan) []Document {
 	out := documentsUnder(sessionpaths.ThoughtsLink(root), sessionpaths.SharedDirName, sessionpaths.ThoughtsDirName, scan, filepath.Base)

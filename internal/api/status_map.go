@@ -80,10 +80,9 @@ func runnerProfiles(r status.RunnerProfiles) *qroutonv1.RunnerProfiles {
 
 func sessionRow(r status.SessionRow) *qroutonv1.SessionRow {
 	return &qroutonv1.SessionRow{
-		Name:     r.Name,
-		Slug:     r.Slug,
-		Initials: r.Initials,
-		Mode:     r.Mode,
+		Name: r.Name,
+		Slug: r.Slug,
+		Mode: r.Mode,
 		Repos: each(r.Repos, func(repo status.SessionRepo) *qroutonv1.SessionRepo {
 			return &qroutonv1.SessionRepo{Name: repo.Name, Role: repo.Role}
 		}),
@@ -113,7 +112,6 @@ func agentSummary(s status.AgentSummary) *qroutonv1.AgentSummary {
 		Active:    int32(s.Active),
 		Coverage:  s.Coverage,
 		Running:   s.Running,
-		Tools:     s.Tools,
 		State:     s.State,
 		Reason:    s.Reason,
 		Tool:      s.Tool,
@@ -154,7 +152,6 @@ func agentTree(t status.AgentTree) *qroutonv1.AgentTree {
 		Provider:      t.Provider,
 		ProviderLabel: t.ProviderLabel,
 		Coverage:      t.Coverage,
-		Tools:         t.Tools,
 		Nodes:         each(t.Nodes, agentNode),
 		ProfileLabel:  t.ProfileLabel,
 	}
@@ -166,7 +163,6 @@ func agentNode(n status.AgentNode) *qroutonv1.AgentNode {
 		Run:         n.Run,
 		Parent:      n.Parent,
 		Root:        n.Root,
-		Placed:      n.Placed,
 		Type:        n.Type,
 		Stage:       n.Stage,
 		Description: n.Description,
@@ -177,22 +173,9 @@ func agentNode(n status.AgentNode) *qroutonv1.AgentNode {
 		Target:      n.Target,
 		Started:     timestamp(n.Started),
 		Finished:    timestamp(n.Finished),
-		ToolCount:   int32(n.ToolCount),
 		Tokens:      int32(n.Tokens),
 		LastMessage: n.LastMessage,
 		Files:       n.Files,
 		Documents:   each(n.Documents, sessionDocument),
-		Tools:       each(n.Tools, agentToolEvent),
-	}
-}
-
-func agentToolEvent(e status.AgentToolEvent) *qroutonv1.AgentToolEvent {
-	return &qroutonv1.AgentToolEvent{
-		Tool:      e.Tool,
-		Target:    e.Target,
-		Start:     timestamp(e.Start),
-		End:       timestamp(e.End),
-		Failed:    e.Failed,
-		Abandoned: e.Abandoned,
 	}
 }

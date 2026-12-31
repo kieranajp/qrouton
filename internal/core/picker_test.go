@@ -76,11 +76,6 @@ func TestPickerLoadReportsTheSessionsBranchAndLocksWhatItHolds(t *testing.T) {
 	if len(fields.Repos) != 2 {
 		t.Fatalf("held repos = %+v", fields.Repos)
 	}
-	for _, held := range fields.Repos {
-		if !held.Locked {
-			t.Fatalf("%s is not locked; a repo the session holds is not composed again", held.Id)
-		}
-	}
 	if fields.Repos[0].Id != "org/svc" || fields.Repos[0].Role != "editing" {
 		t.Fatalf("held repo = %+v", fields.Repos[0])
 	}
