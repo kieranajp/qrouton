@@ -205,6 +205,156 @@ func (x *FirstRunServiceLoginResponse) GetLogin() string {
 	return ""
 }
 
+// FirstRunAccount is an owner whose repositories a session can use.
+type FirstRunAccount struct {
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	Name         string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Repositories int32                  `protobuf:"varint,2,opt,name=repositories,proto3" json:"repositories,omitempty"`
+	// names holds up to six repositories, the most recently pushed first.
+	Names         []string `protobuf:"bytes,3,rep,name=names,proto3" json:"names,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FirstRunAccount) Reset() {
+	*x = FirstRunAccount{}
+	mi := &file_qrouton_v1_first_run_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FirstRunAccount) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FirstRunAccount) ProtoMessage() {}
+
+func (x *FirstRunAccount) ProtoReflect() protoreflect.Message {
+	mi := &file_qrouton_v1_first_run_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FirstRunAccount.ProtoReflect.Descriptor instead.
+func (*FirstRunAccount) Descriptor() ([]byte, []int) {
+	return file_qrouton_v1_first_run_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *FirstRunAccount) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *FirstRunAccount) GetRepositories() int32 {
+	if x != nil {
+		return x.Repositories
+	}
+	return 0
+}
+
+func (x *FirstRunAccount) GetNames() []string {
+	if x != nil {
+		return x.Names
+	}
+	return nil
+}
+
+type FirstRunServiceAccountsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FirstRunServiceAccountsRequest) Reset() {
+	*x = FirstRunServiceAccountsRequest{}
+	mi := &file_qrouton_v1_first_run_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FirstRunServiceAccountsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FirstRunServiceAccountsRequest) ProtoMessage() {}
+
+func (x *FirstRunServiceAccountsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_qrouton_v1_first_run_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FirstRunServiceAccountsRequest.ProtoReflect.Descriptor instead.
+func (*FirstRunServiceAccountsRequest) Descriptor() ([]byte, []int) {
+	return file_qrouton_v1_first_run_proto_rawDescGZIP(), []int{5}
+}
+
+type FirstRunServiceAccountsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Login         string                 `protobuf:"bytes,1,opt,name=login,proto3" json:"login,omitempty"`
+	Accounts      []*FirstRunAccount     `protobuf:"bytes,2,rep,name=accounts,proto3" json:"accounts,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FirstRunServiceAccountsResponse) Reset() {
+	*x = FirstRunServiceAccountsResponse{}
+	mi := &file_qrouton_v1_first_run_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FirstRunServiceAccountsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FirstRunServiceAccountsResponse) ProtoMessage() {}
+
+func (x *FirstRunServiceAccountsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_qrouton_v1_first_run_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FirstRunServiceAccountsResponse.ProtoReflect.Descriptor instead.
+func (*FirstRunServiceAccountsResponse) Descriptor() ([]byte, []int) {
+	return file_qrouton_v1_first_run_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *FirstRunServiceAccountsResponse) GetLogin() string {
+	if x != nil {
+		return x.Login
+	}
+	return ""
+}
+
+func (x *FirstRunServiceAccountsResponse) GetAccounts() []*FirstRunAccount {
+	if x != nil {
+		return x.Accounts
+	}
+	return nil
+}
+
 type FirstRunServiceThoughtsDefaultRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Root          string                 `protobuf:"bytes,1,opt,name=root,proto3" json:"root,omitempty"`
@@ -214,7 +364,7 @@ type FirstRunServiceThoughtsDefaultRequest struct {
 
 func (x *FirstRunServiceThoughtsDefaultRequest) Reset() {
 	*x = FirstRunServiceThoughtsDefaultRequest{}
-	mi := &file_qrouton_v1_first_run_proto_msgTypes[4]
+	mi := &file_qrouton_v1_first_run_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -226,7 +376,7 @@ func (x *FirstRunServiceThoughtsDefaultRequest) String() string {
 func (*FirstRunServiceThoughtsDefaultRequest) ProtoMessage() {}
 
 func (x *FirstRunServiceThoughtsDefaultRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_first_run_proto_msgTypes[4]
+	mi := &file_qrouton_v1_first_run_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -239,7 +389,7 @@ func (x *FirstRunServiceThoughtsDefaultRequest) ProtoReflect() protoreflect.Mess
 
 // Deprecated: Use FirstRunServiceThoughtsDefaultRequest.ProtoReflect.Descriptor instead.
 func (*FirstRunServiceThoughtsDefaultRequest) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_first_run_proto_rawDescGZIP(), []int{4}
+	return file_qrouton_v1_first_run_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *FirstRunServiceThoughtsDefaultRequest) GetRoot() string {
@@ -258,7 +408,7 @@ type FirstRunServiceThoughtsDefaultResponse struct {
 
 func (x *FirstRunServiceThoughtsDefaultResponse) Reset() {
 	*x = FirstRunServiceThoughtsDefaultResponse{}
-	mi := &file_qrouton_v1_first_run_proto_msgTypes[5]
+	mi := &file_qrouton_v1_first_run_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -270,7 +420,7 @@ func (x *FirstRunServiceThoughtsDefaultResponse) String() string {
 func (*FirstRunServiceThoughtsDefaultResponse) ProtoMessage() {}
 
 func (x *FirstRunServiceThoughtsDefaultResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_first_run_proto_msgTypes[5]
+	mi := &file_qrouton_v1_first_run_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -283,7 +433,7 @@ func (x *FirstRunServiceThoughtsDefaultResponse) ProtoReflect() protoreflect.Mes
 
 // Deprecated: Use FirstRunServiceThoughtsDefaultResponse.ProtoReflect.Descriptor instead.
 func (*FirstRunServiceThoughtsDefaultResponse) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_first_run_proto_rawDescGZIP(), []int{5}
+	return file_qrouton_v1_first_run_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *FirstRunServiceThoughtsDefaultResponse) GetThoughts() string {
@@ -302,7 +452,7 @@ type FirstRunServiceSaveRequest struct {
 
 func (x *FirstRunServiceSaveRequest) Reset() {
 	*x = FirstRunServiceSaveRequest{}
-	mi := &file_qrouton_v1_first_run_proto_msgTypes[6]
+	mi := &file_qrouton_v1_first_run_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -314,7 +464,7 @@ func (x *FirstRunServiceSaveRequest) String() string {
 func (*FirstRunServiceSaveRequest) ProtoMessage() {}
 
 func (x *FirstRunServiceSaveRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_first_run_proto_msgTypes[6]
+	mi := &file_qrouton_v1_first_run_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -327,7 +477,7 @@ func (x *FirstRunServiceSaveRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FirstRunServiceSaveRequest.ProtoReflect.Descriptor instead.
 func (*FirstRunServiceSaveRequest) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_first_run_proto_rawDescGZIP(), []int{6}
+	return file_qrouton_v1_first_run_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *FirstRunServiceSaveRequest) GetInput() *FirstRunInput {
@@ -346,7 +496,7 @@ type FirstRunServiceSaveResponse struct {
 
 func (x *FirstRunServiceSaveResponse) Reset() {
 	*x = FirstRunServiceSaveResponse{}
-	mi := &file_qrouton_v1_first_run_proto_msgTypes[7]
+	mi := &file_qrouton_v1_first_run_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -358,7 +508,7 @@ func (x *FirstRunServiceSaveResponse) String() string {
 func (*FirstRunServiceSaveResponse) ProtoMessage() {}
 
 func (x *FirstRunServiceSaveResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_first_run_proto_msgTypes[7]
+	mi := &file_qrouton_v1_first_run_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -371,7 +521,7 @@ func (x *FirstRunServiceSaveResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FirstRunServiceSaveResponse.ProtoReflect.Descriptor instead.
 func (*FirstRunServiceSaveResponse) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_first_run_proto_rawDescGZIP(), []int{7}
+	return file_qrouton_v1_first_run_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *FirstRunServiceSaveResponse) GetResult() *FirstRunResult {
@@ -395,7 +545,15 @@ const file_qrouton_v1_first_run_proto_rawDesc = "" +
 	"\vrelaunching\x18\x01 \x01(\bR\vrelaunching\"\x1d\n" +
 	"\x1bFirstRunServiceLoginRequest\"4\n" +
 	"\x1cFirstRunServiceLoginResponse\x12\x14\n" +
-	"\x05login\x18\x01 \x01(\tR\x05login\";\n" +
+	"\x05login\x18\x01 \x01(\tR\x05login\"_\n" +
+	"\x0fFirstRunAccount\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\"\n" +
+	"\frepositories\x18\x02 \x01(\x05R\frepositories\x12\x14\n" +
+	"\x05names\x18\x03 \x03(\tR\x05names\" \n" +
+	"\x1eFirstRunServiceAccountsRequest\"p\n" +
+	"\x1fFirstRunServiceAccountsResponse\x12\x14\n" +
+	"\x05login\x18\x01 \x01(\tR\x05login\x127\n" +
+	"\baccounts\x18\x02 \x03(\v2\x1b.qrouton.v1.FirstRunAccountR\baccounts\";\n" +
 	"%FirstRunServiceThoughtsDefaultRequest\x12\x12\n" +
 	"\x04root\x18\x01 \x01(\tR\x04root\"D\n" +
 	"&FirstRunServiceThoughtsDefaultResponse\x12\x1a\n" +
@@ -403,9 +561,10 @@ const file_qrouton_v1_first_run_proto_rawDesc = "" +
 	"\x1aFirstRunServiceSaveRequest\x12/\n" +
 	"\x05input\x18\x01 \x01(\v2\x19.qrouton.v1.FirstRunInputR\x05input\"Q\n" +
 	"\x1bFirstRunServiceSaveResponse\x122\n" +
-	"\x06result\x18\x01 \x01(\v2\x1a.qrouton.v1.FirstRunResultR\x06result2\xc0\x02\n" +
+	"\x06result\x18\x01 \x01(\v2\x1a.qrouton.v1.FirstRunResultR\x06result2\xa5\x03\n" +
 	"\x0fFirstRunService\x12Z\n" +
-	"\x05Login\x12'.qrouton.v1.FirstRunServiceLoginRequest\x1a(.qrouton.v1.FirstRunServiceLoginResponse\x12x\n" +
+	"\x05Login\x12'.qrouton.v1.FirstRunServiceLoginRequest\x1a(.qrouton.v1.FirstRunServiceLoginResponse\x12c\n" +
+	"\bAccounts\x12*.qrouton.v1.FirstRunServiceAccountsRequest\x1a+.qrouton.v1.FirstRunServiceAccountsResponse\x12x\n" +
 	"\x0fThoughtsDefault\x121.qrouton.v1.FirstRunServiceThoughtsDefaultRequest\x1a2.qrouton.v1.FirstRunServiceThoughtsDefaultResponse\x12W\n" +
 	"\x04Save\x12&.qrouton.v1.FirstRunServiceSaveRequest\x1a'.qrouton.v1.FirstRunServiceSaveResponseBDZBgithub.com/kieranajp/qrouton/internal/api/gen/qrouton/v1;qroutonv1b\x06proto3"
 
@@ -421,31 +580,37 @@ func file_qrouton_v1_first_run_proto_rawDescGZIP() []byte {
 	return file_qrouton_v1_first_run_proto_rawDescData
 }
 
-var file_qrouton_v1_first_run_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
+var file_qrouton_v1_first_run_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
 var file_qrouton_v1_first_run_proto_goTypes = []any{
 	(*FirstRunInput)(nil),                          // 0: qrouton.v1.FirstRunInput
 	(*FirstRunResult)(nil),                         // 1: qrouton.v1.FirstRunResult
 	(*FirstRunServiceLoginRequest)(nil),            // 2: qrouton.v1.FirstRunServiceLoginRequest
 	(*FirstRunServiceLoginResponse)(nil),           // 3: qrouton.v1.FirstRunServiceLoginResponse
-	(*FirstRunServiceThoughtsDefaultRequest)(nil),  // 4: qrouton.v1.FirstRunServiceThoughtsDefaultRequest
-	(*FirstRunServiceThoughtsDefaultResponse)(nil), // 5: qrouton.v1.FirstRunServiceThoughtsDefaultResponse
-	(*FirstRunServiceSaveRequest)(nil),             // 6: qrouton.v1.FirstRunServiceSaveRequest
-	(*FirstRunServiceSaveResponse)(nil),            // 7: qrouton.v1.FirstRunServiceSaveResponse
+	(*FirstRunAccount)(nil),                        // 4: qrouton.v1.FirstRunAccount
+	(*FirstRunServiceAccountsRequest)(nil),         // 5: qrouton.v1.FirstRunServiceAccountsRequest
+	(*FirstRunServiceAccountsResponse)(nil),        // 6: qrouton.v1.FirstRunServiceAccountsResponse
+	(*FirstRunServiceThoughtsDefaultRequest)(nil),  // 7: qrouton.v1.FirstRunServiceThoughtsDefaultRequest
+	(*FirstRunServiceThoughtsDefaultResponse)(nil), // 8: qrouton.v1.FirstRunServiceThoughtsDefaultResponse
+	(*FirstRunServiceSaveRequest)(nil),             // 9: qrouton.v1.FirstRunServiceSaveRequest
+	(*FirstRunServiceSaveResponse)(nil),            // 10: qrouton.v1.FirstRunServiceSaveResponse
 }
 var file_qrouton_v1_first_run_proto_depIdxs = []int32{
-	0, // 0: qrouton.v1.FirstRunServiceSaveRequest.input:type_name -> qrouton.v1.FirstRunInput
-	1, // 1: qrouton.v1.FirstRunServiceSaveResponse.result:type_name -> qrouton.v1.FirstRunResult
-	2, // 2: qrouton.v1.FirstRunService.Login:input_type -> qrouton.v1.FirstRunServiceLoginRequest
-	4, // 3: qrouton.v1.FirstRunService.ThoughtsDefault:input_type -> qrouton.v1.FirstRunServiceThoughtsDefaultRequest
-	6, // 4: qrouton.v1.FirstRunService.Save:input_type -> qrouton.v1.FirstRunServiceSaveRequest
-	3, // 5: qrouton.v1.FirstRunService.Login:output_type -> qrouton.v1.FirstRunServiceLoginResponse
-	5, // 6: qrouton.v1.FirstRunService.ThoughtsDefault:output_type -> qrouton.v1.FirstRunServiceThoughtsDefaultResponse
-	7, // 7: qrouton.v1.FirstRunService.Save:output_type -> qrouton.v1.FirstRunServiceSaveResponse
-	5, // [5:8] is the sub-list for method output_type
-	2, // [2:5] is the sub-list for method input_type
-	2, // [2:2] is the sub-list for extension type_name
-	2, // [2:2] is the sub-list for extension extendee
-	0, // [0:2] is the sub-list for field type_name
+	4,  // 0: qrouton.v1.FirstRunServiceAccountsResponse.accounts:type_name -> qrouton.v1.FirstRunAccount
+	0,  // 1: qrouton.v1.FirstRunServiceSaveRequest.input:type_name -> qrouton.v1.FirstRunInput
+	1,  // 2: qrouton.v1.FirstRunServiceSaveResponse.result:type_name -> qrouton.v1.FirstRunResult
+	2,  // 3: qrouton.v1.FirstRunService.Login:input_type -> qrouton.v1.FirstRunServiceLoginRequest
+	5,  // 4: qrouton.v1.FirstRunService.Accounts:input_type -> qrouton.v1.FirstRunServiceAccountsRequest
+	7,  // 5: qrouton.v1.FirstRunService.ThoughtsDefault:input_type -> qrouton.v1.FirstRunServiceThoughtsDefaultRequest
+	9,  // 6: qrouton.v1.FirstRunService.Save:input_type -> qrouton.v1.FirstRunServiceSaveRequest
+	3,  // 7: qrouton.v1.FirstRunService.Login:output_type -> qrouton.v1.FirstRunServiceLoginResponse
+	6,  // 8: qrouton.v1.FirstRunService.Accounts:output_type -> qrouton.v1.FirstRunServiceAccountsResponse
+	8,  // 9: qrouton.v1.FirstRunService.ThoughtsDefault:output_type -> qrouton.v1.FirstRunServiceThoughtsDefaultResponse
+	10, // 10: qrouton.v1.FirstRunService.Save:output_type -> qrouton.v1.FirstRunServiceSaveResponse
+	7,  // [7:11] is the sub-list for method output_type
+	3,  // [3:7] is the sub-list for method input_type
+	3,  // [3:3] is the sub-list for extension type_name
+	3,  // [3:3] is the sub-list for extension extendee
+	0,  // [0:3] is the sub-list for field type_name
 }
 
 func init() { file_qrouton_v1_first_run_proto_init() }
@@ -459,7 +624,7 @@ func file_qrouton_v1_first_run_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_qrouton_v1_first_run_proto_rawDesc), len(file_qrouton_v1_first_run_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   8,
+			NumMessages:   11,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

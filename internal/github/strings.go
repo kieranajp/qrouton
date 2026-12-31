@@ -45,6 +45,10 @@ const (
 	branchVariableFormat = "b%d"
 	pullsPageSize        = 50
 	variableSeparator    = ", "
+
+	accountRepositories = "first: 6, orderBy: {field: PUSHED_AT, direction: DESC}) { totalCount nodes { name } }"
+	accountsQuery       = "query { viewer { login repositories(ownerAffiliations: OWNER, " + accountRepositories +
+		" organizations(first: 100) { nodes { login repositories(" + accountRepositories + " } } } }"
 )
 
 const (

@@ -7,6 +7,9 @@ option go_package = "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1;qr
 // FirstRunService answers the welcome screens.
 service FirstRunService {
   rpc Login(FirstRunServiceLoginRequest) returns (FirstRunServiceLoginResponse);
+  // Accounts lists the signed-in account and its organisations. A failure is an
+  // error, so it never reads as having none.
+  rpc Accounts(FirstRunServiceAccountsRequest) returns (FirstRunServiceAccountsResponse);
   rpc ThoughtsDefault(FirstRunServiceThoughtsDefaultRequest) returns (FirstRunServiceThoughtsDefaultResponse);
   // Save writes the answers. One that moves the sessions root starts a
   // successor and asks this workbench to quit, after Save returns.
@@ -27,6 +30,21 @@ message FirstRunServiceLoginRequest {}
 
 message FirstRunServiceLoginResponse {
   string login = 1;
+}
+
+// FirstRunAccount is an owner whose repositories a session can use.
+message FirstRunAccount {
+  string name = 1;
+  int32 repositories = 2;
+  // names holds up to six repositories, the most recently pushed first.
+  repeated string names = 3;
+}
+
+message FirstRunServiceAccountsRequest {}
+
+message FirstRunServiceAccountsResponse {
+  string login = 1;
+  repeated FirstRunAccount accounts = 2;
 }
 
 message FirstRunServiceThoughtsDefaultRequest {
