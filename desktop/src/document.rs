@@ -1112,7 +1112,16 @@ impl DocumentPane {
                 },
             ));
         } else {
-            bar = bar.child(title.icon.render(false));
+            // Anything the reader doesn't know draws as plain text, such as a config file.
+            let file = !path.is_empty() && !matches!(doc.format.as_str(), "markdown" | "diff");
+            bar = bar.child(if file {
+                CODE.apply(mono(div()))
+                    .flex_none()
+                    .text_color(rgb(TEXT))
+                    .child("File")
+            } else {
+                title.icon.render(false)
+            });
             let copied_path =
                 matches!(&self.inputs.copied,Some(Copied::Path(target)) if target==id);
             let copied = matches!(&self.inputs.copied,Some(Copied::Document(target)) if target==id);
@@ -1494,7 +1503,22 @@ impl DocumentPane {
             } else {
                 SIDEBAR
             };
-            row = row.pr(units(margin)).child(
+            row = row.pr(units(margin));
+            if marked {
+                // Behind the number, over the whole height of the row.
+                row = row.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .left_0()
+                        .w(units(width))
+                        .bg(rgb(GOLD))
+                        .when(first, |d| d.rounded_tl(units(2.)))
+                        .when(last, |d| d.rounded_bl(units(2.))),
+                );
+            }
+            row = row.child(
                 number
                     .apply(mono(div()))
                     .flex_none()
@@ -1507,7 +1531,6 @@ impl DocumentPane {
                             .text_color(rgb(ON_TAG))
                             .font_weight(FontWeight::BOLD)
                             .pr(units(4.))
-                            .h_full()
                     })
                     .when(block.level == 1, |d| d.pt(units(6.)))
                     .when(block.well && block.top && !joined.0, |d| {
@@ -1528,12 +1551,28 @@ impl DocumentPane {
             Style::Metadata => row.text_color(rgb(DIM)),
             _ => row,
         };
+        // What stands in for a diagram touches the first line of its source.
+        let under_status = source
+            .artifact
+            .diagrams
+            .iter()
+            .any(|d| d.start + 1 == i && !d.clone().any(|line| reader.exposed(line)));
+        let above = match parsed {
+            Some(parsed) if !joined.0 && !under_status => {
+                let row = if opens { &source.blocks[i + 1] } else { parsed };
+                row.gap
+            }
+            _ => 0.,
+        };
+        // The space between two pointed lines belongs to the block they make.
+        let inside = marked && !first && parsed.is_some_and(|b| b.level != 2);
         if marked {
             row = row
                 .bg(rgb(POINTED))
                 .text_color(rgb(BRIGHT))
+                .when(inside, |d| d.pt(units(above)))
                 .when(first, |d| {
-                    d.mt(units(16.)).pt(units(12.)).child(
+                    d.mt(units(16.)).pt(units(12.)).rounded_t(units(2.)).child(
                         CAPTION
                             .apply(div())
                             .absolute()
@@ -1550,6 +1589,7 @@ impl DocumentPane {
                 })
                 .when(last, |d| {
                     d.pb(units(10.))
+                        .rounded_b(units(2.))
                         .border_b(units(STRONG_DEPTH))
                         .border_color(rgb(GOLD))
                         .mb(units(12.))
@@ -1580,19 +1620,6 @@ impl DocumentPane {
             content
         };
         let Some(parsed) = parsed else { return content };
-        // What stands in for a diagram touches the first line of its source.
-        let under_status = source
-            .artifact
-            .diagrams
-            .iter()
-            .any(|d| d.start + 1 == i && !d.clone().any(|line| reader.exposed(line)));
-        let above = if joined.0 || under_status {
-            0.
-        } else if opens {
-            source.blocks[i + 1].gap
-        } else {
-            parsed.gap
-        };
         if selected
             && reader.structured() == Some(crate::artifacts::Kind::Research)
             && let Some(n) = source
@@ -1722,7 +1749,7 @@ impl DocumentPane {
         } else {
             above
         };
-        if gap == 0. {
+        if gap == 0. || inside {
             return content;
         }
         column()

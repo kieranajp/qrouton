@@ -402,8 +402,9 @@ fn review(this: &mut Workbench, op: Op, window: &mut Window, cx: &mut Context<Wo
 }
 
 const NOTE: &str = "# Retry rules\n\nA retry is **safe** when the provider sees the same `Idempotency-Key`.\n\n\
-## Backoff\n\n- Wait 1 s, then double it\n- Give up after 24 hours\n\n\
-| Attempt | Wait |\n|---|---|\n| 1 | 1 s |\n| 2 | 2 s |\n\n\
+## Backoff\n\n- Wait 1 s, then double it, whatever [the provider](https://example.com/retries) says about how long to leave it\n- Give up after 24 hours\n  - Tell the merchant\n\n\
+| Attempt | Wait | Seconds | Rounded once |\n|---|---|---|---|\n| First | One second | 1 | 1.075163 |\n| Second | Two | 2 | 2.15 |\n\n\
+### Checked so far\n\n1. March, all currencies\n2. November\n\n- [x] Refunds\n- [ ] Fees\n\n\
 ```go\nfunc Backoff(n int) time.Duration {\n\treturn time.Second << n\n}\n```\n";
 
 const PLAN: &str = "# One workbench, several clients\n\n\
@@ -519,6 +520,37 @@ fn spec_question() {
         review(this, Op::Pick("A".into()), window, cx);
         rewrite(this, "Whose viewport should", "Which viewport does", cx);
     });
+}
+
+/// A line the agent points at, and a file that is not Markdown.
+#[test]
+#[ignore]
+fn pointed_note() {
+    let sizes = [SIZES[1], SIZES[4]];
+    let note = |line: i32, to: i32| {
+        move || {
+            let mut view = reading("", "", "docs/retries.md", NOTE);
+            let doc = Arc::make_mut(view.documents.get_mut("page").unwrap());
+            (doc.line, doc.to) = (line, to);
+            view
+        }
+    };
+    draw("document-pointed", &sizes, None, note(3, 3), |_, _, _| ());
+    draw(
+        "document-pointed-list",
+        &sizes,
+        None,
+        note(7, 8),
+        |_, _, _| (),
+    );
+    let file = || {
+        let text = "# Limits for the settlement job\n\nsettlement:\n  runs_at: \"02:00\"\n";
+        let mut view = reading("", "", "src/ledger/config/settlement.yaml", text);
+        Arc::make_mut(view.documents.get_mut("page").unwrap()).format = String::new();
+        view.surfaces.tabs[1].format = String::new();
+        view
+    };
+    draw("document-file", &sizes, None, file, |_, _, _| ());
 }
 
 /// Code in a page, in a spec's decision and in an open research section.

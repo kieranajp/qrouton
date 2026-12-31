@@ -56,6 +56,7 @@ pub const CODE_TYPE: u32 = CRUMB_INKS[3];
 pub const DIM: u32 = 0xa1a8c5;
 pub const QUIET: u32 = 0x8d93af;
 pub const MARK: u32 = 0x7b819b;
+pub const LIST_SQUARE: u32 = 0x60657e;
 pub const SOFT: u32 = 0xafb5d4;
 pub const BLUE: u32 = 0x8aadf4;
 pub const ACCENT_TEXT: u32 = 0xa9c3f7;

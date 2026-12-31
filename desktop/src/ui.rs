@@ -1187,14 +1187,19 @@ impl Control {
         ink: u32,
         open: bool,
     ) -> Self {
-        Self::disclosure(id, label.text.clone(), "", open).content(|d| {
-            d.aria_description(detail.clone())
+        let arrow = if open { Icon::Down } else { Icon::Right };
+        Self::new(id, label.text.clone(), Role::Button).content(|d| {
+            d.aria_expanded(open)
+                .aria_description(detail.clone())
+                .justify_start()
+                .gap(units(9.))
                 .h_auto()
                 .w_full()
                 .min_h(units(44.))
                 .px_0()
                 .py(units(8.))
                 .whitespace_normal()
+                .child(icon(arrow, DIM).size(units(13.)))
                 .child(
                     crate::theme::heading(READER_SUBHEADING)
                         .flex_1()

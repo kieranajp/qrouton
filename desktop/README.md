@@ -299,6 +299,11 @@ lists them by section, in the document's order, and shows each finding's
 impact beside it. A notice above the document names anything in the audit
 that qrouton cannot match. You can still triage and send.
 
+Press a finding's location to open the file at its line in your editor, in a
+tab. The path can start at the session's folder or at a repository's root. If
+two repositories have the file, nothing opens and the window says so. Files
+outside the session never open.
+
 If the agent removes a finding you decided, the audit’s list keeps your
 decision and note to copy or discard. The notice goes if the finding
 returns, and lasts until you close the window.

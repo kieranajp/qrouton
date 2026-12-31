@@ -10,6 +10,9 @@ use std::{collections::HashMap, ops::Range};
 
 pub(crate) use render::{Marks, Page, Sheet, WELL_ABOVE, page_row};
 
+/// Stands for the square before an item in a list without numbers.
+const BULLET: &str = "▪";
+
 #[derive(Default)]
 pub(crate) struct Block {
     pub level: u8,
@@ -382,7 +385,7 @@ pub(crate) fn parse(text: &str, brief: bool) -> Vec<Block> {
                     *n = n.saturating_add(1);
                     marker
                 } else {
-                    "▪".into()
+                    BULLET.into()
                 });
             }
             Event::TaskListMarker(done) => rows[i].task = Some(done),
@@ -528,11 +531,14 @@ pub(crate) fn parse(text: &str, brief: bool) -> Vec<Block> {
             row.gap = match previous {
                 _ if row.table_head => 18.,
                 _ if row.level == 2 => 34.,
-                Some(2) => 8.,
-                Some(level) if blank || level > 0 || row.level > 0 => 13.,
+                Some((2, _)) => 8.,
+                Some(_) if row.level == 3 => 22.,
+                Some((3, _)) => 6.,
+                Some((_, true)) if row.marker.is_some() => 7.,
+                Some((level, _)) if blank || level > 0 || row.level > 0 => 13.,
                 _ => 0.,
             };
-            previous = Some(row.level);
+            previous = Some((row.level, row.depth > 0));
             blank = false;
         }
     }

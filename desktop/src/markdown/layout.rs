@@ -56,17 +56,31 @@ impl Layout {
 
 pub(super) struct Table {
     rows: Vec<Vec<Rc<Cell>>>,
+    /// Which columns hold only numbers under their heading.
+    pub(super) numeric: Vec<bool>,
     widths: RefCell<Option<Rc<Widths>>>,
+}
+
+fn number(text: &str) -> bool {
+    text.contains(|c: char| c.is_ascii_digit()) && text.replace(',', "").parse::<f64>().is_ok()
 }
 
 impl Table {
     pub(super) fn new(rows: &[Block]) -> Self {
+        let rows: Vec<_> = rows
+            .iter()
+            .filter(|r| !r.cells.is_empty())
+            .map(|r| r.cells.clone())
+            .collect();
+        let columns = rows.iter().map(Vec::len).max().unwrap_or_default();
+        let numeric = |j: usize| {
+            let cells = rows.iter().skip(1).filter_map(|row| row.get(j));
+            let mut filled = cells.map(|c| c.text.trim()).filter(|t| !t.is_empty());
+            filled.next().is_some_and(number) && filled.all(number)
+        };
         Self {
-            rows: rows
-                .iter()
-                .filter(|r| !r.cells.is_empty())
-                .map(|r| r.cells.clone())
-                .collect(),
+            numeric: (0..columns).map(numeric).collect(),
+            rows,
             widths: Default::default(),
         }
     }
@@ -141,6 +155,11 @@ fn columns(natural: &[Pixels], width: Pixels, scale: f32) -> Vec<Pixels> {
     let mut left = width - px(GAP) * scale * count.saturating_sub(1) as f32;
     if left < px(40.) * scale * count as f32 {
         return Vec::new();
+    }
+    let wanted: Pixels = natural.iter().map(|w| w.ceil()).sum();
+    if wanted <= left {
+        let share = (left - wanted) / count.max(1) as f32;
+        return natural.iter().map(|w| w.ceil() + share).collect();
     }
     let mut widths = Vec::with_capacity(count);
     for (i, &want) in natural.iter().enumerate() {
@@ -440,14 +459,30 @@ fn late_rows_size_the_whole_table_once_per_scale_and_narrow_columns_stack() {
     let table = blocks[0].table.as_ref().unwrap();
     let measure = |rem| table.measure(px(rem), |cell, _| px(cell.text.len() as f32 * rem / 2.));
     let widths = measure(16.);
-    assert_eq!(widths.at(px(400.)).as_slice(), [px(56.), px(32.), px(280.)]);
+    assert_eq!(
+        widths.at(px(392.)).as_slice(),
+        [px(136.), px(112.), px(112.)]
+    );
     let cached = table.measure(px(16.), |_, _| panic!("remeasured on resize"));
-    assert_eq!(cached.at(px(155.)).as_slice(), [px(41.), px(32.), px(50.)]);
+    assert_eq!(cached.at(px(155.)).as_slice(), [px(57.), px(33.), px(33.)]);
     assert!(cached.at(px(150.)).is_empty());
     assert_eq!(
         measure(20.).at(px(400.)).as_slice(),
-        [px(70.), px(40.), px(250.)]
+        [px(140.), px(110.), px(110.)]
     );
+    // Without room for all of them, the last column takes what the others leave.
+    let tight = columns(&[px(300.), px(50.), px(300.)], px(400.), 1.);
+    assert_eq!(tight, [px(176.), px(50.), px(142.)]);
+}
+
+// Catches a heading left over the far side of its numbers, or words pushed to the right.
+#[test]
+fn a_column_of_numbers_aligns_right_with_its_heading() {
+    let source =
+        "Step|Today|Empty|Mixed|Big\n-|-|-|-|-\nFee|0.32||1|1,200\nPaid|10.76||none|3\nLeft|||2|";
+    let blocks = super::parse(source, false);
+    let numeric = &blocks[0].table.as_ref().unwrap().numeric;
+    assert_eq!(numeric, &[false, true, false, false, true]);
 }
 
 #[test]

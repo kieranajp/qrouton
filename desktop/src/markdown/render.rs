@@ -154,6 +154,8 @@ impl Cell {
 
 pub(crate) const WELL_ABOVE: f32 = 12.;
 const WELL_BELOW: f32 = 13.;
+/// From a list item's square or number to its words.
+const LIST_INDENT: f32 = 20.;
 const COPY_RIGHT: f32 = 8.;
 const COPY_WIDTH: f32 = 62.;
 
@@ -268,14 +270,13 @@ pub(crate) fn page_row(
         })
         .when(marks.pointed, |d| d.aria_description("Agent pointed here"))
         .when(block.level > 0, |d| d.aria_level(block.level as usize));
-    let mut body = div()
-        .flex()
-        .flex_1()
-        .min_w_0()
-        .items_start()
-        .ml(units(block.depth.saturating_sub(1).min(5) as f32 * 16.));
+    let mut body = div().flex().flex_1().min_w_0().items_start().ml(units(
+        block.depth.saturating_sub(1).min(5) as f32 * LIST_INDENT,
+    ));
     body = match (brief, block.level) {
-        (_, 0) => body,
+        (_, 0) => body.when(block.depth > 0 && !marks.pointed, |d| {
+            d.text_color(rgb(TEXT))
+        }),
         _ if marks.tight => tight(heading_text(TASK_GROUP.apply(body))),
         (false, 1) => heading_text(READER_TITLE.apply(body)),
         (false, 2) => heading_text(READER_SECTION.apply(body)),
@@ -343,11 +344,20 @@ pub(crate) fn page_row(
     } else if let Some(marker) = &block.marker {
         body = body.child(
             div()
-                .min_w(units(18.))
-                .pr(units(GAP))
+                .min_w(units(LIST_INDENT))
                 .flex_none()
                 .text_color(rgb(DIM))
-                .child(marker.clone()),
+                .map(|d| {
+                    if marker != BULLET {
+                        return d.pr(units(GAP)).child(marker.clone());
+                    }
+                    // The space gives the square the height of the first line to sit in.
+                    d.flex()
+                        .items_center()
+                        .pl(units(2.))
+                        .child(" ")
+                        .child(div().absolute().size(units(6.)).bg(rgb(LIST_SQUARE)))
+                }),
         );
     }
     let measured = block.table.is_some()
@@ -364,7 +374,6 @@ pub(crate) fn page_row(
         let mut icons = Vec::new();
         for (range, url) in &cell.links {
             let (action, tip) = sheet.link(&page, url);
-            let open = matches!(action, Intent::Open(_));
             if let Intent::Open(path) = &action {
                 let icon = sheet.links.icon(path);
                 let start = range.end - cell.text[range.clone()].trim_start().len();
@@ -377,16 +386,10 @@ pub(crate) fn page_row(
             links.push((
                 range.clone(),
                 HighlightStyle {
-                    color: Some(
-                        rgb(if open || marks.plan {
-                            ACCENT_TEXT
-                        } else {
-                            BRIGHT
-                        })
-                        .into(),
-                    ),
+                    color: Some(rgb(ACCENT_TEXT).into()),
                     underline: Some(UnderlineStyle {
                         thickness: px(1.),
+                        color: Some(rgb(ACCENT_TEXT).opacity(0.4).into()),
                         ..Default::default()
                     }),
                     ..Default::default()
@@ -636,10 +639,12 @@ impl Element for Measured {
             .w(bounds.size.width)
             .when(stacked, |d| d.flex_col())
             .when(!stacked, |d| d.gap(units(layout::GAP)));
-        for (col, (width, pieces)) in self.columns.take().unwrap().into_iter().zip(columns) {
+        let numeric = self.table.as_ref().filter(|_| !stacked);
+        let numeric = |j: usize| numeric.is_some_and(|t| t.numeric.get(j) == Some(&true));
+        let cells = self.columns.take().unwrap().into_iter().zip(columns);
+        for (j, (col, (width, pieces))) in cells.enumerate() {
             let mut lines = column().w_full();
-            let numeric =
-                !stacked && row.table.is_some() && col.cell.text.trim().parse::<f64>().is_ok();
+            let numeric = numeric(j);
             let start = || {
                 div()
                     .flex()
