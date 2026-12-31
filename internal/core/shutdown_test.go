@@ -9,6 +9,7 @@ import (
 
 	"github.com/kieranajp/qrouton/internal/config"
 	"github.com/kieranajp/qrouton/internal/github"
+	"github.com/kieranajp/qrouton/internal/placement"
 	"github.com/kieranajp/qrouton/internal/session"
 	"github.com/kieranajp/qrouton/internal/vault"
 )
@@ -193,4 +194,29 @@ func TestShutdownWaitsForADashboardRefresh(t *testing.T) {
 	if !finished.Load() {
 		t.Fatal("the dashboard refresh was still running after Shutdown")
 	}
+}
+
+// Catches Shutdown returning while the placement check still runs, free to write
+// config.json after the workbench has gone.
+func TestShutdownWaitsForThePlacementCheck(t *testing.T) {
+	c := shutdownCore(t, nil)
+	scanning, release := make(chan struct{}), make(chan struct{})
+	c.Placement.scan = func(*config.Config) (placement.Report, error) {
+		close(scanning)
+		<-release
+		return placement.Report{}, nil
+	}
+	c.Placement.CheckInBackground()
+	<-scanning
+	done := make(chan struct{})
+	go func() { c.Shutdown(); close(done) }()
+	// Shutdown ends this context before it waits for the check.
+	<-c.ctx.Done()
+	select {
+	case <-done:
+		t.Fatal("Shutdown returned with the placement check still running")
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(release)
+	<-done
 }

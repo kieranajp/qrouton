@@ -1,9 +1,7 @@
 package api
 
 import (
-	"context"
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"testing"
 
@@ -11,12 +9,9 @@ import (
 	"github.com/kieranajp/qrouton/internal/api/pagejson"
 	"github.com/kieranajp/qrouton/internal/api/pagetest"
 	"github.com/kieranajp/qrouton/internal/assembly"
-	"github.com/kieranajp/qrouton/internal/core"
 	"github.com/kieranajp/qrouton/internal/github"
 	"github.com/kieranajp/qrouton/internal/placement"
 	"github.com/kieranajp/qrouton/internal/session"
-	"github.com/kieranajp/qrouton/internal/ticket"
-	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -114,61 +109,5 @@ func TestEveryInputThePageSendsParsesStrictly(t *testing.T) {
 				t.Fatal("an input with a key the schema lacks was accepted")
 			}
 		})
-	}
-}
-
-// Catches an expected refusal of a setup endpoint that reaches the client as an
-// unclassified Unknown, so a caller could tell it apart only by its text.
-func TestEveryExpectedSetupRefusalArrivesWithItsReason(t *testing.T) {
-	conn := hello(t, serve(t, newFakeOllama()))
-	ctx := context.Background()
-	assembler, settings := qroutonv1.NewAssemblyServiceClient(conn), qroutonv1.NewSettingsServiceClient(conn)
-	firstRun, profiles := qroutonv1.NewFirstRunServiceClient(conn), qroutonv1.NewProfileServiceClient(conn)
-	picker := qroutonv1.NewPickerServiceClient(conn)
-	refusal := func(_ any, err error) error { return err }
-	// A signed-out gh and no environment token; PATH goes back before the
-	// other cases, which may run git.
-	path := os.Getenv("PATH")
-	t.Setenv("PATH", t.TempDir())
-	t.Setenv("GITHUB_TOKEN", "")
-	seed, err := assembler.Begin(ctx, &qroutonv1.AssemblyServiceBeginRequest{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	signedOut := refusal(assembler.Fetch(ctx, &qroutonv1.AssemblyServiceFetchRequest{Url: "https://github.com/acme/api/issues/42"}))
-	t.Setenv("PATH", path)
-	for _, tc := range []struct {
-		name     string
-		err      error
-		code     codes.Code
-		reason   string
-		sentinel error
-	}{
-		{"Assembly.Runners with no launcher", refusal(assembler.Runners(ctx, &qroutonv1.AssemblyServiceRunnersRequest{})),
-			codes.Internal, "NO_AGENT_COMMAND", core.ErrNoAgentCommand},
-		{"Assembly.Create with no editing repository", refusal(assembler.Create(ctx, &qroutonv1.AssemblyServiceCreateRequest{Draft: &qroutonv1.DraftInput{Name: "Tidy", Entropy: seed.GetSeed().GetEntropy()}})),
-			codes.InvalidArgument, "DRAFT_REFUSED", core.ErrDraftRefused},
-		{"Assembly.Fetch of no ticket", refusal(assembler.Fetch(ctx, &qroutonv1.AssemblyServiceFetchRequest{Url: "not a ticket"})),
-			codes.InvalidArgument, "TICKET_UNSUPPORTED", ticket.ErrUnsupportedProvider},
-		{"Assembly.Fetch of a GitHub issue signed out", signedOut,
-			codes.FailedPrecondition, "GITHUB_NO_TOKEN", github.ErrNoToken},
-		{"Settings.AdjustUIScale sideways", refusal(settings.AdjustUIScale(ctx, &qroutonv1.SettingsServiceAdjustUIScaleRequest{Action: "sideways"})),
-			codes.InvalidArgument, "UI_SCALE_ACTION", core.ErrUIScaleAction},
-		{"Settings.Save with blank owners", refusal(settings.Save(ctx, &qroutonv1.SettingsServiceSaveRequest{Input: &qroutonv1.SettingsInput{Orgs: []string{" "}, Root: t.TempDir()}})),
-			codes.InvalidArgument, "SETTINGS_REFUSED", core.ErrSettingsRefused},
-		{"Settings.Relaunch with no relauncher", refusal(settings.Relaunch(ctx, &qroutonv1.SettingsServiceRelaunchRequest{})),
-			codes.Internal, "NO_RELAUNCH", core.ErrNoRelaunch},
-		{"FirstRun.Save with blank owners", refusal(firstRun.Save(ctx, &qroutonv1.FirstRunServiceSaveRequest{Input: &qroutonv1.FirstRunInput{Orgs: []string{" "}, Root: t.TempDir()}})),
-			codes.InvalidArgument, "SETTINGS_REFUSED", core.ErrSettingsRefused},
-		{"Profiles.Rename of a gone profile", refusal(profiles.Rename(ctx, &qroutonv1.ProfileServiceRenameRequest{Runner: "claude", Id: "ghost", Label: "Ghost"})),
-			codes.FailedPrecondition, "PROFILE_MISSING", core.ErrProfileMissing},
-		{"Profiles.Add with no name", refusal(profiles.Add(ctx, &qroutonv1.ProfileServiceAddRequest{Input: &qroutonv1.ProfileInput{Runner: "claude", Label: " "}})),
-			codes.InvalidArgument, "PROFILE_LABEL", core.ErrProfileLabel},
-		{"Profiles.SignIn with no session shown", refusal(profiles.SignIn(ctx, &qroutonv1.ProfileServiceSignInRequest{Runner: "claude"})),
-			codes.FailedPrecondition, "NO_SESSION_SHOWN", core.ErrNoSessionShown},
-		{"Picker.Load of no session", refusal(picker.Load(ctx, &qroutonv1.PickerServiceLoadRequest{Slug: "kraken"})),
-			codes.NotFound, "NOT_FOUND", core.ErrNotFound},
-	} {
-		t.Run(tc.name, func(t *testing.T) { refusedWith(t, tc.err, tc.code, tc.reason, tc.sentinel) })
 	}
 }

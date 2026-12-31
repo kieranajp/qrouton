@@ -9,9 +9,11 @@ import (
 	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/core"
 	"github.com/kieranajp/qrouton/internal/status"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	grpcstatus "google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 )
 
 type subscription struct {
@@ -396,5 +398,24 @@ func TestCancellingAReofferedTicketBeforeReclaimLetsTheNextTicketThrough(t *test
 	next, err := service.Begin(ctx, nil)
 	if err != nil || next.GetSeed().GetTicket() != "https://linear.app/issue/DEV-43" || service.assembly.Prompt() != "second" {
 		t.Fatalf("after Cancel: %v, %v", next, err)
+	}
+}
+
+// Catches a repair that writes into the slice the core still holds, which races
+// the core and rewrites its own copy.
+func TestRepairingAReplyLeavesTheCoresOwnSliceAlone(t *testing.T) {
+	tells := []string{"fine", "bad \xff"}
+	doc := core.Document{Text: "text \xfe", Tells: tells}
+	reply, err := validReplies(context.Background(), nil, &grpc.UnaryServerInfo{}, func(context.Context, any) (any, error) {
+		return &qroutonv1.WindowServiceContentResponse{Document: document(doc)}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := proto.Marshal(reply.(proto.Message)); err != nil {
+		t.Fatalf("the repaired reply cannot cross the wire: %v", err)
+	}
+	if tells[1] != "bad \xff" {
+		t.Fatalf("the repair rewrote the core's own slice to %q", tells[1])
 	}
 }

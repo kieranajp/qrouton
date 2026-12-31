@@ -3,7 +3,6 @@ package main
 import (
 	"bufio"
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -23,6 +22,9 @@ import (
 	"github.com/kieranajp/qrouton/internal/launch"
 	"github.com/kieranajp/qrouton/internal/session"
 	"github.com/kieranajp/qrouton/internal/workbench"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 type fixturePorts struct{ workbenchPorts }
@@ -76,52 +78,148 @@ func TestDaemonHelper(t *testing.T) {
 	}
 }
 
-// A window client without a display, killed while it still has control.
-func fixtureDesktop(t *testing.T, path string) {
-	ctx := t.Context()
-	raw, err := api.DialUnix(path)
+// daemonClient is one client of a daemon's gRPC socket, which keeps its id and
+// its place in the output when it connects again.
+type daemonClient struct {
+	path string
+	id   string
+	raw  *grpc.ClientConn
+	conn grpc.ClientConnInterface
+	// events is the live stream, and seq the last event taken from it.
+	events grpc.ServerStreamingClient[qroutonv1.SubscribeResponse]
+	seq    uint64
+
+	terminal   string
+	lifetime   string
+	generation uint64
+	next       uint64
+}
+
+func newDaemonClient(t *testing.T, path string, capabilities ...string) *daemonClient {
+	t.Helper()
+	c := &daemonClient{path: path}
+	c.dial(t)
+	hello, err := qroutonv1.NewWorkbenchServiceClient(c.raw).Hello(t.Context(), &qroutonv1.HelloRequest{Protocol: api.ProtocolVersion, Capabilities: capabilities})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer raw.Close()
-	hello, err := qroutonv1.NewWorkbenchServiceClient(raw).Hello(ctx, &qroutonv1.HelloRequest{
-		Protocol: api.ProtocolVersion, Capabilities: []string{string(core.CapabilityWindow)},
-	})
+	c.id = hello.GetClientId()
+	return c
+}
+
+func (c *daemonClient) dial(t *testing.T) {
+	t.Helper()
+	raw, err := api.DialUnix(c.path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	conn := api.Identified(raw, hello.GetClientId())
-	events := qroutonv1.NewEventServiceClient(conn)
-	dashboard := ""
-	stream, err := events.Subscribe(ctx, &qroutonv1.SubscribeRequest{Session: &dashboard})
+	t.Cleanup(func() { _ = raw.Close() })
+	c.raw, c.conn = raw, api.IdentifiedBy(raw, func() string { return c.id })
+}
+
+// subscribe resumes the event stream after the last event this client took.
+func (c *daemonClient) subscribe(t *testing.T, ctx context.Context, session string) {
+	t.Helper()
+	stream, err := qroutonv1.NewEventServiceClient(c.conn).Subscribe(ctx, &qroutonv1.SubscribeRequest{Session: &session, AfterSeq: c.seq})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := stream.Header(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := qroutonv1.NewSessionServiceClient(conn).Show(ctx, &qroutonv1.SessionServiceShowRequest{Slug: "sample"}); err != nil {
-		t.Fatal(err)
-	}
-	snapshot, err := events.Snapshot(ctx, &qroutonv1.EventServiceSnapshotRequest{})
+	c.events = stream
+}
+
+func (c *daemonClient) event(t *testing.T) *qroutonv1.Event {
+	t.Helper()
+	msg, err := c.events.Recv()
 	if err != nil {
 		t.Fatal(err)
 	}
-	id := snapshot.GetChrome().GetTerminal()
-	terms := qroutonv1.NewTerminalServiceClient(conn)
-	attached, err := terms.Attach(ctx, &qroutonv1.AttachRequest{TerminalId: id})
+	c.seq = max(c.seq, msg.GetEvent().GetSeq())
+	return msg.GetEvent()
+}
+
+// watch finds a session's conversation. The session must be loaded.
+func (c *daemonClient) watch(t *testing.T, session string) {
+	t.Helper()
+	snapshot, err := qroutonv1.NewEventServiceClient(c.conn).Snapshot(t.Context(), &qroutonv1.EventServiceSnapshotRequest{Session: &session})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := terms.AcquireControl(ctx, &qroutonv1.AcquireControlRequest{TerminalId: id, Lifetime: attached.GetLifetime(), Size: &qroutonv1.TerminalSize{Cols: 80, Rows: 24}}); err != nil {
+	c.seq = max(c.seq, snapshot.GetSeq())
+	if c.terminal = snapshot.GetChrome().GetTerminal(); c.terminal == "" {
+		t.Fatal("missing terminal")
+	}
+}
+
+// attach replays the conversation, from where this client left off if it was here before.
+func (c *daemonClient) attach(t *testing.T) *qroutonv1.TerminalOutput {
+	t.Helper()
+	req := &qroutonv1.AttachRequest{TerminalId: c.terminal, Lifetime: c.lifetime}
+	if c.lifetime != "" {
+		req.FromOffset = &c.next
+	}
+	resp, err := qroutonv1.NewTerminalServiceClient(c.conn).Attach(t.Context(), req)
+	if err != nil {
 		t.Fatal(err)
 	}
+	c.lifetime, c.generation = resp.GetLifetime(), resp.GetGeneration()
 	for {
-		msg, err := stream.Recv()
-		if err != nil {
-			t.Fatal(err)
+		if out := c.event(t).GetTerminalOutput(); out.GetReplay() {
+			c.next = out.GetOffset() + uint64(len(out.GetData()))
+			return out
 		}
-		fmt.Print(string(msg.GetEvent().GetTerminalOutput().GetData()))
+	}
+}
+
+func (c *daemonClient) drive(t *testing.T, takeover bool) {
+	t.Helper()
+	resp, err := qroutonv1.NewTerminalServiceClient(c.conn).AcquireControl(t.Context(), &qroutonv1.AcquireControlRequest{TerminalId: c.terminal,
+		Lifetime: c.lifetime, Size: &qroutonv1.TerminalSize{Cols: 80, Rows: 24}, Takeover: takeover})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.generation = resp.GetGeneration()
+}
+
+// answered types line and waits for the child with pid to say it back, with no
+// byte of its output lost or repeated on the way.
+func (c *daemonClient) answered(t *testing.T, pid int, line string) {
+	t.Helper()
+	if _, err := qroutonv1.NewTerminalServiceClient(c.conn).Write(t.Context(), &qroutonv1.WriteRequest{TerminalId: c.terminal,
+		Lifetime: c.lifetime, Generation: c.generation, Data: []byte(line + "\n")}); err != nil {
+		t.Fatal(err)
+	}
+	for data := ""; !strings.Contains(data, fmt.Sprintf("child %d received %s", pid, line)); {
+		event := c.event(t)
+		if exit := event.GetTerminalExit(); exit != nil {
+			t.Fatalf("child exited: %v", exit)
+		}
+		out := event.GetTerminalOutput()
+		if out == nil {
+			continue
+		}
+		if out.GetReset_() || out.GetOffset() != c.next {
+			t.Fatalf("output went from byte %d to %d, reset %v", c.next, out.GetOffset(), out.GetReset_())
+		}
+		c.next += uint64(len(out.GetData()))
+		data += string(out.GetData())
+	}
+}
+
+// A window client without a display, killed while it still has control.
+func fixtureDesktop(t *testing.T, path string) {
+	c := newDaemonClient(t, path, string(core.CapabilityWindow))
+	c.subscribe(t, t.Context(), "")
+	if _, err := qroutonv1.NewSessionServiceClient(c.conn).Show(t.Context(), &qroutonv1.SessionServiceShowRequest{Slug: "sample"}); err != nil {
+		t.Fatal(err)
+	}
+	c.watch(t, "sample")
+	c.attach(t)
+	c.drive(t, false)
+	for {
+		fmt.Print(string(c.event(t).GetTerminalOutput().GetData()))
 	}
 }
 
@@ -156,11 +254,9 @@ func startFixtureProcess(t *testing.T, ctx context.Context, socket, role string)
 	return cmd, strings.TrimSpace(line)
 }
 
+// Catches a daemon that dies with its window, forgets a client that drops, or
+// loses that client's place in the output once the events it missed are gone.
 func TestDaemonSurvivesDesktop(t *testing.T) {
-	probe := os.Getenv("QROUTON_TEST_PROBE")
-	if probe == "" {
-		t.Skip("set QROUTON_TEST_PROBE to the Rust probe")
-	}
 	socket := fixtureSocket(t)
 	path := workbench.GRPCPath(socket)
 	root := filepath.Join(filepath.Dir(socket), "sample")
@@ -184,84 +280,75 @@ func TestDaemonSurvivesDesktop(t *testing.T) {
 	if _, err := fmt.Sscanf(line, "started %d", &pid); err != nil || pid <= 0 {
 		t.Fatalf("desktop startup: %q", line)
 	}
-	if window, err := daemonWindows(path); err != nil || window != 1 {
-		t.Fatalf("attached desktop: %v, %v", window, err)
+	serving, err := daemonHello(path)
+	if err != nil || serving.GetWindowCount() != 1 {
+		t.Fatalf("attached desktop: %v, %v", serving, err)
 	}
-	cmd := exec.CommandContext(ctx, probe, path)
-	cmd.Stderr = os.Stderr
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if cmd.ProcessState == nil {
-			_ = stdin.Close()
-			_ = cmd.Wait()
-		}
-	})
-	dec := json.NewDecoder(stdout)
-	call := func(line string) map[string]any {
-		t.Helper()
-		if _, err := fmt.Fprintln(stdin, line); err != nil {
-			t.Fatal(err)
-		}
-		var reply map[string]any
-		if err := dec.Decode(&reply); err != nil || reply["error"] != nil {
-			t.Fatalf("%s: %v, %v", line, reply, err)
-		}
-		return reply
-	}
-	instance := call("hello")["instance"]
-	id, ok := call("watch sample")["terminal"].(string)
-	if !ok || id == "" {
-		t.Fatal("missing terminal")
-	}
+	client := newDaemonClient(t, path)
+	client.subscribe(t, ctx, "")
+	client.watch(t, "sample")
 	if err := desktop.Process.Kill(); err != nil {
 		t.Fatal(err)
 	}
 	if err := desktop.Wait(); err == nil {
 		t.Fatal("desktop exited before kill")
 	}
-	bad := exec.CommandContext(ctx, probe, path, "999")
-	if out, err := bad.Output(); err == nil || !strings.Contains(string(out), "FailedPrecondition") {
-		t.Fatalf("wrong protocol: %s, %v", out, err)
+	_, err = qroutonv1.NewWorkbenchServiceClient(client.raw).Hello(ctx, &qroutonv1.HelloRequest{Protocol: 999})
+	if status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("wrong protocol: %v", err)
 	}
-	call("attach " + id)
-	replay := call("read")
-	if replay["replay"] != true || !strings.Contains(fmt.Sprint(replay["data"]), line) {
+	if replay := client.attach(t); !strings.Contains(string(replay.GetData()), line) {
 		t.Fatalf("replay missing original child %d: %v", pid, replay)
 	}
-	call("acquire 80 24 takeover")
-	assertInput := func(input string) {
-		t.Helper()
-		call("write " + input)
-		var data string
-		for !strings.Contains(data, fmt.Sprintf("child %d received %s", pid, input)) {
-			out := call("read")
-			if out["exit"] != nil {
-				t.Fatalf("child exited: %v", out)
-			}
-			data += fmt.Sprint(out["data"])
+	client.drive(t, true)
+	client.answered(t, pid, "takeover")
+	if err := client.raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// The conversation moves on, and more events pass than a daemon keeps.
+	other := newDaemonClient(t, path)
+	other.subscribe(t, ctx, "")
+	other.watch(t, "sample")
+	other.attach(t)
+	other.drive(t, true)
+	other.answered(t, pid, "away")
+	windows := qroutonv1.NewWindowServiceClient(other.conn)
+	var tab string
+	for range 2 {
+		opened, err := windows.OpenShell(ctx, &qroutonv1.WindowServiceOpenShellRequest{Session: "sample"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		tab = opened.GetWindowId()
+	}
+	if err := other.raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	flood := newDaemonClient(t, path)
+	windows = qroutonv1.NewWindowServiceClient(flood.conn)
+	for i := range 1200 {
+		if _, err := windows.Reorder(ctx, &qroutonv1.WindowServiceReorderRequest{Session: "sample", WindowId: tab, To: int32(1 + i%2)}); err != nil {
+			t.Fatal(err)
 		}
 	}
-	assertInput("takeover")
-	call("disconnect")
-	if window, err := daemonWindows(path); err != nil || window != 0 {
-		t.Fatalf("both closed: %v, %v", window, err)
+	if now, err := daemonHello(path); err != nil || now.GetWindowCount() != 0 || now.GetInstanceId() != serving.GetInstanceId() {
+		t.Fatalf("both closed: %v, %v, want the same daemon with no windows", now, err)
 	}
-	if got := call("reconnect")["instance"]; got != instance {
-		t.Fatalf("daemon changed: %v to %v", instance, got)
+
+	client.dial(t)
+	client.subscribe(t, ctx, "sample")
+	if first := client.event(t); first.GetResync() == nil {
+		t.Fatalf("the missed events were still held, so this proves nothing: %v", first)
 	}
-	assertInput("reconnected")
-	_ = stdin.Close()
-	if err := cmd.Wait(); err != nil {
+	left := client.next
+	replay := client.attach(t)
+	if replay.GetOffset() != left || replay.GetReset_() || !strings.Contains(string(replay.GetData()), fmt.Sprintf("child %d received away", pid)) {
+		t.Fatalf("back at byte %d, the client was sent %v", left, replay)
+	}
+	client.drive(t, true)
+	client.answered(t, pid, "reconnected")
+	if err := client.raw.Close(); err != nil {
 		t.Fatal(err)
 	}
 	if err := host.Process.Signal(syscall.SIGTERM); err != nil {

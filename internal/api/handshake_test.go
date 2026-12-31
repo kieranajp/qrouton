@@ -53,10 +53,27 @@ func TestACallBeforeHelloFailsUnauthenticated(t *testing.T) {
 		if status.Code(err) != codes.Unauthenticated {
 			t.Fatalf("%s: Check = %v, want Unauthenticated", name, err)
 		}
+		stream, err := qroutonv1.NewEventServiceClient(conn).Subscribe(t.Context(), &qroutonv1.SubscribeRequest{})
+		if err == nil {
+			_, err = stream.Recv()
+		}
+		if status.Code(err) != codes.Unauthenticated {
+			t.Fatalf("%s: Subscribe = %v, want Unauthenticated", name, err)
+		}
 	}
 	if _, err := qroutonv1.NewOllamaServiceClient(hello(t, p)).Check(context.Background(), &qroutonv1.CheckRequest{}); err != nil {
 		t.Fatalf("Check after Hello = %v", err)
 	}
+}
+
+// Catches a window that calls as the user stops the daemon being told to say
+// Hello again, after which it starts the daemon the user has just stopped.
+func TestACallToAStoppedDaemonSaysItWasStopped(t *testing.T) {
+	p := serve(t, newFakeOllama())
+	client := qroutonv1.NewOllamaServiceClient(hello(t, p))
+	p.remote.close(ErrWorkbenchStopped)
+	_, err := client.Check(t.Context(), &qroutonv1.CheckRequest{})
+	refusedWith(t, err, codes.Unavailable, "WORKBENCH_STOPPED", ErrWorkbenchStopped)
 }
 
 func TestHelloScopesCursorsToOneServerLifetime(t *testing.T) {

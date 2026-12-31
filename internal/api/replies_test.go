@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"encoding/json"
 	"reflect"
 	"testing"
@@ -12,8 +11,6 @@ import (
 	"github.com/kieranajp/qrouton/internal/core"
 	"github.com/kieranajp/qrouton/internal/status"
 	"github.com/kieranajp/qrouton/internal/workbench"
-	"google.golang.org/grpc"
-	"google.golang.org/protobuf/proto"
 )
 
 func filled[T any]() T {
@@ -90,25 +87,6 @@ func TestTheViewportReportThePageSendsParsesAsEncodingJSONDid(t *testing.T) {
 		if got := viewportReport(&parsed); !reflect.DeepEqual(got, want) {
 			t.Fatalf("%s reached the core as %+v, want %+v", sent, got, want)
 		}
-	}
-}
-
-// Catches a repair that writes into the slice the core still holds, which races
-// the core and rewrites its own copy.
-func TestRepairingAReplyLeavesTheCoresOwnSliceAlone(t *testing.T) {
-	tells := []string{"fine", "bad \xff"}
-	doc := core.Document{Text: "text \xfe", Tells: tells}
-	reply, err := validReplies(context.Background(), nil, &grpc.UnaryServerInfo{}, func(context.Context, any) (any, error) {
-		return &qroutonv1.WindowServiceContentResponse{Document: document(doc)}, nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := proto.Marshal(reply.(proto.Message)); err != nil {
-		t.Fatalf("the repaired reply cannot cross the wire: %v", err)
-	}
-	if tells[1] != "bad \xff" {
-		t.Fatalf("the repair rewrote the core's own slice to %q", tells[1])
 	}
 }
 
