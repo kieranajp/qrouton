@@ -12,7 +12,7 @@ On Ubuntu 24.04, install the [native dependencies used in CI](../.github/actions
 On macOS use Xcode’s command line tools. Then on either platform run
 
 ```sh
-make build gpui-build
+make build window-build
 ./qrouton
 ```
 
@@ -22,9 +22,12 @@ shares the daemon.
 
 ## Install from source
 
-`make install` builds and installs `qrouton` and `qrouton-gpui` together in
-`~/.local/bin`. Set `BINDIR` to install elsewhere. Run `make uninstall` with
-the same destination to remove both executables.
+`make install` builds and installs `qrouton` in `~/.local/bin` and the window it
+opens, `qrouton-window`, in `~/.local/lib/qrouton`. Set `BINDIR` to move both.
+It also removes a `qrouton-gpui` that an earlier build left in that folder.
+Close windows from development builds first. One with the old name cannot
+reconnect or restart afterwards. Run `make uninstall` with the same destination
+to remove both.
 
 Neither touches the [systemd service](sessions.md#keep-the-daemon-running).
 If your service runs the installed binary, an idle daemon takes up a new
@@ -58,9 +61,9 @@ Run the smallest check that exercises the change.
 - For prompts, start with `go test ./prompts ./internal/launch ./internal/evalharness`.
   [Prompt evaluations](../eval/README.md) run authenticated CLIs, even
   with `--no-judge`. They are opt-in.
-- For GPUI or a shared protocol change, run `make gpui-check` for Rust
+- For GPUI or a shared protocol change, run `make window-check` for Rust
   tests and a private daemon integration run. For changes to how a window
-  recovers its daemon, run `make gpui-crash-check`.
+  recovers its daemon, run `make window-crash-check`.
 
 Tests never reach your own systemd, shell or daemon. `testenv` puts stand-ins
 in their place, and a lookup that misses them panics. The `service` job in CI
@@ -74,7 +77,7 @@ the headless check and needs Docker. The race detector needs a C compiler.
 ## Inspect the interface
 
 Follow the [desktop build instructions](../desktop/README.md#build-and-test)
-for Rust, protoc and platform prerequisites. Use `make gpui-run` for a
+for Rust, protoc and platform prerequisites. Use `make window-run` for a
 disposable workbench or [launch the local desktop](../desktop/README.md#create-or-resume-a-session)
 with real sessions. The [design guide](qrouton-design-guide.md) describes
 the intended interface. The New look boards govern drawn
@@ -86,14 +89,14 @@ where both are silent.
 
 On Linux, `build/linux/upgrade-sandbox.sh OLD NEW` opens a shell that cannot
 reach your daemon, agents or systemd. Each argument is a folder holding
-`qrouton`, and `qrouton-gpui` if that build has one. Run `install-new`
+`qrouton`, and `qrouton-window` if that build has one. Run `install-new`
 inside to replace the old programs as a package manager would. It needs
 `bwrap`. Run it with `--self-test` first to check the isolation.
 
 ## Check packaging
 
 `make app` builds the macOS app and `make archive` packages it. They need the
-[tools CI installs](../.github/actions/setup-macos-gpui/action.yml), and either
+[tools CI installs](../.github/actions/setup-macos-window/action.yml), and either
 `VERSION` or a clean checkout. `make app-check` builds and checks the app.
 The window sets the oldest macOS the app runs on. Go stamps the launcher with
 an older one. CI builds the app for a release and on a manual run, which keeps

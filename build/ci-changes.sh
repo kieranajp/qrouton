@@ -2,7 +2,7 @@
 set -euo pipefail
 
 go=false
-gpui=false
+window=false
 headless=false
 service=false
 deb=false
@@ -10,7 +10,7 @@ macos=false
 
 emit() {
 	printf 'go=%s\n' "$go"
-	printf 'gpui=%s\n' "$gpui"
+	printf 'window=%s\n' "$window"
 	printf 'headless=%s\n' "$headless"
 	printf 'service=%s\n' "$service"
 	printf 'deb=%s\n' "$deb"
@@ -19,7 +19,7 @@ emit() {
 
 enable_all() {
 	go=true
-	gpui=true
+	window=true
 	headless=true
 	service=true
 	deb=true
@@ -29,7 +29,7 @@ enable_all() {
 # enable_go leaves out deb, whose build of the window is slow. Every push to main runs it.
 enable_go() {
 	go=true
-	gpui=true
+	window=true
 	headless=true
 	service=true
 	macos=true
@@ -69,12 +69,12 @@ while IFS= read -r path; do
 	docs/*|README.md|AGENTS.md|CLAUDE.md|comment-discipline.json|.github/workflows/release.yml)
 		;;
 	desktop/*)
-		gpui=true
+		window=true
 		deb=true
 		;;
 	rpc-rs/*)
 		go=true
-		gpui=true
+		window=true
 		deb=true
 		;;
 	proto/*|buf*.yaml)
@@ -104,7 +104,7 @@ while IFS= read -r path; do
 		;;
 	build/linux/upgrade-sandbox.sh)
 		go=true
-		gpui=true
+		window=true
 		deb=true
 		;;
 	build/macos/*)

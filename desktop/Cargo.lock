@@ -4687,7 +4687,20 @@ dependencies = [
 ]
 
 [[package]]
-name = "qrouton-gpui"
+name = "qrouton-rpc"
+version = "0.1.0"
+dependencies = [
+ "hyper-util",
+ "prost",
+ "prost-types",
+ "tokio",
+ "tonic",
+ "tonic-build",
+ "tower 0.5.3",
+]
+
+[[package]]
+name = "qrouton-window"
 version = "0.1.0"
 dependencies = [
  "alacritty_terminal",
@@ -4721,19 +4734,6 @@ dependencies = [
  "unicode-script",
  "unicode-segmentation",
  "url",
-]
-
-[[package]]
-name = "qrouton-rpc"
-version = "0.1.0"
-dependencies = [
- "hyper-util",
- "prost",
- "prost-types",
- "tokio",
- "tonic",
- "tonic-build",
- "tower 0.5.3",
 ]
 
 [[package]]

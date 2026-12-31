@@ -15,12 +15,12 @@ const (
 	appDescription = "qrouton opens the workbench. Sessions are assembled in the window, and running it\n" +
 		"again opens another window on the same daemon."
 
-	gpuiEndpointFlag = "window-endpoint"
-	gpuiReviveFlag   = "window-revive"
-	hostFlag         = "host"
-	sessionFlag      = "session"
-	noticeFlag       = "notice"
-	gpuiName         = "qrouton-window"
+	windowEndpointFlag = "window-endpoint"
+	windowReviveFlag   = "window-revive"
+	hostFlag           = "host"
+	sessionFlag        = "session"
+	noticeFlag         = "notice"
+	windowName         = "qrouton-window"
 
 	// linearIssueFlag is hidden, but Linear's config on users' machines calls it.
 	linearIssueFlag    = "linear-issue"
@@ -141,7 +141,7 @@ const (
 	noSuchDaemonCommand = "No help topic for 'daemon'"
 	rehearsalDirPattern = "check-*"
 	rehearsalSocket     = "daemon.sock"
-	gpuiBuildFlag       = "--build"
+	windowBuildFlag     = "--build"
 
 	notifySocketEnvVar = "NOTIFY_SOCKET"
 	notifyReady        = "READY=1"

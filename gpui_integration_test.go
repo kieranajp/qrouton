@@ -487,7 +487,7 @@ func gpuiTestBinary(t *testing.T, name string) string {
 func TestGPUIIntegration(t *testing.T) {
 	mode := os.Getenv("QROUTON_TEST_GPUI")
 	if mode == "" {
-		t.Skip("use make gpui-check or make gpui-run")
+		t.Skip("use make window-check or make window-run")
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	t.Cleanup(cancel)
@@ -499,7 +499,7 @@ func TestGPUIIntegration(t *testing.T) {
 		ctx, stop = context.WithTimeout(ctx, 180*time.Second)
 		t.Cleanup(stop)
 	case "run":
-		binary = "desktop/target/debug/qrouton-gpui"
+		binary = "desktop/target/debug/qrouton-window"
 	default:
 		t.Fatalf("unknown GPUI mode %q", mode)
 	}
@@ -548,7 +548,7 @@ func TestGPUIIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	client := filepath.Join(dir, gpuiName)
+	client := filepath.Join(dir, windowName)
 	if err := os.Link(binary, client); err != nil {
 		t.Fatal(err)
 	}
@@ -735,7 +735,7 @@ func gpuiRemote(t *testing.T, ctx context.Context, binary string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	client := filepath.Join(dir, gpuiName)
+	client := filepath.Join(dir, windowName)
 	if err := os.Link(binary, client); err != nil {
 		t.Fatal(err)
 	}

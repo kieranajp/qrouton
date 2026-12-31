@@ -32,7 +32,7 @@ func TestInstallReplacesTheOldCommandAndUninstallLeavesNothing(t *testing.T) {
 	run := func(target string, want ...string) {
 		t.Helper()
 		// -o leaves the two programs as they are, so nothing is compiled.
-		cmd := exec.CommandContext(t.Context(), "make", "-C", checkout, "-o", "build", "-o", "gpui-build", target, "BINDIR="+filepath.Join(prefix, "bin"))
+		cmd := exec.CommandContext(t.Context(), "make", "-C", checkout, "-o", "build", "-o", "window-build", target, "BINDIR="+filepath.Join(prefix, "bin"))
 		cmd.Env = append(os.Environ(), "HOME="+t.TempDir(), "MAKEFLAGS=")
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("make %s: %v\n%s", target, err, out)

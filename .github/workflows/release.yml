@@ -46,7 +46,7 @@ jobs:
       - uses: ./.github/actions/setup-linux
         with:
           packaging: 'true'
-          gpui: 'true'
+          window: 'true'
       - name: Build and verify Ubuntu package
         run: make deb-check VERSION="$RELEASE_VERSION"
       - name: Upload Linux release assets
@@ -106,7 +106,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - uses: ./.github/actions/setup-macos-gpui
+      - uses: ./.github/actions/setup-macos-window
       - run: go test ./...
 
       - name: Import Developer ID certificate

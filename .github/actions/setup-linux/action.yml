@@ -5,8 +5,8 @@ inputs:
     description: Include dependencies for Debian packaging.
     required: false
     default: 'false'
-  gpui:
-    description: Include dependencies for the GPUI desktop.
+  window:
+    description: Include dependencies for the window.
     required: false
     default: 'false'
 runs:
@@ -17,15 +17,15 @@ runs:
         DEBIAN_FRONTEND: noninteractive
         NEEDRESTART_MODE: l
         PACKAGING_PACKAGES: ${{ inputs.packaging == 'true' && 'dpkg-dev desktop-file-utils' || '' }}
-        GPUI_PACKAGES: ${{ inputs.gpui == 'true' && 'protobuf-compiler libprotobuf-dev libfontconfig1-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev' || '' }}
+        WINDOW_PACKAGES: ${{ inputs.window == 'true' && 'protobuf-compiler libprotobuf-dev libfontconfig1-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev' || '' }}
       run: |
         sudo -E apt-get update -qq
         sudo -E apt-get install -y --no-install-recommends \
           -o Dpkg::Options::="--force-unsafe-io" \
           build-essential pkg-config \
-          $PACKAGING_PACKAGES $GPUI_PACKAGES
-    - name: Install what packaging GPUI needs
-      if: inputs.packaging == 'true' && inputs.gpui == 'true'
+          $PACKAGING_PACKAGES $WINDOW_PACKAGES
+    - name: Install what packaging the window needs
+      if: inputs.packaging == 'true' && inputs.window == 'true'
       shell: bash
       working-directory: desktop
       run: |

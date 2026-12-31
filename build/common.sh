@@ -30,23 +30,23 @@ require_shared_label() {
 	[ -z "${RELEASE-$version}" ] || return 0
 	changes=$(git -C "$root" status --porcelain) || return
 	[ -z "$changes" ] || {
-		printf 'qrouton and qrouton-gpui would carry different labels: commit your changes or set VERSION\n%s\n' "$changes" >&2
+		printf 'qrouton and qrouton-window would carry different labels: commit your changes or set VERSION\n%s\n' "$changes" >&2
 		return 1
 	}
 }
 
-# build_gpui TARGET OUTPUT builds the Rust desktop with the label its launcher carries.
-build_gpui() (
+# build_window TARGET OUTPUT builds the Rust desktop with the label its launcher carries.
+build_window() (
 	QROUTON_BUILD=$(build_label)
 	export QROUTON_BUILD
 	cd "$root/desktop"
 	cargo build --locked --release --target "$1"
-	install -m 755 "${CARGO_TARGET_DIR:-target}/$1/release/qrouton-gpui" "$2"
+	install -m 755 "${CARGO_TARGET_DIR:-target}/$1/release/qrouton-window" "$2"
 )
 
-# install_gpui_notices DIR TARGET... writes what the crates and fonts in
-# qrouton-gpui oblige a package to carry.
-install_gpui_notices() (
+# install_window_notices DIR TARGET... writes what the crates and fonts in
+# qrouton-window oblige a package to carry.
+install_window_notices() (
 	notices=$1
 	shift
 	for font in Inter SpaceGrotesk JetBrainsMono; do
@@ -64,9 +64,9 @@ install_gpui_notices() (
 		return 1
 	fi
 	# A crate that ships no licence file gets a blank one, under a list of its authors.
-	sed 's/<year> <copyright holders>/the authors listed above/' "$notices/generated" > "$notices/qrouton-gpui.txt"
+	sed 's/<year> <copyright holders>/the authors listed above/' "$notices/generated" > "$notices/rust-crates.txt"
 	rm "$notices/generated"
-	chmod 644 "$notices/qrouton-gpui.txt"
+	chmod 644 "$notices/rust-crates.txt"
 )
 
 # fail reports against checking, which each verify script sets.

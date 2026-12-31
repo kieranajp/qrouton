@@ -7,14 +7,14 @@ import (
 )
 
 var (
-	errGPUIHost    = errors.New("--host accepts no other options")
-	errGPUIResolve = errors.New("--window-endpoint and --window-revive accept no other options")
-	errGPUIAbsent  = errors.New("no workbench is running, start qrouton first")
-	errGPUILegacy  = errors.New("the qrouton that is running is too old for this window; quit it, then open qrouton again")
-	errGPUIMissing = errors.New("this qrouton has no window installed; qrouton possess leaves a daemon running here without one")
-	errGPUIBinary  = errors.New("the window installed with qrouton must be an executable file that only you or root can change")
-	errNoDisplay   = errors.New("there is no display to open a window on, because WAYLAND_DISPLAY and DISPLAY are both unset and no desktop answers on wayland-0; qrouton possess leaves a daemon running here without one")
-	errOldWindow   = errors.New("This window is from an older qrouton. Close it and run qrouton again")
+	errWindowHost    = errors.New("--host accepts no other options")
+	errWindowResolve = errors.New("--window-endpoint and --window-revive accept no other options")
+	errWindowAbsent  = errors.New("no workbench is running, start qrouton first")
+	errWindowLegacy  = errors.New("the qrouton that is running is too old for this window; quit it, then open qrouton again")
+	errWindowMissing = errors.New("this qrouton has no window installed; qrouton possess leaves a daemon running here without one")
+	errWindowBinary  = errors.New("the window installed with qrouton must be an executable file that only you or root can change")
+	errNoDisplay     = errors.New("there is no display to open a window on, because WAYLAND_DISPLAY and DISPLAY are both unset and no desktop answers on wayland-0; qrouton possess leaves a daemon running here without one")
+	errOldWindow     = errors.New("This window is from an older qrouton. Close it and run qrouton again")
 )
 
 var (

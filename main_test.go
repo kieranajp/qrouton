@@ -262,7 +262,7 @@ func TestHelpListsOnlyWhatIsPublic(t *testing.T) {
 	if !slices.Equal(names, []string{possessName, connectName, "help,"}) {
 		t.Errorf("--help lists the commands %q", names)
 	}
-	for _, hidden := range []string{"--attach", "--runner", "--" + gpuiEndpointFlag, "--" + linearIssueFlag, "--" + workbenchSpecFlag} {
+	for _, hidden := range []string{"--attach", "--runner", "--" + windowEndpointFlag, "--" + linearIssueFlag, "--" + workbenchSpecFlag} {
 		if strings.Contains(options, hidden) {
 			t.Errorf("--help shows %s", hidden)
 		}

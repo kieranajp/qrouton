@@ -26,7 +26,7 @@ func TestSettingsClientsPreserveZoomRejectConflictsAndAcceptLegacySaves(t *testi
 		}
 		return qroutonv1.NewSettingsServiceClient(Identified(server.Conn, id.ClientId))
 	}
-	a, b := client("another"), client("qrouton-gpui")
+	a, b := client("another"), client("qrouton-window")
 	load := func(c qroutonv1.SettingsServiceClient) *qroutonv1.SettingsInput {
 		v, err := c.Load(ctx, &qroutonv1.SettingsServiceLoadRequest{})
 		if err != nil || !v.GetView().GetSupportsBaseline() {

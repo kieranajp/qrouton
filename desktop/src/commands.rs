@@ -1216,7 +1216,7 @@ impl Workbench {
                     Shortcut::About => {
                         self.popup = Some(Popup::Info(
                             "About qrouton",
-                            format!("GPUI desktop · {}", crate::session::DESKTOP.build),
+                            format!("qrouton · {}", crate::session::DESKTOP.build),
                         ))
                     }
                     _ => (),

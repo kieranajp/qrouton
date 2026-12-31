@@ -10,7 +10,7 @@ app=$1
 contents="$app/Contents"
 minimum=${MACOSX_DEPLOYMENT_TARGET:?run through make, or set MACOSX_DEPLOYMENT_TARGET}
 label=$(build_label)
-notices='Inter-OFL.txt SpaceGrotesk-OFL.txt JetBrainsMono-OFL.txt qrouton-gpui.txt'
+notices='Inter-OFL.txt SpaceGrotesk-OFL.txt JetBrainsMono-OFL.txt rust-crates.txt'
 set -- qrouton qrouton-window
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/qrouton-app-verify.XXXXXX")

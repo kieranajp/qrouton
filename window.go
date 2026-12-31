@@ -42,14 +42,14 @@ func resolvedLauncher() (string, error) {
 // windowFor is where the window of the launcher at this resolved path belongs:
 // beside it, as in a checkout or a macOS app, or else in lib, off PATH.
 func windowFor(launcher string) string {
-	beside := filepath.Join(filepath.Dir(launcher), gpuiName)
+	beside := filepath.Join(filepath.Dir(launcher), windowName)
 	if _, err := os.Lstat(beside); err == nil {
 		return beside
 	}
-	return filepath.Join(filepath.Dir(filepath.Dir(launcher)), "lib", appName, gpuiName)
+	return filepath.Join(filepath.Dir(filepath.Dir(launcher)), "lib", appName, windowName)
 }
 
-func gpuiBinary() (string, error) {
+func windowBinary() (string, error) {
 	launcher, err := resolvedLauncher()
 	if err != nil {
 		return "", err
@@ -57,13 +57,13 @@ func gpuiBinary() (string, error) {
 	bin := windowFor(launcher)
 	info, err := os.Lstat(bin)
 	if errors.Is(err, os.ErrNotExist) {
-		return "", errGPUIMissing
+		return "", errWindowMissing
 	}
 	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 || info.Mode().Perm()&0o022 != 0 {
-		return "", errGPUIBinary
+		return "", errWindowBinary
 	}
 	if uid := info.Sys().(*syscall.Stat_t).Uid; uid != 0 && uid != uint32(os.Getuid()) {
-		return "", errGPUIBinary
+		return "", errWindowBinary
 	}
 	return bin, nil
 }
@@ -71,13 +71,13 @@ func gpuiBinary() (string, error) {
 // companionAgrees reports whether the window installed with this program, if there
 // is one, is of the same build.
 func companionAgrees(ctx context.Context) bool {
-	bin, err := gpuiBinary()
+	bin, err := windowBinary()
 	if err != nil {
-		return errors.Is(err, errGPUIMissing)
+		return errors.Is(err, errWindowMissing)
 	}
 	ctx, cancel := context.WithTimeout(ctx, companionWait)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, bin, gpuiBuildFlag)
+	cmd := exec.CommandContext(ctx, bin, windowBuildFlag)
 	cmd.WaitDelay = closingInterval
 	out, err := cmd.Output()
 	var desktop checkAnswer
@@ -91,8 +91,8 @@ func companionAgrees(ctx context.Context) bool {
 
 func configureDesktop(app *cli.App) {
 	app.Flags = append(app.Flags,
-		&cli.BoolFlag{Name: gpuiEndpointFlag, Hidden: true},
-		&cli.BoolFlag{Name: gpuiReviveFlag, Hidden: true},
+		&cli.BoolFlag{Name: windowEndpointFlag, Hidden: true},
+		&cli.BoolFlag{Name: windowReviveFlag, Hidden: true},
 		&cli.StringFlag{Name: hostFlag, Hidden: true},
 		&cli.StringFlag{Name: sessionFlag, Hidden: true},
 		&cli.StringFlag{Name: noticeFlag, Hidden: true},
@@ -101,20 +101,20 @@ func configureDesktop(app *cli.App) {
 }
 
 func validateDesktop(c *cli.Context) error {
-	revive := c.Bool(gpuiReviveFlag)
+	revive := c.Bool(windowReviveFlag)
 	if !revive {
 		// Set when a window runs this to change machine, which is not a terminal's launch.
 		_ = os.Unsetenv(launch.InteractiveEnvVar)
 	}
-	if revive || c.Bool(gpuiEndpointFlag) {
+	if revive || c.Bool(windowEndpointFlag) {
 		if c.NArg() != 0 || c.NumFlags() != 1 {
-			return errGPUIResolve
+			return errWindowResolve
 		}
 		return nil
 	}
 	if c.IsSet(hostFlag) {
 		if c.NArg() != 0 || c.NumFlags() != 1 {
-			return errGPUIHost
+			return errWindowHost
 		}
 		if !remote.Named(c.String(hostFlag)) {
 			return remote.ErrNoHost
@@ -124,53 +124,53 @@ func validateDesktop(c *cli.Context) error {
 }
 
 func openDesktop(c *cli.Context) error {
-	if c.Bool(gpuiEndpointFlag) {
-		return resolveGPUIEndpoint()
+	if c.Bool(windowEndpointFlag) {
+		return resolveWindowEndpoint()
 	}
-	if c.Bool(gpuiReviveFlag) {
-		return reviveGPUI(c.Context)
+	if c.Bool(windowReviveFlag) {
+		return reviveWindow(c.Context)
 	}
-	bin, err := gpuiBinary()
+	bin, err := windowBinary()
 	if err != nil {
 		return err
 	}
 	if host := c.String(hostFlag); host != "" {
-		return openRemoteGPUI(c.Context, bin, host)
+		return openRemoteWindow(c.Context, bin, host)
 	}
 	return launchDesktop(c, func(window launch.WorkbenchSpec, env []string) error {
 		window.Session = c.String(sessionFlag)
 		if notice := c.String(noticeFlag); notice != "" {
 			window.Notices = append(window.Notices, notice)
 		}
-		return openLocalGPUI(c.Context, bin, window, env)
+		return openLocalWindow(c.Context, bin, window, env)
 	})
 }
 
-func openLocalGPUI(ctx context.Context, bin string, window launch.WorkbenchSpec, env []string) error {
+func openLocalWindow(ctx context.Context, bin string, window launch.WorkbenchSpec, env []string) error {
 	d := workbench.Discover()
 	if d.Socket != window.Socket || d.GRPC == "" {
-		return errGPUIAbsent
+		return errWindowAbsent
 	}
 	if err := d.ValidateSockets(); err != nil {
 		return err
 	}
-	return openGPUI(ctx, bin, window, env)
+	return openWindow(ctx, bin, window, env)
 }
 
-func resolveGPUIEndpoint() error {
+func resolveWindowEndpoint() error {
 	if err := workbench.ValidateSocketDirectory(); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return errGPUIAbsent
+			return errWindowAbsent
 		}
 		return err
 	}
 	return workbench.WithLaunchLock(func() error {
 		d := workbench.Discover()
 		if d.Legacy || d.Socket != "" && d.GRPC == "" {
-			return errGPUILegacy
+			return errWindowLegacy
 		}
 		if d.Socket == "" {
-			return errGPUIAbsent
+			return errWindowAbsent
 		}
 		if err := d.ValidateSockets(); err != nil {
 			return err
@@ -180,9 +180,9 @@ func resolveGPUIEndpoint() error {
 	})
 }
 
-// reviveGPUI prints the endpoint of the daemon a window may use in place of the
+// reviveWindow prints the endpoint of the daemon a window may use in place of the
 // one it lost, starting that daemon if none is running.
-func reviveGPUI(ctx context.Context) error {
+func reviveWindow(ctx context.Context) error {
 	interactive := os.Getenv(launch.InteractiveEnvVar) != ""
 	_ = os.Unsetenv(launch.InteractiveEnvVar)
 	bin, err := os.Executable()
@@ -196,10 +196,10 @@ func reviveGPUI(ctx context.Context) error {
 		}
 		return err
 	}
-	return resolveGPUIEndpoint()
+	return resolveWindowEndpoint()
 }
 
-func openGPUI(ctx context.Context, bin string, spec launch.WorkbenchSpec, env []string) error {
+func openWindow(ctx context.Context, bin string, spec launch.WorkbenchSpec, env []string) error {
 	launcher, err := resolvedLauncher()
 	if err != nil {
 		return err
@@ -207,7 +207,7 @@ func openGPUI(ctx context.Context, bin string, spec launch.WorkbenchSpec, env []
 	ctx, stop := untilInterrupted(ctx)
 	defer stop()
 	log := workbench.WindowLog(spec.Socket)
-	if err := launch.DetachGPUI(ctx, bin, launcher, workbench.GRPCPath(spec.Socket), spec, env, log); err != nil {
+	if err := launch.DetachWindow(ctx, bin, launcher, workbench.GRPCPath(spec.Socket), spec, env, log); err != nil {
 		return interrupted(err)
 	}
 	fmt.Fprintf(os.Stdout, openedFormat, appName, log, daemonLog(spec.Socket))
@@ -222,9 +222,9 @@ func interrupted(err error) error {
 	return err
 }
 
-// openRemoteGPUI touches no daemon here. The window holds the link for itself,
+// openRemoteWindow touches no daemon here. The window holds the link for itself,
 // but could ask nobody if this had to sign in for it first.
-func openRemoteGPUI(ctx context.Context, bin, host string) error {
+func openRemoteWindow(ctx context.Context, bin, host string) error {
 	launcher, err := resolvedLauncher()
 	if err != nil {
 		return err
@@ -248,7 +248,7 @@ func openRemoteGPUI(ctx context.Context, bin, host string) error {
 	}
 	display, _ := findDisplay()
 	spec, log := launch.WorkbenchSpec{Host: host, Socket: socket, Scoped: userscope.Available()}, workbench.WindowLog(socket)
-	if err := launch.DetachGPUI(ctx, bin, launcher, endpoint, spec, append(os.Environ(), display...), log); err != nil {
+	if err := launch.DetachWindow(ctx, bin, launcher, endpoint, spec, append(os.Environ(), display...), log); err != nil {
 		return interrupted(err)
 	}
 	_ = config.RememberHost(host)

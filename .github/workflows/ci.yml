@@ -29,7 +29,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       go: ${{ steps.filter.outputs.go }}
-      gpui: ${{ steps.filter.outputs.gpui }}
+      window: ${{ steps.filter.outputs.window }}
       headless: ${{ steps.filter.outputs.headless }}
       service: ${{ steps.filter.outputs.service }}
       deb: ${{ steps.filter.outputs.deb }}
@@ -101,9 +101,9 @@ jobs:
           restore-keys: go-build-test-${{ runner.os }}-
       - run: ./build/test-race.sh && make vet build
 
-  gpui:
+  window:
     needs: changes
-    if: "!cancelled() && github.event_name != 'workflow_dispatch' && (github.event_name != 'pull_request' || needs.changes.outputs.gpui == 'true')"
+    if: "!cancelled() && github.event_name != 'workflow_dispatch' && (github.event_name != 'pull_request' || needs.changes.outputs.window == 'true')"
     runs-on: ubuntu-24.04
     env:
       CARGO_INCREMENTAL: '0'
@@ -130,7 +130,7 @@ jobs:
           restore-keys: go-build-headless-${{ runner.os }}-
       - uses: ./.github/actions/setup-linux
         with:
-          gpui: 'true'
+          window: 'true'
       - run: rustup show active-toolchain
         working-directory: desktop
       - uses: actions/cache@v4
@@ -139,9 +139,9 @@ jobs:
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
             desktop/target/
-          key: cargo-gpui-${{ runner.os }}-${{ hashFiles('desktop/rust-toolchain.toml', 'desktop/Cargo.lock') }}
-      - run: make gpui-check
-      - run: make gpui-crash-check
+          key: cargo-window-${{ runner.os }}-${{ hashFiles('desktop/rust-toolchain.toml', 'desktop/Cargo.lock') }}
+      - run: make window-check
+      - run: make window-crash-check
 
   headless:
     needs: changes
@@ -231,7 +231,7 @@ jobs:
       - uses: ./.github/actions/setup-linux
         with:
           packaging: 'true'
-          gpui: 'true'
+          window: 'true'
       # A manual run keeps its package, so it takes no build output from another run.
       - uses: actions/cache@v4
         with:
@@ -248,14 +248,14 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
-          name: qrouton-gpui-windows-${{ steps.source.outputs.commit }}
+          name: qrouton-screenshots-${{ steps.source.outputs.commit }}
           path: dist/*.png
           retention-days: 14
       - name: Upload verified Debian package
         if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
-          name: qrouton-gpui-ubuntu-24.04-amd64-${{ steps.source.outputs.commit }}
+          name: qrouton-ubuntu-24.04-amd64-${{ steps.source.outputs.commit }}
           path: dist/qrouton_0.99.0_amd64.deb
           if-no-files-found: error
           retention-days: 14
@@ -271,7 +271,7 @@ jobs:
         with:
           ref: ${{ inputs.build_ref || github.sha }}
           persist-credentials: false
-      - uses: ./.github/actions/setup-macos-gpui
+      - uses: ./.github/actions/setup-macos-window
         if: github.event_name == 'workflow_dispatch'
       - uses: actions/setup-go@v7
         with:
@@ -279,7 +279,7 @@ jobs:
       - run: go test ./...
       - if: github.event_name == 'workflow_dispatch'
         run: make app-check archive VERSION=0.20.0
-      - name: Load both halves of GPUI
+      - name: Load both halves of the window
         if: github.event_name == 'workflow_dispatch'
         run: |
           for arch in arm64 x86_64; do
@@ -297,7 +297,7 @@ jobs:
         if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
-          name: qrouton-gpui-macos-universal-${{ steps.source.outputs.commit }}
+          name: qrouton-macos-universal-${{ steps.source.outputs.commit }}
           path: dist/qrouton-0.20.0-macos-universal.zip
           if-no-files-found: error
           retention-days: 14

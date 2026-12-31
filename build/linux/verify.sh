@@ -30,7 +30,7 @@ depends=$(dpkg-deb --field "$package" Depends)
 printf '%s\n' "$depends" | grep -Eq '(^|, )git(,|$)' || fail 'git dependency is missing'
 printf '%s\n' "$depends" | grep -Eq '(^|, )ca-certificates(,|$)' || fail 'ca-certificates dependency is missing'
 programs='bin/qrouton lib/qrouton/qrouton-window'
-notices='Inter-OFL.txt SpaceGrotesk-OFL.txt JetBrainsMono-OFL.txt qrouton-gpui.txt'
+notices='Inter-OFL.txt SpaceGrotesk-OFL.txt JetBrainsMono-OFL.txt rust-crates.txt'
 libraries='libxkbcommon-x11-0 libwayland-client0 libwayland-egl1 libvulkan1 libegl1'
 recommended='openssh-client mesa-vulkan-drivers xdg-utils xdg-desktop-portal gnome-session-canberra fonts-noto-color-emoji'
 for library in $libraries; do

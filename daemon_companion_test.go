@@ -11,7 +11,7 @@ func TestInstalledPairIsReportedOnlyOnceBothAgree(t *testing.T) {
 	host := newInstall(t)
 	for _, windowFirst := range []bool{false, true} {
 		in := watchStandIn(t, "1.0.0")
-		in.write(t, filepath.Join(filepath.Dir(in.bin), gpuiName), answers("1.0.0"))
+		in.write(t, filepath.Join(filepath.Dir(in.bin), windowName), answers("1.0.0"))
 		in.seen = readPrograms(in.bin)
 		t.Setenv(versionEnvVar, "2.0.0")
 		arrivals := []func(){
@@ -24,7 +24,7 @@ func TestInstalledPairIsReportedOnlyOnceBothAgree(t *testing.T) {
 					t.Fatal(err)
 				}
 			},
-			func() { in.write(t, filepath.Join(filepath.Dir(in.bin), gpuiName), answers("2.0.0")) },
+			func() { in.write(t, filepath.Join(filepath.Dir(in.bin), windowName), answers("2.0.0")) },
 		}
 		if windowFirst {
 			arrivals[0], arrivals[1] = arrivals[1], arrivals[0]
@@ -53,7 +53,7 @@ func TestInstalledPairComparesTheCommitOfASourceBuild(t *testing.T) {
 		answers("dev"): true, answers("de"): false, answers("2.0.0"): false, answers(""): false,
 		"exit 1": false, `echo '{"build":"dev","protocol":1}'`: false,
 	} {
-		in.write(t, filepath.Join(filepath.Dir(bin), gpuiName), body)
+		in.write(t, filepath.Join(filepath.Dir(bin), windowName), body)
 		answer, err := checkBuild(t.Context(), bin)
 		if err != nil || answer.Unfinished == agrees {
 			t.Errorf("beside %q the check said %+v, %v", body, answer, err)

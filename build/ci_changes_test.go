@@ -37,7 +37,7 @@ func classifyPaths(t *testing.T, paths ...string) map[string]string {
 func wantJobs(enabled ...string) map[string]string {
 	all := map[string]string{
 		"go":       "false",
-		"gpui":     "false",
+		"window":     "false",
 		"headless": "false",
 		"service":  "false",
 		"deb":      "false",
@@ -51,8 +51,8 @@ func wantJobs(enabled ...string) map[string]string {
 
 // Catches misrouted PR path filters that skip affected CI jobs or fail closed on unknown paths.
 func TestCIChangesClassifier(t *testing.T) {
-	all := []string{"go", "gpui", "headless", "service", "deb", "macos"}
-	goFam := []string{"go", "gpui", "headless", "service", "macos"}
+	all := []string{"go", "window", "headless", "service", "deb", "macos"}
+	goFam := []string{"go", "window", "headless", "service", "macos"}
 
 	cases := []struct {
 		name  string
@@ -64,8 +64,8 @@ func TestCIChangesClassifier(t *testing.T) {
 		{"comment policy", []string{"comment-discipline.json"}, wantJobs()},
 		{"release workflow", []string{".github/workflows/release.yml"}, wantJobs()},
 		{"logo mark", []string{"docs/brand/logo-mark.svg"}, wantJobs("go", "deb", "macos")},
-		{"gpui only", []string{"desktop/src/main.rs"}, wantJobs("gpui", "deb")},
-		{"rpc-rs", []string{"rpc-rs/src/lib.rs"}, wantJobs("go", "gpui", "deb")},
+		{"window only", []string{"desktop/src/main.rs"}, wantJobs("window", "deb")},
+		{"rpc-rs", []string{"rpc-rs/src/lib.rs"}, wantJobs("go", "window", "deb")},
 		{"vault markdown fixture", []string{"internal/vault/testdata/corpus/note.md"}, wantJobs(goFam...)},
 		{"markdown review fixture", []string{"internal/markdown/testdata/review-spec.md"}, wantJobs(goFam...)},
 		{"proto schema", []string{"proto/qrouton/v1/workbench.proto"}, wantJobs(all...)},
@@ -77,7 +77,7 @@ func TestCIChangesClassifier(t *testing.T) {
 		{"deb package", []string{"build/linux/package.sh"}, wantJobs("deb")},
 		{"deb verify", []string{"build/linux/verify.sh"}, wantJobs("deb")},
 		{"desktop entry", []string{"build/linux/qrouton.desktop"}, wantJobs("deb")},
-		{"upgrade sandbox", []string{"build/linux/upgrade-sandbox.sh"}, wantJobs("go", "gpui", "deb")},
+		{"upgrade sandbox", []string{"build/linux/upgrade-sandbox.sh"}, wantJobs("go", "window", "deb")},
 		{"macos script", []string{"build/macos/package.sh"}, wantJobs("macos", "go", "deb")},
 		{"cask", []string{"Casks/qrouton.rb"}, wantJobs("macos")},
 		{"eval", []string{"eval/scenarios/basic.yaml"}, wantJobs("go", "macos")},
@@ -91,7 +91,7 @@ func TestCIChangesClassifier(t *testing.T) {
 		{"action infra", []string{".github/actions/setup-linux/action.yml"}, wantJobs(all...)},
 		{"unknown top-level fail-open", []string{"newdir/file.txt"}, wantJobs(all...)},
 		{"empty input fail-open", nil, wantJobs(all...)},
-		{"multi-path union", []string{"desktop/src/main.rs", "build/linux/package.sh"}, wantJobs("gpui", "deb")},
+		{"multi-path union", []string{"desktop/src/main.rs", "build/linux/package.sh"}, wantJobs("window", "deb")},
 	}
 
 	for _, tc := range cases {
@@ -193,7 +193,7 @@ func TestCIChangesIncludesDeletedRenameSource(t *testing.T) {
 	runGitNoSign(t, repo, "commit", "-m", "move desktop entrypoint to docs")
 
 	got := runClassifierWithDevNull(t, repo)
-	want := wantJobs("gpui", "deb")
+	want := wantJobs("window", "deb")
 	for job, w := range want {
 		if got[job] != w {
 			t.Errorf("rename desktop/src/main.rs -> docs/main.rs job=%s: got %s, want %s", job, got[job], w)

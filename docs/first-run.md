@@ -13,7 +13,7 @@ sed -i.bak 's#"/tmp/qrouton-sock"#"/tmp/qrouton-sock-debug"#' internal/workbench
 go build -o /tmp/qr-firstrun/qrouton-debug .
 ```
 
-Put a `qrouton-gpui` from `make gpui-build` beside it.
+Put a `qrouton-window` from `make window-build` beside it.
 
 ## Launch it
 

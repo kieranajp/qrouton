@@ -55,7 +55,7 @@ when it is the sole cover for behaviour we are keeping.
 
 While working, run the tests for the packages you touched. Before handoff,
 run `gofmt` on changed Go files and `make check` once from the root. For GPUI
-or shared client protocol changes, also run `make gpui-check` once.
+or shared client protocol changes, also run `make window-check` once.
 
 Leave package, upgrade and cross-platform checks to CI unless you changed them.
 Break code on purpose only to check a test that guards against losing work.

@@ -1,4 +1,4 @@
-use qrouton_gpui::{
+use qrouton_window::{
     session::{Action, Choice, Commands, Endpoint, Mode, State, View, channels},
     strings,
 };
@@ -56,7 +56,7 @@ fn ask(step: &str) {
 #[tokio::test]
 async fn a_window_outlives_a_crash_and_respects_a_stop() {
     let Some(endpoint) = env::var_os("QROUTON_CRASH_ENDPOINT") else {
-        panic!("use make gpui-crash-check");
+        panic!("use make window-crash-check");
     };
     let endpoint = Endpoint::published(PathBuf::from(endpoint), launcher(), None);
     let (commands, views, task) = channels(endpoint, Mode::Normal);

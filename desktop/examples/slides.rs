@@ -15,7 +15,7 @@ fn main() {
 mod linux {
     use gpui::{AppContext, HeadlessAppContext, px, size};
     use gpui_renderer_wgpu::CosmicTextSystem;
-    use qrouton_gpui::{
+    use qrouton_window::{
         slides::{Deck, Source, Still},
         ui,
     };

@@ -2,7 +2,7 @@ use gpui::{
     App, AppContext, Bounds, Context, FocusHandle, KeyDownEvent, Role, Window, WindowBounds,
     WindowOptions, div, prelude::*, px, size,
 };
-use qrouton_gpui::ui::{
+use qrouton_window::ui::{
     self, ActionIcon, Button, Control, KeySize, MenuItem, OptionRow, SessionContent, Tab, TabIcon,
 };
 
@@ -406,7 +406,7 @@ impl Render for Gallery {
                 "Note",
             )))
             .child(activate(
-                qrouton_gpui::document::answer_option(
+                qrouton_window::document::answer_option(
                     "option",
                     "A".into(),
                     "After seven days".into(),
@@ -416,7 +416,7 @@ impl Render for Gallery {
                 "Select A",
             ))
             .child(activate(
-                qrouton_gpui::document::chapter(
+                qrouton_window::document::chapter(
                     "phase",
                     "Phase 3b".into(),
                     "3b".into(),
@@ -448,7 +448,7 @@ impl Render for Gallery {
                 ),
             ]))
             .child(activate(
-                qrouton_gpui::document::task_row(
+                qrouton_window::document::task_row(
                     "review",
                     "Turn on retries".into(),
                     "Done".into(),
@@ -460,7 +460,7 @@ impl Render for Gallery {
             ))
             .children([
                 activate(
-                    qrouton_gpui::document::task_row(
+                    qrouton_window::document::task_row(
                         "open-task",
                         "Confirm retries arrive after the queue has drained and the worker has restarted".into(),
                         String::new(),
@@ -471,7 +471,7 @@ impl Render for Gallery {
                     "Open task",
                 ),
                 activate(
-                    qrouton_gpui::document::task_row(
+                    qrouton_window::document::task_row(
                         "skipped-task",
                         "Restart the old worker".into(),
                         "Not needed".into(),
@@ -482,7 +482,7 @@ impl Render for Gallery {
                     "Skipped task",
                 ),
                 activate(
-                    qrouton_gpui::document::finding_row(
+                    qrouton_window::document::finding_row(
                         "accepted-finding",
                         "F1".into(),
                         "Two copies of the backoff rule disagree".into(),
@@ -492,7 +492,7 @@ impl Render for Gallery {
                     "Accepted finding",
                 ),
                 activate(
-                    qrouton_gpui::document::finding_row(
+                    qrouton_window::document::finding_row(
                         "open-finding",
                         "F2".into(),
                         "The queue test passes with the queue switched off".into(),
@@ -558,7 +558,7 @@ impl Render for Gallery {
                     )),
             )
             .child(activate(
-                qrouton_gpui::overview::agent_row(
+                qrouton_window::overview::agent_row(
                     "agent".into(),
                     "Review · Finished".into(),
                     false,
@@ -621,8 +621,8 @@ impl Render for Gallery {
 }
 fn main() {
     gpui_platform::application().run(|cx: &mut App| {
-        qrouton_gpui::ui::install_fonts(cx);
-        qrouton_gpui::motion::follow_desktop(cx);
+        qrouton_window::ui::install_fonts(cx);
+        qrouton_window::motion::follow_desktop(cx);
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         let bounds = Bounds::centered(None, size(px(660.), px(860.)), cx);
         let window = cx.open_window(

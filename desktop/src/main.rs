@@ -1,7 +1,7 @@
-use qrouton_gpui::window;
+use qrouton_window::window;
 
 use gpui::{App, AppContext, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size};
-use qrouton_gpui::{session, strings};
+use qrouton_window::{session, strings};
 use session::{Mode, State};
 use std::{
     env,
@@ -87,7 +87,7 @@ fn main() -> ExitCode {
                 strings::TIGHTENED_FONT,
                 include_str!("../assets/fonts/SpaceGrotesk-OFL.txt"),
                 include_str!("../assets/fonts/JetBrainsMono-OFL.txt"),
-                qrouton_gpui::syntax_notices()
+                qrouton_window::syntax_notices()
             );
             return ExitCode::SUCCESS;
         }
@@ -139,10 +139,10 @@ fn main() -> ExitCode {
         socket.into()
     };
     gpui_platform::application().run(move |cx: &mut App| {
-        qrouton_gpui::ui::install_fonts(cx);
-        qrouton_gpui::motion::follow_desktop(cx);
+        qrouton_window::ui::install_fonts(cx);
+        qrouton_window::motion::follow_desktop(cx);
         if cfg!(target_os = "macos") {
-            qrouton_gpui::platform::install_menus(cx);
+            qrouton_window::platform::install_menus(cx);
         }
         let bounds = Bounds::centered(None, size(px(1440.), px(860.)), cx);
         let (commands, updates, task) = session::channels(endpoint, mode);

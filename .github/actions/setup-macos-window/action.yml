@@ -1,5 +1,5 @@
-name: Set up macOS for GPUI
-description: Install what building and packaging qrouton-gpui needs
+name: Set up macOS for the window
+description: Install what building and packaging qrouton-window needs
 
 runs:
   using: composite
@@ -7,7 +7,7 @@ runs:
     - shell: bash
       working-directory: desktop
       run: |
-        xcrun metal --version || { echo '::error::Xcode has no Metal tools, so GPUI cannot build its shaders'; exit 1; }
+        xcrun metal --version || { echo '::error::Xcode has no Metal tools, so the window cannot build its shaders'; exit 1; }
         brew install protobuf
         rustup target add aarch64-apple-darwin x86_64-apple-darwin
         curl -fsSL --retry 3 -o "$RUNNER_TEMP/about.tar.gz" \

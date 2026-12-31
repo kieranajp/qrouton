@@ -37,9 +37,9 @@ for arch in arm64 amd64; do
 done
 lipo -create -output "$contents/MacOS/qrouton" "$work/qrouton-arm64" "$work/qrouton-amd64"
 
-build_gpui aarch64-apple-darwin "$work/gpui-arm64"
-build_gpui x86_64-apple-darwin "$work/gpui-x86_64"
-lipo -create -output "$contents/MacOS/qrouton-window" "$work/gpui-arm64" "$work/gpui-x86_64"
+build_window aarch64-apple-darwin "$work/window-arm64"
+build_window x86_64-apple-darwin "$work/window-x86_64"
+lipo -create -output "$contents/MacOS/qrouton-window" "$work/window-arm64" "$work/window-x86_64"
 sign --identifier com.kieranajp.qrouton-window "$contents/MacOS/qrouton-window"
 
 iconset="$work/qrouton.iconset"
@@ -58,7 +58,7 @@ done
 iconutil -c icns "$iconset" -o "$contents/Resources/qrouton.icns"
 
 mkdir -p "$contents/Resources/licenses"
-install_gpui_notices "$contents/Resources/licenses" aarch64-apple-darwin x86_64-apple-darwin
+install_window_notices "$contents/Resources/licenses" aarch64-apple-darwin x86_64-apple-darwin
 
 cp "$root/build/macos/Info.plist" "$contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $version" "$contents/Info.plist"

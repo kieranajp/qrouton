@@ -1,8 +1,8 @@
-use qrouton_gpui::{
+use qrouton_rpc::v1::Document;
+use qrouton_window::{
     answers::Answers,
     artifacts::{Answer, Artifact},
 };
-use qrouton_rpc::v1::Document;
 
 fn doc(kind: &str, text: &str) -> Document {
     Document {
@@ -406,7 +406,7 @@ fn a_new_viewport_does_not_finish_a_save_and_a_later_revert_cannot_trigger_a_sec
 
 #[test]
 fn plan_overview_keeps_suffixes_and_only_converts_phase_file_tables() {
-    use qrouton_gpui::artifacts::Screen;
+    use qrouton_window::artifacts::Screen;
     let plan = doc(
         "PLAN",
         "## Decisions\nFile|Change\n---|---\nx|y\n## Phase 3b — Fix\nFile|Change\n---|---\nx|y\n\n### Verify\n- [x] Tested\n### See\n- [ ] Observed\n## Phase 4b — Finish\n### Verify\n\n## Blockers",

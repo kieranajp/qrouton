@@ -19,7 +19,7 @@ import (
 // a failure that hides its reason or that Retry cannot mend, and a daemon that comes back after the user stopped it.
 func TestGPUICrash(t *testing.T) {
 	if os.Getenv("QROUTON_TEST_GPUI") != "crash" {
-		t.Skip("use make gpui-crash-check")
+		t.Skip("use make window-crash-check")
 	}
 	binary := gpuiTestBinary(t, "crash")
 	in := newInstall(t)
@@ -36,7 +36,7 @@ func TestGPUICrash(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	client, launcher := filepath.Join(dir, gpuiName), in.launcherIn(t, dir)
+	client, launcher := filepath.Join(dir, windowName), in.launcherIn(t, dir)
 	if err := os.Link(binary, client); err != nil {
 		t.Fatal(err)
 	}

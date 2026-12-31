@@ -29,8 +29,8 @@ install -m 644 "$root/build/linux/qrouton.desktop" "$staged/usr/share/applicatio
 install -m 644 "$root/docs/brand/app-icon.svg" "$staged/usr/share/icons/hicolor/scalable/apps/qrouton.svg"
 notices="$staged/usr/share/doc/qrouton/licenses"
 mkdir -p "$notices"
-install_gpui_notices "$notices" x86_64-unknown-linux-gnu
-build_gpui x86_64-unknown-linux-gnu "$staged/usr/lib/qrouton/qrouton-window"
+install_window_notices "$notices" x86_64-unknown-linux-gnu
+build_window x86_64-unknown-linux-gnu "$staged/usr/lib/qrouton/qrouton-window"
 
 mkdir -p "$work/debian"
 maintainer='Kieran Patel <me@kieranajp.co.uk>'

@@ -8,9 +8,9 @@ import (
 	"github.com/kieranajp/qrouton/internal/workbench"
 )
 
-// DetachGPUI opens a window on the daemon at endpoint, which reaches spec.Host if
+// DetachWindow opens a window on the daemon at endpoint, which reaches spec.Host if
 // there is one. The window runs launcher whenever it needs qrouton. Ending ctx ends a window that is not ready yet.
-func DetachGPUI(ctx context.Context, bin, launcher, endpoint string, spec WorkbenchSpec, env []string, log string) error {
+func DetachWindow(ctx context.Context, bin, launcher, endpoint string, spec WorkbenchSpec, env []string, log string) error {
 	if spec.Interactive {
 		env = workbench.WithEnv(env, InteractiveEnvVar, "1")
 	}
