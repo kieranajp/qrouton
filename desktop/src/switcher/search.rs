@@ -1,7 +1,10 @@
-use crate::strings;
+use crate::{strings, ui::ShortNames};
 use qrouton_rpc::v1::SessionRow;
 use std::{cmp::Reverse, collections::HashMap, ops::Range};
 use unicode_segmentation::UnicodeSegmentation;
+
+/// The lowest score of a word found whole.
+const SUBSTRING: i64 = 2000;
 
 pub struct SessionMatch {
     pub session: Option<usize>,
@@ -12,6 +15,8 @@ pub struct SessionMatch {
 
 struct Field<'a> {
     text: &'a str,
+    /// Where the part to show starts, unless the owner before it matched.
+    short: usize,
     folded: Vec<char>,
     source: Vec<Range<usize>>,
     marks: Vec<Range<usize>>,
@@ -31,21 +36,46 @@ impl<'a> Field<'a> {
         }
         Self {
             text,
+            short: 0,
             folded,
             source,
             marks: Vec::new(),
         }
     }
 
+    fn repository(full: &'a str, short: &str, searching: bool) -> Self {
+        Self {
+            short: full.len() - short.len(),
+            ..Self::new(full, searching)
+        }
+    }
+
+    /// Prefers the short name. The owner counts only when it holds the whole word, or the
+    /// short name has nothing.
     fn hit(&self, word: &[char]) -> Option<(i64, Vec<usize>)> {
-        let value = &self.folded;
+        let start = self.source.partition_point(|r| r.start < self.short);
+        let short = Self::within(&self.folded[start..], word)
+            .map(|(score, hits)| (score, hits.into_iter().map(|i| i + start).collect()));
+        let whole = |hit: &(i64, Vec<usize>)| hit.0 >= SUBSTRING;
+        if start == 0 || short.as_ref().is_some_and(whole) {
+            return short;
+        }
+        let full = Self::within(&self.folded, word);
+        if full.as_ref().is_some_and(whole) {
+            full
+        } else {
+            short.or(full)
+        }
+    }
+
+    fn within(value: &[char], word: &[char]) -> Option<(i64, Vec<usize>)> {
         if let Some(at) = value.windows(word.len()).position(|run| run == word) {
             let score = if value.len() == word.len() {
                 4000
             } else if at == 0 {
                 3000
             } else {
-                2000
+                SUBSTRING
             };
             return Some((score, (at..at + word.len()).collect()));
         }
@@ -75,9 +105,15 @@ impl<'a> Field<'a> {
     }
 
     fn append(&self, text: &mut String, ranges: &mut Vec<Range<usize>>) {
+        let owned = self.marks.iter().any(|r| r.start < self.short);
+        let cut = if owned { 0 } else { self.short };
         let offset = text.len();
-        text.push_str(self.text);
-        ranges.extend(self.marks.iter().map(|r| r.start + offset..r.end + offset));
+        text.push_str(&self.text[cut..]);
+        ranges.extend(
+            self.marks
+                .iter()
+                .map(|r| r.start - cut + offset..r.end - cut + offset),
+        );
     }
 }
 
@@ -151,18 +187,25 @@ pub fn session_matches(query: &str, sessions: &[SessionRow]) -> Vec<SessionMatch
     for row in sessions {
         *names.entry(&row.name).or_insert(0) += 1;
     }
+    let repos = sessions.iter().flat_map(|row| &row.repos);
+    let short = ShortNames::new(repos.map(|repo| repo.name.as_str()));
+    let searching = !words.is_empty();
     let mut results = Vec::new();
     results.extend(ranked(
         None,
-        vec![Field::new(strings::DASHBOARD, !words.is_empty())],
+        vec![Field::new(strings::DASHBOARD, searching)],
         &words,
         false,
     ));
     for (index, row) in sessions.iter().enumerate() {
         let fields = [&row.name, &row.slug]
             .into_iter()
-            .chain(row.repos.iter().map(|r| &r.name))
-            .map(|text| Field::new(text, !words.is_empty()))
+            .map(|text| Field::new(text, searching))
+            .chain(
+                row.repos
+                    .iter()
+                    .map(|r| Field::repository(&r.name, short.of(&r.name), searching)),
+            )
             .collect();
         results.extend(ranked(Some(index), fields, &words, names[&row.name] > 1));
     }
@@ -207,6 +250,45 @@ mod tests {
             .map(|m| sessions[m.session.unwrap()].slug.as_str())
             .collect();
         assert_eq!(slugs, ["f", "pay", "b", "d", "e", "c", "g"]);
+    }
+
+    // Catches a session that can no longer be found by who owns its repository.
+    #[test]
+    fn an_owner_still_finds_its_session() {
+        let rows = [
+            row("Refunds", "a", &["harbour/payments-api", "harbour/web"]),
+            row("Notes", "b", &["club/kiosk"]),
+        ];
+        let detail = |query: &str| {
+            let found = session_matches(query, &rows);
+            assert_eq!(found.len(), 1, "{query}");
+            let (text, marks) = found[0].detail.clone().unwrap();
+            let marked: String = marks.iter().map(|r| &text[r.clone()]).collect();
+            (text, marked)
+        };
+        let pair = |text: &str, marked: &str| (text.to_owned(), marked.to_owned());
+        assert_eq!(detail("payments"), pair("payments-api +1", "payments"));
+        assert_eq!(detail("web"), pair("payments-api, web", "web"));
+        assert_eq!(
+            detail("harbour/pay"),
+            pair("harbour/payments-api +1", "harbour/pay")
+        );
+        assert_eq!(detail("club"), pair("club/kiosk", "club"));
+    }
+
+    // Catches two different repositories that look like one.
+    #[test]
+    fn repositories_with_one_name_keep_their_owners() {
+        let rows = [
+            row("Same", "a", &["harbour/web"]),
+            row("Same", "b", &["club/web"]),
+            row("Same", "c", &["club/kiosk"]),
+        ];
+        let details: Vec<_> = session_matches("", &rows)
+            .into_iter()
+            .filter_map(|m| Some(m.detail?.0))
+            .collect();
+        assert_eq!(details, ["harbour/web  a", "club/web  b", "kiosk  c"]);
     }
 
     #[test]
