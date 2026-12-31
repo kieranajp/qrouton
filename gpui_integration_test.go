@@ -595,7 +595,7 @@ printf '%s' "$QROUTON_GPUI_REPLACE.next.grpc"
 	}
 	tests := exec.CommandContext(ctx, client, append([]string{"--format", "pretty", "--skip", gpuiRemotePrefix}, apart...)...)
 	tests.Env = append(os.Environ(), "QROUTON_GPUI_SOCKET="+path)
-	for _, name := range []string{"OTHER", "SCALE", "VANISHED", "TERMINALS", "IDLE", "HANDOFF", "FOCUS", "RETRY", "REPLACE", "NEXT"} {
+	for _, name := range []string{"OTHER", "SCALE", "VANISHED", "TERMINALS", "IDLE", "HANDOFF", "FOCUS", "RETRY", "REPLACE", "NEXT", "SESSION"} {
 		endpoint := gpuiDaemon(t, ctx)
 		if name == "TERMINALS" {
 			script := filepath.Join(filepath.Dir(endpoint), "orchard", "burst.sh")
@@ -628,6 +628,7 @@ printf '%s' "$QROUTON_GPUI_REPLACE.next.grpc"
 	for _, name := range append(append(chimes, gpuiSaveCases...),
 		"incompatible_protocol_stops_before_registration",
 		"a_release_reaches_a_connected_window_and_one_that_reconnects",
+		"a_window_opens_on_its_session_and_an_unknown_one_opens_the_dashboard",
 		"first_run_ticket_ownership_empty_draft_refusal_clone_retry_roles_and_cleanup",
 		"picker_enter_replaces_query_and_retains_role_after_resize",
 		"dragging_a_session_asks_the_daemon_to_move_it",
