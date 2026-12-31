@@ -261,7 +261,7 @@ func (a *agentActivity) promptLocked(event workbench.AgentEventRequest, at time.
 		abandonLocked(root)
 	}
 	root.promptAt = at
-	root.turnEnded = false
+	root.turnEnded, root.interrupted = false, false
 	root.needs, root.needsTool, root.needsFrom = "", "", ""
 	return true
 }
@@ -276,7 +276,7 @@ func (a *agentActivity) stopLocked(event workbench.AgentEventRequest, at time.Ti
 	}
 	root.stopAt = at
 	abandonLocked(root)
-	root.turnEnded = true
+	root.turnEnded, root.interrupted = true, false
 	root.needs, root.needsTool, root.needsFrom = "", "", ""
 	root.background = map[string]bool{}
 	for _, id := range event.BackgroundTasks {
@@ -366,7 +366,7 @@ func (a *agentActivity) toolEndLocked(event workbench.AgentEventRequest, at time
 	reopenLocked(caller, at)
 	a.answeredLocked(caller, event.ToolUseID, at)
 	if event.Interrupt && caller.Root && !at.Before(caller.promptAt) {
-		caller.turnEnded, caller.stopAt = true, at
+		caller.turnEnded, caller.stopAt, caller.interrupted = true, at, true
 		defer abandonLocked(caller)
 	}
 	if !failed && event.Target != "" && slices.Contains(agentevent.FileWriteTools, event.Tool) &&

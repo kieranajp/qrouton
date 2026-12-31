@@ -54,8 +54,8 @@ something.
 The header says **Writing a summary…** until the agent has finished. You can
 answer the agent meanwhile. The wait carries on if you close the window.
 **Cancel**, a stopped or reloaded agent, or 30 minutes ends it and leaves the
-session as it was. If a repository can’t be cloned, the header says why and
-offers **Try again**. The desktop and daemon must be the same identified build.
+session as it was. If a repository can’t be cloned, or the agent is working
+again by then, the header says why and offers **Try again**. The desktop and daemon must be the same identified build.
 
 Choose a saved session to resume its configured provider. If it is already running, you rejoin the same process.
 Type, paste or click the terminal to take control from another window.

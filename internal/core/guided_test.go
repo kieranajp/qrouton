@@ -476,6 +476,68 @@ func TestAnEscalateDuringTheGuidedWaitJoinsIt(t *testing.T) {
 	})
 }
 
+// Catches a half-written summary replacing the agent because the user pressed
+// Escape, with or without an escalate call that Escape also ended.
+func TestAnInterruptedTurnDoesNotFinishTheSummary(t *testing.T) {
+	for _, escalated := range []bool{false, true} {
+		b := openGuided(t, agentProviderClaude)
+		b.mustAsk(nil)
+		b.hook(workbench.AgentEventRequest{Hook: working})
+		if escalated {
+			if err := b.kernel.Sessions.QueuePicker(workbench.PickerRequest{SessionRoot: b.root, Deadline: time.Now().Add(time.Minute)}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		b.hook(workbench.AgentEventRequest{Hook: agentevent.HookPostToolUseFailure, Tool: "Bash", ToolUseID: "one", Interrupt: true})
+		b.write("half of", time.Time{})
+		b.stays("an interrupted turn")
+		b.hook(workbench.AgentEventRequest{Hook: working})
+		b.stays("the turn after it")
+		b.write("all of it", time.Time{})
+		b.hook(workbench.AgentEventRequest{Hook: turnEnded})
+		b.switches("a turn that ended by itself")
+	}
+}
+
+// Catches the agent being replaced in the middle of work it was given during the clone.
+func TestAGuidedSwitchDoesNotReplaceAnAgentThatIsWorkingAgain(t *testing.T) {
+	b := openGuided(t, agentProviderClaude)
+	var once sync.Once
+	b.picker.events = emitFunc(func(event string, _ any) {
+		if event == assemblyProgressName {
+			once.Do(func() { b.hook(workbench.AgentEventRequest{Hook: working}) })
+		}
+	})
+	b.mustAsk(pickSvc)
+	b.hook(workbench.AgentEventRequest{Hook: working})
+	b.write("continue here", time.Time{})
+	b.hook(workbench.AgentEventRequest{Hook: turnEnded})
+	waitFor(t, "the switch to stop", func() bool { return b.shown().Phase == status.SwitchFailed })
+	if m := b.manifest(); b.shown().Error != ErrAgentWorking.Error() || m.EffectiveMode() != session.ModeAssistant || len(m.Repos) != 1 || b.replaced() != 0 {
+		t.Fatalf("%+v left %+v", b.shown(), m)
+	}
+}
+
+// Catches Cancel claiming to stop a switch that goes on to replace the agent.
+func TestCancelIsRefusedOnceTheGuidedSwitchHasBegun(t *testing.T) {
+	b := openGuided(t, agentProviderClaude)
+	var once sync.Once
+	cancelled := make(chan error, 1)
+	b.picker.events = emitFunc(func(event string, _ any) {
+		if event == assemblyProgressName {
+			once.Do(func() { cancelled <- b.picker.CancelSwitch("background") })
+		}
+	})
+	b.mustAsk(pickSvc)
+	b.hook(workbench.AgentEventRequest{Hook: working})
+	b.write("continue here", time.Time{})
+	b.hook(workbench.AgentEventRequest{Hook: turnEnded})
+	b.switches("a finished summary")
+	if err := <-cancelled; !errors.Is(err, ErrSwitchStarted) {
+		t.Fatalf("cancel during the switch = %v", err)
+	}
+}
+
 // Catches a failed clone hiding its reason, losing what finished, or blocking another try.
 func TestAGuidedSwitchThatCannotCloneSaysWhyAndCanBeTriedAgain(t *testing.T) {
 	b := openGuided(t, agentProviderClaude)

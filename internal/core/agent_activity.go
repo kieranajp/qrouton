@@ -72,6 +72,8 @@ type agentRecord struct {
 	// background agents have not reported their outcome yet. Hooks race, so
 	// a stop or prompt older than the latest of the other is stale.
 	turnEnded bool
+	// interrupted is a turn the user stopped, so what it was writing may be half done.
+	interrupted bool
 	// quiet is a turn nothing said was over, whose terminal then fell silent.
 	quiet      bool
 	background map[string]bool
@@ -369,7 +371,16 @@ func (a *agentActivity) turnEndedSince(since time.Time) (ended, reports bool) {
 		return false, false
 	}
 	state, _, _, _ := a.displayLocked(root, a.now())
-	return state == agentStateYourTurn && root.stopAt.After(since), true
+	return state == agentStateYourTurn && !root.interrupted && root.stopAt.After(since), true
+}
+
+// inTurnSince is whether the turn that was running then has neither ended, been
+// interrupted nor been followed by another prompt.
+func (a *agentActivity) inTurnSince(then time.Time) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	root := a.rootLocked()
+	return root != nil && !root.promptAt.After(then) && !root.stopAt.After(then)
 }
 
 // settleLocked ends a turn no event will: agy sends nothing when the user

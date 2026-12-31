@@ -5,7 +5,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/kieranajp/qrouton/internal/agentevent"
 	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/core"
 	"github.com/kieranajp/qrouton/internal/session"
@@ -13,7 +15,7 @@ import (
 )
 
 // Catches the guided line reaching a real terminal before the confirm, on an old
-// grant, or with more than one Enter, and a wait only its own window can see.
+// grant, while it works, or with more than one Enter, and a wait only its own window can see.
 func TestGuidedConfirmTypesOneLineAndOneEnterAndEveryWindowSeesTheWait(t *testing.T) {
 	typed := filepath.Join(t.TempDir(), "typed")
 	b := serveBench(t, func(b *bench, m *session.Manifest) {
@@ -40,8 +42,15 @@ func TestGuidedConfirmTypesOneLineAndOneEnterAndEveryWindowSeesTheWait(t *testin
 	eventually(t, "the terminal to be raw", func() bool { _, err := os.Stat(typed); return err == nil })
 	b.agent(t)
 	_, socket := b.launcher.booted()
-	if err := (workbench.Handle{Socket: socket, SessionRoot: b.dir}).RunnerGeneration(t.Context(), "claude", 1); err != nil {
+	agent := workbench.Handle{Socket: socket, SessionRoot: b.dir}
+	if err := agent.RunnerGeneration(t.Context(), "claude", 1); err != nil {
 		t.Fatal(err)
+	}
+	hook := func(name string) {
+		t.Helper()
+		if err := agent.AgentEvent(t.Context(), workbench.AgentEventRequest{Provider: "claude", Generation: 1, Hook: name, Timestamp: time.Now()}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	const draft = "half a thought"
 	if _, err := terminals.Write(t.Context(), &qroutonv1.WriteRequest{TerminalId: id, Lifetime: life, Generation: grant.GetGeneration(), Data: []byte(draft)}); err != nil {
@@ -57,6 +66,11 @@ func TestGuidedConfirmTypesOneLineAndOneEnterAndEveryWindowSeesTheWait(t *testin
 	if err := confirm(grant.GetGeneration() + 1); err == nil || !strings.Contains(err.Error(), ErrNoControl.Error()) {
 		t.Fatalf("an old grant = %v", err)
 	}
+	hook(agentevent.HookUserPromptSubmit)
+	if err := confirm(grant.GetGeneration()); err == nil || !strings.Contains(err.Error(), core.ErrAgentWorking.Error()) {
+		t.Fatalf("a working agent = %v", err)
+	}
+	hook(agentevent.HookStop)
 	if got() != draft {
 		t.Fatalf("a refusal typed %q", got())
 	}

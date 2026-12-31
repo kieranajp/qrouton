@@ -647,6 +647,9 @@ impl Terminals {
                 return;
             };
             if !self.accepts(&target, &input) {
+                if let Input::Guide(_, ask) = input {
+                    ask.refuse(strings::CANCELLED);
+                }
                 continue;
             }
             let writer = self.writers.get_mut(id).unwrap();
@@ -664,7 +667,11 @@ impl Terminals {
                     request.dispatch(conn, view, target)
                 }
                 Input::Guide(scope, ask) if scope.matches(view) => Some(conn.guide(ask, target)),
-                Input::Send(..) | Input::Guide(..) => None,
+                Input::Guide(_, ask) => {
+                    ask.refuse(strings::CANCELLED);
+                    None
+                }
+                Input::Send(..) => None,
             };
         }
     }

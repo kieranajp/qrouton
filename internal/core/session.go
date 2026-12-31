@@ -110,7 +110,7 @@ func (s *SessionState) RequestPicker(req workbench.PickerRequest) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.guided.running() {
-		s.guided.escalated = true
+		s.guided.escalated, s.guided.escalatedAt, s.guided.escalateEnds = true, time.Now(), req.Deadline
 		return
 	}
 	s.guided = nil

@@ -20,12 +20,14 @@ type SendLine func(terminal string, data []byte, before func() error) error
 // summaryWait paces the wait for an agent's summary.
 type summaryWait struct{ poll, quiet, limit time.Duration }
 
-// guidedSwitch is one request to switch. The session's lock guards phase,
-// reason and escalated. The rest is set before the line is typed.
+// guidedSwitch is one request to switch. The session's lock guards the first
+// group. The rest is set before the line is typed.
 type guidedSwitch struct {
 	phase     string
 	reason    string
 	escalated bool
+	// The agent's last escalate call holds its turn open between these.
+	escalatedAt, escalateEnds time.Time
 
 	generation uint64
 	since      time.Time
@@ -186,11 +188,15 @@ func (p *Picker) awaitSummary(ctx context.Context, slug, root string, state *Ses
 		if last == nil || info.Size() != last.Size() || !info.ModTime().Equal(last.ModTime()) {
 			last, still = info, time.Now()
 		}
+		calling := state.escalating(g)
 		finished, reports := state.agents.turnEndedSince(g.since)
-		if !reports {
+		if !reports || calling {
 			finished = time.Since(still) >= p.summary.quiet
 		}
-		if !finished && !state.escalated(g) {
+		if !finished {
+			continue
+		}
+		if _, err := state.agents.free(); err != nil && !calling {
 			continue
 		}
 		if !state.advance(g, status.SwitchWriting, status.SwitchSwitching) {
@@ -200,10 +206,13 @@ func (p *Picker) awaitSummary(ctx context.Context, slug, root string, state *Ses
 	}
 }
 
-func (s *SessionState) escalated(g *guidedSwitch) bool {
+// escalating is whether the agent is still waiting in an escalate call, which
+// keeps its turn from ending.
+func (s *SessionState) escalating(g *guidedSwitch) bool {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	return g.escalated
+	at, ends := g.escalatedAt, g.escalateEnds
+	s.mu.Unlock()
+	return !at.IsZero() && time.Now().Before(ends) && s.agents.inTurnSince(at)
 }
 
 // answering is whether the run that got the line is still there.
@@ -223,6 +232,10 @@ func (p *Picker) switchNow(ctx context.Context, slug, root string, state *Sessio
 	assembler.BeforeEscalation = func(current session.Manifest) error {
 		if !p.answering(slug, state, g) {
 			return ErrSwitchAgentStopped
+		}
+		// Cloning takes minutes, and the agent may have been given more to do.
+		if _, err := state.agents.free(); err != nil && !state.escalating(g) {
+			return err
 		}
 		return checkHandoff(root, state, current, g.since)
 	}
