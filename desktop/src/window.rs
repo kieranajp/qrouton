@@ -1197,7 +1197,7 @@ impl Workbench {
             .or_else(|| visible.iter().rposition(|s| s.2));
         if c.mode == "RPI" {
             for (i, (name, colour, done, live)) in visible.into_iter().enumerate() {
-                let show_name = width >= 432. || Some(i) == last.or(Some(0));
+                let show_name = width >= 240. || Some(i) == last.or(Some(0));
                 let square = div()
                     .size(units(8.))
                     .border_1()

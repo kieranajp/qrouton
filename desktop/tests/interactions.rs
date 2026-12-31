@@ -7177,3 +7177,40 @@ fn a_diagram_that_is_not_drawn_yet_touches_its_source(cx: &mut TestAppContext) {
     assert_eq!(gap(cx, "d2"), gpui::px(0.));
     assert!(gap(cx, "sh") > gpui::px(0.));
 }
+
+// Catches a new session with no title, or one that repeats its branch under each repository.
+#[gpui::test]
+fn a_session_without_a_summary_shows_its_name_and_one_branch(cx: &mut TestAppContext) {
+    let (_root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    sender.send_modify(|view| {
+        view.surfaces.tabs = vec![Tab {
+            id: "home".into(),
+            kind: "overview".into(),
+            label: "Overview".into(),
+            pinned: true,
+            ..Default::default()
+        }];
+        view.surfaces.selected = "home".into();
+        view.chrome.branch = "feat/retries".into();
+        view.chrome.sessions.push(SessionRow {
+            slug: "first".into(),
+            name: "Webhook retries".into(),
+            ..Default::default()
+        });
+    });
+    cx.run_until_parked();
+    let t = tree(cx);
+    accessible(&t, "Heading", "Webhook retries");
+    assert!(cx.debug_bounds("tier-Branch").is_none());
+    sender.send_modify(|view| {
+        view.chrome.session_summary = Some(qrouton_rpc::v1::SessionSummary {
+            text: "Retry failed webhooks.".into(),
+            ..Default::default()
+        });
+    });
+    cx.run_until_parked();
+    tree(cx);
+    assert!(cx.debug_bounds("session-title").is_none());
+    assert!(cx.debug_bounds("tier-Branch").is_some());
+}
