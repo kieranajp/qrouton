@@ -272,9 +272,11 @@ func TestAnUncertainGuidedLineIsReportedAndNotRepeated(t *testing.T) {
 // Catches replacing the agent on notes from before the request, or before it finishes writing.
 func TestGuidedSwitchWaitsForAFreshSummaryAndTheEndOfTheTurn(t *testing.T) {
 	b := openGuided(t, agentProviderClaude)
-	b.write("old notes", time.Now().Add(-time.Second))
+	b.write("old notes", time.Time{})
 	b.mustAsk(nil)
-	b.stays("the line sent, and an old summary there")
+	b.hook(workbench.AgentEventRequest{Hook: working})
+	b.hook(workbench.AgentEventRequest{Hook: turnEnded})
+	b.stays("a turn that left the summary from before the request")
 	b.hook(workbench.AgentEventRequest{Hook: working})
 	b.write(" \n", time.Time{})
 	b.stays("an empty summary")
@@ -302,6 +304,16 @@ func TestGuidedSwitchIgnoresATurnThatEndedWithNoSummary(t *testing.T) {
 	b.stays("the next turn still running")
 	b.hook(workbench.AgentEventRequest{Hook: turnEnded})
 	b.switches("the next turn ending")
+}
+
+// Catches the agent's last turn, over before the request, counting as the end of this one.
+func TestGuidedSwitchIgnoresTheTurnBeforeTheRequest(t *testing.T) {
+	b := openGuided(t, agentProviderClaude)
+	b.hook(workbench.AgentEventRequest{Hook: working})
+	b.hook(workbench.AgentEventRequest{Hook: turnEnded})
+	b.mustAsk(nil)
+	b.write("half of", time.Time{})
+	b.stays("a summary begun before the new turn was reported")
 }
 
 // Catches switching on a partial file from an agent that never says its turn is over.
@@ -407,6 +419,21 @@ func TestCancelRacingTheGuidedSwitchHasOneWinner(t *testing.T) {
 		if cancelled == switched || (switched && err != nil && !errors.Is(err, ErrSwitchStarted)) {
 			t.Fatalf("cancel = %v, mode %q, replaced %d", err, b.manifest().EffectiveMode(), b.replaced())
 		}
+	}
+}
+
+// Catches a summary found just before Cancel starting the switch just after it.
+func TestACancelledGuidedSwitchCannotBegin(t *testing.T) {
+	b := openGuided(t, agentProviderClaude)
+	b.mustAsk(nil)
+	b.state.mu.Lock()
+	g := b.state.guided
+	b.state.mu.Unlock()
+	if err := b.picker.CancelSwitch("background"); err != nil {
+		t.Fatal(err)
+	}
+	if b.state.advance(g, status.SwitchWriting, status.SwitchSwitching) {
+		t.Fatal("the switch began after Cancel")
 	}
 }
 
