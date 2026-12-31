@@ -28,9 +28,8 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     outputs:
-      browser: ${{ steps.filter.outputs.browser }}
       go: ${{ steps.filter.outputs.go }}
-      gpui: ${{ steps.filter.outputs.gpui }}
+      window: ${{ steps.filter.outputs.window }}
       headless: ${{ steps.filter.outputs.headless }}
       service: ${{ steps.filter.outputs.service }}
       deb: ${{ steps.filter.outputs.deb }}
@@ -67,62 +66,11 @@ jobs:
           path: ~/.cache/go-build
           key: go-build-lint-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum', 'Makefile') }}
           restore-keys: go-build-lint-${{ runner.os }}-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: internal/desktop/frontend/package-lock.json
       - run: ./build/release/test-publish.sh
-      - run: make proto-check comment-check front
-      - run: cd internal/desktop/frontend && npm run check && npm run test:unit
+      - run: make proto-check comment-check
       - run: |
           test -z "$(gofmt -l .)" || { echo "gofmt:"; gofmt -l .; exit 1; }
           git diff --check
-
-  browser:
-    needs: changes
-    if: "!cancelled() && github.event_name != 'workflow_dispatch' && (github.event_name != 'pull_request' || needs.changes.outputs.browser == 'true')"
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-          cache: false
-      - uses: actions/cache@v4
-        id: go-mod-cache
-        with:
-          path: ~/go/pkg/mod
-          key: go-mod-v2-${{ runner.os }}-${{ hashFiles('go.sum') }}
-          restore-keys: go-mod-v2-${{ runner.os }}-
-      - if: steps.go-mod-cache.outputs.cache-hit != 'true'
-        run: go mod download
-      - uses: actions/cache/restore@v4
-        with:
-          path: ~/.cache/go-build
-          key: go-build-lint-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum', 'Makefile') }}
-          restore-keys: go-build-lint-${{ runner.os }}-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: internal/desktop/frontend/package-lock.json
-      - run: cd internal/desktop/frontend && npm ci
-      - name: Read Playwright version
-        id: playwright
-        run: echo "version=$(node -p "require('./internal/desktop/frontend/node_modules/@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@v4
-        id: playwright-cache
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
-      - name: Install Playwright Chromium
-        if: steps.playwright-cache.outputs.cache-hit != 'true'
-        run: cd internal/desktop/frontend && npx playwright install chromium
-      - run: go generate ./internal/desktop/bridge/
-      - run: cd internal/desktop/frontend && npm run test:browser
 
   go:
     needs: changes
@@ -151,32 +99,11 @@ jobs:
           path: ~/.cache/go-build
           key: go-build-test-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
           restore-keys: go-build-test-${{ runner.os }}-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: internal/desktop/frontend/package-lock.json
-      - uses: ./.github/actions/setup-linux
-        with:
-          extra-packages: protobuf-compiler libprotobuf-dev
-      - uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            probe/target/
-          key: cargo-probe-${{ runner.os }}-${{ hashFiles('probe/Cargo.lock') }}-${{ hashFiles('probe/src/**', 'rpc-rs/**', 'proto/**') }}
-          restore-keys: |
-            cargo-probe-${{ runner.os }}-${{ hashFiles('probe/Cargo.lock') }}-
-            cargo-probe-${{ runner.os }}-
-      - run: make front
-      - run: ./build/test-race.sh && go vet ./... && go build -o qrouton .
-      - run: make probe-check
+      - run: ./build/test-race.sh && make vet build
 
-  gpui:
+  window:
     needs: changes
-    if: "!cancelled() && github.event_name != 'workflow_dispatch' && (github.event_name != 'pull_request' || needs.changes.outputs.gpui == 'true')"
+    if: "!cancelled() && github.event_name != 'workflow_dispatch' && (github.event_name != 'pull_request' || needs.changes.outputs.window == 'true')"
     runs-on: ubuntu-24.04
     env:
       CARGO_INCREMENTAL: '0'
@@ -201,14 +128,9 @@ jobs:
           path: ~/.cache/go-build
           key: go-build-headless-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
           restore-keys: go-build-headless-${{ runner.os }}-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: internal/desktop/frontend/package-lock.json
       - uses: ./.github/actions/setup-linux
         with:
-          gpui: 'true'
+          window: 'true'
       - run: rustup show active-toolchain
         working-directory: desktop
       - uses: actions/cache@v4
@@ -217,11 +139,10 @@ jobs:
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
             desktop/target/
-          key: cargo-gpui-${{ runner.os }}-${{ hashFiles('desktop/rust-toolchain.toml', 'desktop/Cargo.lock') }}
-      - run: make gpui-check
-      - run: make gpui-crash-check
+          key: cargo-window-${{ runner.os }}-${{ hashFiles('desktop/rust-toolchain.toml', 'desktop/Cargo.lock') }}
+      - run: make window-check
+      - run: make window-crash-check
 
-  # No setup-linux here, so nothing on the machine could satisfy a link to GTK.
   headless:
     needs: changes
     if: "!cancelled() && github.event_name != 'workflow_dispatch' && (github.event_name != 'pull_request' || needs.changes.outputs.headless == 'true')"
@@ -247,14 +168,7 @@ jobs:
           path: ~/.cache/go-build
           key: go-build-headless-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
           restore-keys: go-build-headless-${{ runner.os }}-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: internal/desktop/frontend/package-lock.json
       - run: make headless-check VERSION=0.0.0
-      - run: go vet -tags headless .
-      - run: go test -tags headless -run '^(TestHeadless|TestHelpListsOnlyWhatIsPublic)' .
 
   # The script makes an account of its own and refuses to run anywhere but here.
   service:
@@ -283,13 +197,7 @@ jobs:
           path: ~/.cache/go-build
           key: go-build-headless-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
           restore-keys: go-build-headless-${{ runner.os }}-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: internal/desktop/frontend/package-lock.json
       - run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends -o Dpkg::Options::="--force-unsafe-io" zsh fish
-      - run: make internal/share/assets/share.js
       - run: ./build/linux/verify-service.sh
 
   deb:
@@ -303,14 +211,6 @@ jobs:
           ref: ${{ inputs.build_ref || github.sha }}
           persist-credentials: false
           fetch-depth: 2
-      # A release build of GPUI is slow, so pull requests that cannot change it skip it.
-      - name: Decide whether to package GPUI
-        id: gpui
-        run: |
-          if [ "$GITHUB_EVENT_NAME" != pull_request ] ||
-            ! git diff --quiet HEAD^1 HEAD -- desktop rpc-rs proto build .github; then
-            echo package=true >> "$GITHUB_OUTPUT"
-          fi
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
@@ -328,29 +228,12 @@ jobs:
           path: ~/.cache/go-build
           key: go-build-deb-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
           restore-keys: go-build-deb-${{ runner.os }}-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: internal/desktop/frontend/package-lock.json
       - uses: ./.github/actions/setup-linux
         with:
           packaging: 'true'
-          gpui: ${{ steps.gpui.outputs.package || 'false' }}
-      - run: make deb-check VERSION=0.0.0
-      - name: Upload verified Debian package
-        if: github.event_name == 'workflow_dispatch'
-        uses: actions/upload-artifact@v4
-        with:
-          name: qrouton-ubuntu-24.04-amd64-${{ steps.source.outputs.commit }}
-          path: |
-            dist/qrouton_0.0.0_amd64.deb
-            dist/checksums-linux-amd64.txt
-          if-no-files-found: error
-          retention-days: 14
+          window: 'true'
       # A manual run keeps its package, so it takes no build output from another run.
       - uses: actions/cache@v4
-        if: steps.gpui.outputs.package
         with:
           path: |
             ~/.cargo/registry/index/
@@ -358,23 +241,21 @@ jobs:
             ${{ github.event_name != 'workflow_dispatch' && 'desktop/target/' || '' }}
           key: cargo-deb-${{ runner.os }}-${{ hashFiles('desktop/rust-toolchain.toml', 'desktop/Cargo.lock', 'desktop/Cargo.toml') }}
       # Numbered above every release, so that installing it over one is an upgrade.
-      - if: steps.gpui.outputs.package
-        run: make deb-check VERSION=0.99.0 WITH_GPUI=1
+      - run: make deb-check VERSION=0.99.0
       - name: Open windows from the package and upgrade to it
-        if: steps.gpui.outputs.package
         run: ./build/linux/verify-desktop.sh dist/qrouton_0.99.0_amd64.deb
       - name: Upload window screenshots
-        if: ${{ !cancelled() && steps.gpui.outputs.package }}
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
-          name: qrouton-gpui-windows-${{ steps.source.outputs.commit }}
+          name: qrouton-screenshots-${{ steps.source.outputs.commit }}
           path: dist/*.png
           retention-days: 14
-      - name: Upload verified Debian package with GPUI
+      - name: Upload verified Debian package
         if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
-          name: qrouton-gpui-ubuntu-24.04-amd64-${{ steps.source.outputs.commit }}
+          name: qrouton-ubuntu-24.04-amd64-${{ steps.source.outputs.commit }}
           path: dist/qrouton_0.99.0_amd64.deb
           if-no-files-found: error
           retention-days: 14
@@ -390,27 +271,19 @@ jobs:
         with:
           ref: ${{ inputs.build_ref || github.sha }}
           persist-credentials: false
-      - uses: ./.github/actions/setup-macos-gpui
+      - uses: ./.github/actions/setup-macos-window
         if: github.event_name == 'workflow_dispatch'
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: internal/desktop/frontend/package-lock.json
-      - run: make front
       - run: go test ./...
-      - if: github.event_name != 'workflow_dispatch'
-        run: make app-check
       - if: github.event_name == 'workflow_dispatch'
-        run: make app-check archive VERSION=0.20.0 WITH_GPUI=1
-      - name: Load both halves of GPUI
+        run: make app-check archive VERSION=0.20.0
+      - name: Load both halves of the window
         if: github.event_name == 'workflow_dispatch'
         run: |
           for arch in arm64 x86_64; do
-            arch "-$arch" dist/qrouton.app/Contents/MacOS/qrouton-gpui --font-licenses > "$RUNNER_TEMP/licences"
+            arch "-$arch" dist/qrouton.app/Contents/MacOS/qrouton-window --font-licenses > "$RUNNER_TEMP/licences"
             grep -c 'SIL OPEN FONT LICENSE' "$RUNNER_TEMP/licences"
           done
       - name: Check release can set the cask minimum
@@ -424,7 +297,7 @@ jobs:
         if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
-          name: qrouton-gpui-macos-universal-${{ steps.source.outputs.commit }}
+          name: qrouton-macos-universal-${{ steps.source.outputs.commit }}
           path: dist/qrouton-0.20.0-macos-universal.zip
           if-no-files-found: error
           retention-days: 14

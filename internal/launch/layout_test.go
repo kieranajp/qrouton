@@ -2,12 +2,9 @@ package launch
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/kieranajp/qrouton/internal/workbench"
 )
@@ -94,28 +91,6 @@ func TestShellArgvRootsTheShellInTheSession(t *testing.T) {
 	}
 }
 
-// A cleaned path would name the wrong directory for a session whose root came
-// through a symlink, and quoting it is a directory Finder cannot find.
-func TestRevealArgvSelectsTheDirectoryVerbatim(t *testing.T) {
-	dir := "/sessions/octopus/../octopus/"
-	if got := revealArgv("darwin", dir); !reflect.DeepEqual(got, []string{"open", "-R", dir}) {
-		t.Fatalf("darwin reveal argv = %q, want open -R %q", got, dir)
-	}
-	if got := revealArgv("linux", dir); !reflect.DeepEqual(got, []string{"xdg-open", dir}) {
-		t.Fatalf("linux reveal argv = %q, want xdg-open %q", got, dir)
-	}
-}
-
-func TestOpenTextArgvUsesTheTextEditorOnMacAndXdgOpenElsewhere(t *testing.T) {
-	path := "/home/me/.config/qrouton/config.json"
-	if got := openTextArgv("darwin", path); !reflect.DeepEqual(got, []string{"open", "-t", path}) {
-		t.Fatalf("darwin argv = %q", got)
-	}
-	if got := openTextArgv("linux", path); !reflect.DeepEqual(got, []string{"xdg-open", path}) {
-		t.Fatalf("linux argv = %q", got)
-	}
-}
-
 func flagValue(argv []string, flag string) int {
 	for i, arg := range argv {
 		if arg == flag && i+1 < len(argv) {
@@ -150,25 +125,5 @@ func TestWriteSupportStampsNotifyScript(t *testing.T) {
 	}
 	if !strings.Contains(notifyScript, "afplay") || !strings.Contains(notifyScript, `printf '\a'`) {
 		t.Fatal("notify script lacks a player and bell fallback")
-	}
-}
-
-// Catches a sound that needs the session's copy of the script.
-func TestChimeArgvPlaysWithNoScriptOnDisk(t *testing.T) {
-	bin, rung := t.TempDir(), filepath.Join(t.TempDir(), "rung")
-	stubCommand(t, bin, "powershell.exe", `: >`+rung)
-	argv := ChimeArgv()
-	cmd := exec.Command(argv[0], argv[1:]...)
-	cmd.Dir, cmd.Env = t.TempDir(), []string{"PATH=" + bin}
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("the chime failed: %v\n%s", err, out)
-	}
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
-		if _, err := os.Stat(rung); err == nil {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("no player rang")
-		}
 	}
 }

@@ -47,7 +47,7 @@ fn capture<V: Render + 'static>(
     pointer: Option<Pointer>,
 ) {
     let folder = PathBuf::from(
-        std::env::var_os("QROUTON_CAPTURES").expect("run this through make gpui-captures"),
+        std::env::var_os("QROUTON_CAPTURES").expect("run this through make window-captures"),
     );
     std::fs::create_dir_all(&folder).unwrap();
     let mut cx = HeadlessAppContext::with_platform(

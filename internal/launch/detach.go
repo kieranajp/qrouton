@@ -21,11 +21,9 @@ import (
 
 const (
 	readyTimeout  = 20 * time.Second
-	hostTimeout   = 3 * time.Minute
 	readyInterval = 25 * time.Millisecond
 
 	// What a window writes to its launcher's file.
-	windowReady      = "ready"
 	windowFailed     = "failed: "
 	windowCannotDraw = "cannot draw: "
 
@@ -42,11 +40,9 @@ type WorkbenchSpec struct {
 	SessionRoot string `json:"session_root,omitempty"`
 	Socket      string `json:"socket"`
 	// Host is the machine a window reaches over ssh, or empty for this one. Its
-	// Socket is then only an address for files beside it. Asker takes ssh's questions.
+	// Socket is then only an address for files beside it.
 	Host   string `json:"host,omitempty"`
-	Asker  string `json:"asker,omitempty"`
 	Runner string `json:"runner,omitempty"`
-	Resume bool   `json:"resume,omitempty"`
 	// Reopens is the socket of a daemon whose sessions this one must take up before
 	// it publishes.
 	Reopens      string `json:"reopens,omitempty"`
@@ -111,18 +107,7 @@ func DetachLink(ctx context.Context, bin, host string, env []string, socket, log
 	return detach(ctx, argv, env, socket, log, readyTimeout, readyInterval, workbench.Answered)
 }
 
-// Cancelling a pending launch ends the window and its SSH process together.
-func DetachDesktop(ctx context.Context, bin string, spec WorkbenchSpec, env []string, log string) error {
-	limit := readyTimeout
-	if spec.Host != "" {
-		limit = hostTimeout
-	}
-	return detachWindow(ctx, spec.Socket, env, log, limit, func(ready string) []string {
-		spec.Ready = ready
-		return WorkbenchArgv(bin, spec)
-	})
-}
-
+// Cancelling a pending launch ends its window.
 func detachWindow(ctx context.Context, socket string, env []string, log string, timeout time.Duration, argv func(string) []string) error {
 	file, err := os.CreateTemp(filepath.Dir(socket), "window-")
 	if err != nil {
@@ -170,15 +155,9 @@ func readRefusal(file io.ReaderAt, size int64) error {
 	return nil
 }
 
-// WindowReady acknowledges the launcher's one-use file in the socket directory.
-func (s WorkbenchSpec) WindowReady() error { return s.answer(windowReady) }
-
-// WindowFailed gives the launcher the reason there will be no window.
+// WindowFailed writes the reason there will be no window to the launcher's one-use
+// file in the socket directory.
 func (s WorkbenchSpec) WindowFailed(reason error) error {
-	return s.answer(windowFailed + reason.Error())
-}
-
-func (s WorkbenchSpec) answer(text string) error {
 	if s.Ready == "" {
 		return nil
 	}
@@ -190,7 +169,7 @@ func (s WorkbenchSpec) answer(text string) error {
 		return err
 	}
 	defer f.Close()
-	_, err = f.WriteString(text)
+	_, err = f.WriteString(windowFailed + reason.Error())
 	return err
 }
 

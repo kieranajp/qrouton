@@ -345,7 +345,7 @@ mod tests {
         ))
     }
 
-    // Wails still shows decks with Marp, which reads the same file.
+    // Catches a separator read as a slide of its own, or a slide lost.
     #[test]
     fn shared_decks_split_into_the_expected_slides() {
         let cases: serde_json::Value = serde_json::from_str(include_str!(

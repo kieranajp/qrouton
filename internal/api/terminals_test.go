@@ -2,8 +2,10 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -13,7 +15,10 @@ import (
 	"github.com/kieranajp/qrouton/internal/config"
 	"github.com/kieranajp/qrouton/internal/core"
 	"github.com/kieranajp/qrouton/internal/session"
+	"github.com/kieranajp/qrouton/internal/workbench"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/protobuf/proto"
 )
 
 type terminalLauncher struct {
@@ -516,5 +521,130 @@ func TestModesReachAFreshAttach(t *testing.T) {
 	}
 	if got := replay.GetModes(); got != "\x1b[?2004h" {
 		t.Fatalf("modes = %q, want bracketed paste alone", got)
+	}
+}
+
+// Catches a silent drop: a replay to a client with no live stream reaches
+// nobody, so the attach must say so rather than succeed.
+func TestAttachingWithoutAnEventStreamIsRefused(t *testing.T) {
+	b := serveBench(t, nil)
+	id := b.conversation()
+	watch(t, b.p).drive(t, id)
+	unsubscribed := qroutonv1.NewTerminalServiceClient(hello(t, b.p))
+	_, err := unsubscribed.Attach(t.Context(), &qroutonv1.AttachRequest{TerminalId: id})
+	refusedWith(t, err, codes.FailedPrecondition, "NO_SUBSCRIBER", ErrNoSubscriber)
+}
+
+// Catches another window's look at a tab using up its first mount, after which
+// the driver swallows the queries its program is waiting on.
+func TestAnObserverLeavesATabsFirstMountToItsDriver(t *testing.T) {
+	b := serveBench(t, nil)
+	tab := b.open(t, workbench.WindowOptions{Kind: workbench.KindTerminal, Label: "tab",
+		Command: []string{"/bin/sh", "-c", "echo agent-tab; exec cat"}})
+	eventually(t, "the tab's output", func() bool {
+		read, err := b.agent(t).Read(t.Context(), tab, true)
+		return err == nil && strings.Contains(read.Text, "agent-tab")
+	})
+	// replayed is every replay a window has been sent since it last asked.
+	marks := 0
+	replayed := func(w window) (first []bool, last *qroutonv1.TerminalOutput) {
+		t.Helper()
+		marks++
+		mark := fmt.Sprint("mark ", marks)
+		b.p.remote.hub.AssemblyRequested(mark, nil)
+		w.until(t, "the mark", func(e *qroutonv1.Event) bool {
+			if out := e.GetTerminalOutput(); out.GetReplay() && strings.Contains(string(out.GetData()), "agent-tab") {
+				first, last = append(first, out.GetFirst()), out
+			}
+			return e.GetAssemblyRequested().GetTicket() == mark
+		})
+		return first, last
+	}
+	observer, driver := watch(t, b.p), watch(t, b.p)
+	observer.attach(t, tab)
+	if first, _ := replayed(observer); !slices.Equal(first, []bool{false}) {
+		t.Fatalf("an observer's replays were marked first %v, want one that is not", first)
+	}
+	lifetime, generation := driver.drive(t, tab)
+	first, last := replayed(driver)
+	if !slices.Equal(first, []bool{false, true}) {
+		t.Fatalf("the driver's replays were marked first %v, want only the one for driving", first)
+	}
+	if !last.GetReset_() {
+		t.Fatalf("the driver's replay rewound its offset without a reset: %v", last)
+	}
+	terminals := qroutonv1.NewTerminalServiceClient(driver)
+	if _, err := terminals.ReleaseControl(t.Context(), &qroutonv1.ReleaseControlRequest{TerminalId: tab, Lifetime: lifetime, Generation: generation}); err != nil {
+		t.Fatal(err)
+	}
+	driver.drive(t, tab)
+	if first, _ := replayed(driver); !slices.Equal(first, []bool{false}) {
+		t.Fatalf("a second mount's replays were marked first %v, want none", first)
+	}
+}
+
+// Catches a window that leaves a terminal while driving it and keeps it locked
+// against everyone else.
+func TestDetachingLetsAnotherWindowDrive(t *testing.T) {
+	b := serveBench(t, nil)
+	id := b.conversation()
+	leaving, staying := watch(t, b.p), watch(t, b.p)
+	lifetime, _ := leaving.drive(t, id)
+	staying.attach(t, id)
+	terminals := qroutonv1.NewTerminalServiceClient(staying)
+	acquire := func() error {
+		_, err := terminals.AcquireControl(t.Context(), &qroutonv1.AcquireControlRequest{TerminalId: id, Lifetime: lifetime, Size: &qroutonv1.TerminalSize{Cols: 60, Rows: 20}})
+		return err
+	}
+	refusedWith(t, acquire(), codes.AlreadyExists, "TERMINAL_BUSY", ErrTerminalBusy)
+	if _, err := qroutonv1.NewTerminalServiceClient(leaving).Detach(t.Context(), &qroutonv1.DetachRequest{TerminalId: id, Lifetime: lifetime}); err != nil {
+		t.Fatal(err)
+	}
+	free := staying.until(t, "the terminal to come free", func(e *qroutonv1.Event) bool {
+		return e.GetTerminalControl().GetRevision() == 2
+	}).GetTerminalControl()
+	if free.GetControlled() {
+		t.Fatalf("after the driver left, the other window was told %v", free)
+	}
+	if err := acquire(); err != nil {
+		t.Fatalf("driving a terminal its driver left = %v", err)
+	}
+}
+
+// Catches terminal output that loses its replay, first, reset or exit marks,
+// after which a window answers old queries or leaves an ended tab open.
+func TestEveryFieldOfTerminalOutputReachesTheWindow(t *testing.T) {
+	b := serveBench(t, nil)
+	w := watch(t, b.p)
+	hub := b.p.remote.hub
+	tab, err := b.p.core.Windows.OpenShell(benchSlug)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conversation := b.conversation()
+	code := 2
+	for _, tc := range []struct {
+		id   string
+		kind core.TerminalKind
+		want qroutonv1.TerminalKind
+	}{
+		{conversation, core.TerminalConversation, qroutonv1.TerminalKind_TERMINAL_KIND_CONVERSATION},
+		{tab, core.TerminalTab, qroutonv1.TerminalKind_TERMINAL_KIND_TAB},
+	} {
+		lifetime := w.attach(t, tc.id)
+		hub.TerminalOutput(tc.kind, tc.id, core.Output{Data: []byte("\x1b[31mred\xff"), Offset: 6, Replay: true, First: true, Reset: true, Modes: "\x1b[?1h", ExitCode: &code})
+		hub.TerminalExit(tc.kind, tc.id, 4)
+		exit, modes := int32(2), "\x1b[?1h"
+		want := &qroutonv1.TerminalOutput{TerminalId: tc.id, Kind: tc.want, Data: []byte("\x1b[31mred\xff"), Offset: 6,
+			Replay: true, First: true, Reset_: true, Modes: &modes, ExitCode: &exit, Lifetime: lifetime}
+		got := w.until(t, "output marked first", func(e *qroutonv1.Event) bool { return e.GetTerminalOutput().GetFirst() })
+		if !proto.Equal(got.GetTerminalOutput(), want) {
+			t.Fatalf("the window got %v, want %v", got.GetTerminalOutput(), want)
+		}
+		wantExit := &qroutonv1.TerminalExit{TerminalId: tc.id, Kind: tc.want, Code: 4, Lifetime: lifetime}
+		got = w.until(t, "the exit", func(e *qroutonv1.Event) bool { return e.GetTerminalExit() != nil })
+		if !proto.Equal(got.GetTerminalExit(), wantExit) {
+			t.Fatalf("the window got %v, want %v", got.GetTerminalExit(), wantExit)
+		}
 	}
 }

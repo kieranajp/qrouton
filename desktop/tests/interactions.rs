@@ -1,16 +1,16 @@
 use gpui::{Entity, EntityInputHandler, Keystroke, TestAppContext, VisualTestContext};
 use prost::Message;
-use qrouton_gpui::{
+use qrouton_rpc::v1::{
+    AgentNode, ChromeFields, Document, GitHubPullRequest, PullRequestList, RepoStat, SessionRow,
+    Tab,
+};
+use qrouton_window::{
     commands::{Address, Destination, Shortcut, shortcut},
     document::Reader,
     overview::{changes, hierarchy},
     session::{self, ChoiceResult, Mode, State, View},
     terminal::{Size, Terminal},
     window::Workbench,
-};
-use qrouton_rpc::v1::{
-    AgentNode, ChromeFields, Document, GitHubPullRequest, PullRequestList, RepoStat, SessionRow,
-    Tab,
 };
 use std::{path::PathBuf, sync::Arc};
 use tokio::sync::watch;
@@ -650,7 +650,7 @@ fn terminal_tab_stays_in_the_pty_and_f6_reaches_the_switcher_without_stealing_it
     assert_eq!(accessible(&t, "Tab", "Plan")["selected"], true);
     accessible(&t, "Button", "Find in document");
     cx.simulate_keystrokes("tab");
-    assert_eq!(focused(cx), qrouton_gpui::strings::TITLE);
+    assert_eq!(focused(cx), qrouton_window::strings::TITLE);
     // The test worker is disconnected, so a PTY write produces a queue warning.
     assert!(cx.debug_bounds("workbench-notice").is_some());
     cx.simulate_keystrokes("f6");
@@ -800,7 +800,7 @@ fn confirmation_starts_safe_and_enter_keeps_the_process_even_after_tab(cx: &mut 
             assert_eq!(focused(cx), "Stop and close");
         }
         press(cx, key);
-        assert_eq!(focused(cx), qrouton_gpui::strings::TITLE);
+        assert_eq!(focused(cx), qrouton_window::strings::TITLE);
         assert_eq!(root.read_with(cx, |w, _| w.address()), origin);
         assert!(cx.debug_bounds("workbench-notice").is_none());
     }
@@ -818,7 +818,7 @@ fn cancelling_a_keyboard_close_returns_to_the_close_key_before_typing(cx: &mut T
         assert_eq!(focused(cx), "Close tab");
     }
     cx.simulate_keystrokes("escape");
-    assert_eq!(focused(cx), qrouton_gpui::strings::TITLE);
+    assert_eq!(focused(cx), qrouton_window::strings::TITLE);
     assert!(cx.debug_bounds("workbench-notice").is_none());
 }
 
@@ -848,7 +848,7 @@ fn an_enter_held_across_dialog_removal_cannot_submit_the_terminal_draft(cx: &mut
         v.surfaces.tabs.pop();
     });
     cx.run_until_parked();
-    assert_eq!(focused(cx), qrouton_gpui::strings::TITLE);
+    assert_eq!(focused(cx), qrouton_window::strings::TITLE);
     let enter = Keystroke::parse("enter").unwrap();
     let repeat = gpui::KeyDownEvent {
         keystroke: enter.clone(),
@@ -889,7 +889,7 @@ fn releasing_stop_cannot_close_a_hidden_removed_or_replaced_terminal(cx: &mut Te
             keystroke: Keystroke::parse("space").unwrap(),
         });
         assert_eq!(root.read_with(cx, |w, _| w.address()), origin);
-        assert_eq!(focused(cx), qrouton_gpui::strings::TITLE);
+        assert_eq!(focused(cx), qrouton_window::strings::TITLE);
         assert!(cx.debug_bounds("stop").is_none());
         assert!(cx.debug_bounds("workbench-notice").is_none());
     }
@@ -1292,7 +1292,7 @@ fn replacing_find_clears_matches_and_undo_and_rejects_a_paste_into_a_reopened_fi
     assert!(root.read_with(cx, |w, _| w.query().is_empty()));
     cx.simulate_keystrokes("escape");
     assert_eq!(root.read_with(cx, |w, _| w.address()), origin);
-    assert_eq!(focused(cx), qrouton_gpui::strings::TITLE);
+    assert_eq!(focused(cx), qrouton_window::strings::TITLE);
     assert!(!root.read_with(cx, |w, _| w.searching()));
     assert!(cx.debug_bounds("end-find").is_none());
     cx.simulate_keystrokes(FIND);
@@ -1508,7 +1508,7 @@ fn dragging_at_zoom_keeps_the_other_edge_and_terminal_target_and_cancels_on_capt
             tree(cx);
             assert_eq!(cx.debug_bounds(moving).unwrap().center(), end);
             assert_eq!(cx.debug_bounds(fixed).unwrap(), stationary);
-            assert_eq!(focused(cx), qrouton_gpui::strings::TITLE);
+            assert_eq!(focused(cx), qrouton_window::strings::TITLE);
             assert_eq!(root.read_with(cx, |w, _| w.address()), origin);
             assert!(cx.debug_bounds("workbench-notice").is_none());
         }
@@ -2064,7 +2064,7 @@ fn brief_preserves_link_labels_and_rejects_a_release_over_rewritten_content(
     let open = tree(cx);
     assert_ne!(
         accessible(&open, "MenuItem", "Open link")["description"],
-        qrouton_gpui::strings::UNAVAILABLE
+        qrouton_window::strings::UNAVAILABLE
     );
     cx.simulate_keystrokes("escape");
     cx.simulate_mouse_down(p, MouseButton::Left, Default::default());
@@ -2089,7 +2089,7 @@ fn brief_preserves_link_labels_and_rejects_a_release_over_rewritten_content(
 // host name that is missing or in the wrong place.
 #[gpui::test]
 fn a_remote_window_names_its_host_and_never_opens_a_localhost_link(cx: &mut TestAppContext) {
-    use qrouton_gpui::machine::Machine;
+    use qrouton_window::machine::Machine;
     let (_root, sender, cx) = setup(cx);
     cx.simulate_accessibility_activation();
     let show = |machine: Machine, url: &str| {
@@ -2344,7 +2344,7 @@ fn main_menu_switch_matches_the_shortcut_and_escape_restores_the_invoking_key(
 fn native_edit_actions_follow_the_field_and_never_paste_into_an_idle_terminal(
     cx: &mut TestAppContext,
 ) {
-    use qrouton_gpui::platform;
+    use qrouton_window::platform;
     let (root, sender, cx) = setup(cx);
     cx.update(|window, cx| {
         platform::install_menus(cx);
@@ -2603,7 +2603,7 @@ fn a_second_click_selects_a_word_and_does_not_ask_for_control(cx: &mut TestAppCo
 
 #[gpui::test]
 fn ordinary_observer_accepts_ime_commit_but_cancels_preedit_on_transfer(cx: &mut TestAppContext) {
-    use qrouton_gpui::platform;
+    use qrouton_window::platform;
     let (root, sender, cx) = setup(cx);
     cx.simulate_accessibility_activation();
     cx.update(|_, cx| platform::install_menus(cx));
@@ -3204,7 +3204,7 @@ fn audit_problems_show_above_every_view_without_taking_the_keyboard(cx: &mut Tes
         .collect();
     let label = format!(
         "{} {}",
-        qrouton_gpui::strings::AUDIT_PROBLEMS,
+        qrouton_window::strings::AUDIT_PROBLEMS,
         problems.join(" ")
     );
     cx.simulate_keystrokes("f6");
@@ -3786,7 +3786,7 @@ fn dragging_the_rail_to_icons_and_back_keeps_terminal_focus_and_wide_header(
             );
             assert_eq!(cx.debug_bounds("divider").unwrap(), work);
             assert_eq!(cx.debug_bounds("documents").unwrap(), documents);
-            assert_eq!(focused(cx), qrouton_gpui::strings::TITLE);
+            assert_eq!(focused(cx), qrouton_window::strings::TITLE);
             assert_eq!(root.read_with(cx, |w, _| w.address()), origin);
         }
     }
@@ -3880,7 +3880,7 @@ fn copy_wrapped_code_in_both_directions_preserves_unicode_and_delimiters(cx: &mu
 fn find_and_copy_linked_table_code_after_comparison_resize(cx: &mut TestAppContext) {
     use gpui::{MouseButton::Left, point, px, size};
     let (root, sender, cx) = setup(cx);
-    cx.update(|_, cx| qrouton_gpui::platform::install_menus(cx));
+    cx.update(|_, cx| qrouton_window::platform::install_menus(cx));
     cx.simulate_accessibility_activation();
     cx.simulate_resize(size(px(1908.), px(900.)));
     cx.run_until_parked();
@@ -3919,7 +3919,7 @@ fn find_and_copy_linked_table_code_after_comparison_resize(cx: &mut TestAppConte
     cx.simulate_mouse_move(right, Some(Left), Default::default());
     cx.simulate_mouse_up(right, Left, Default::default());
     tree(cx);
-    cx.dispatch_action(qrouton_gpui::platform::Copy);
+    cx.dispatch_action(qrouton_window::platform::Copy);
     cx.run_until_parked();
     assert_eq!(
         cx.read_from_clipboard().unwrap().text().as_deref(),
@@ -4843,7 +4843,7 @@ fn brief_preview_clips_link_hits_within_a_single_overflowing_paragraph(cx: &mut 
 #[gpui::test]
 fn checkbox_box_label_and_space_toggle_once_and_release_outside_cancels(cx: &mut TestAppContext) {
     use gpui::{MouseButton::Left, div, point, prelude::*, px};
-    use qrouton_gpui::ui::Control;
+    use qrouton_window::ui::Control;
     struct Choices(usize);
     impl Render for Choices {
         fn render(
@@ -5291,7 +5291,7 @@ fn repository_search_uses_switcher_and_find_semantics_and_height(cx: &mut TestAp
         workbench.simulate_keystrokes("escape");
     }
     let (_input, form) =
-        cx.add_window_view(|_, cx| qrouton_gpui::ui::Input::search("Search repositories", cx));
+        cx.add_window_view(|_, cx| qrouton_window::ui::Input::search("Search repositories", cx));
     form.simulate_accessibility_activation();
     accessible(&tree(form), "SearchInput", "Search repositories");
 }
@@ -5313,7 +5313,7 @@ fn title_uses_current_workspace_and_branch_without_stealing_the_switch_shortcut(
     for label in ["Copy Folder", "Show files"] {
         assert_eq!(
             accessible(&empty, "MenuItem", label)["description"],
-            qrouton_gpui::strings::UNAVAILABLE
+            qrouton_window::strings::UNAVAILABLE
         );
     }
     assert!(cx.debug_bounds("branch").is_none());
@@ -5473,7 +5473,7 @@ fn a_dragged_session_keeps_the_typing_target(cx: &mut TestAppContext) {
     let from = cx.debug_bounds("session-second").unwrap().center();
     let to = cx.debug_bounds("session-third").unwrap().center();
     let typing = |cx: &mut VisualTestContext| {
-        assert_eq!(focused(cx), qrouton_gpui::strings::TITLE);
+        assert_eq!(focused(cx), qrouton_window::strings::TITLE);
         root.read_with(cx, |w, _| w.address().destination)
     };
     let before = typing(cx);
@@ -5569,7 +5569,7 @@ fn rail_sticker_clicks_leave_selection_alone_and_profiles_belong_to_the_context_
         assert!(cx.debug_bounds("session-Add repositories…").is_none());
         assert_eq!(
             accessible(&menu, "MenuItem", "Unload")["description"],
-            qrouton_gpui::strings::UNAVAILABLE
+            qrouton_window::strings::UNAVAILABLE
         );
         for label in ["Reload", "Show files", "Switch profile", "Clean up…"] {
             accessible(&menu, "MenuItem", label);
@@ -5716,7 +5716,7 @@ fn settings_switch_announces_its_value_and_disabled_switch_skips_keyboard_focus(
     cx: &mut TestAppContext,
 ) {
     use gpui::{div, prelude::*};
-    use qrouton_gpui::ui::Control;
+    use qrouton_window::ui::Control;
     struct Switches(bool);
     impl Render for Switches {
         fn render(
@@ -5887,7 +5887,7 @@ fn documents_autofocus_at_thirteen_and_search_titles_and_ids_across_same_named_r
     let edit = tree(cx);
     assert_eq!(
         accessible(&edit, "MenuItem", "Cut")["description"],
-        qrouton_gpui::strings::UNAVAILABLE
+        qrouton_window::strings::UNAVAILABLE
     );
     cx.simulate_keystrokes("enter escape");
     assert_eq!(focused(cx), "Find a document");
@@ -6022,7 +6022,7 @@ fn command_status_boxes_use_the_real_result_and_pin_document_notifications(
     for label in ["Move left", "Move right", "Close tab"] {
         assert_eq!(
             accessible(&t, "MenuItem", label)["description"],
-            qrouton_gpui::strings::UNAVAILABLE
+            qrouton_window::strings::UNAVAILABLE
         );
     }
 }
@@ -6132,7 +6132,7 @@ fn closing_a_gallery_menu_returns_focus_to_the_control_that_had_it(cx: &mut Test
 fn closing_a_link_or_diagram_menu_returns_focus_to_the_control_that_had_it(
     cx: &mut TestAppContext,
 ) {
-    use qrouton_gpui::diagrams::Diagrams;
+    use qrouton_window::diagrams::Diagrams;
     let (_, sender, cx) = setup(cx);
     cx.simulate_accessibility_activation();
     cx.simulate_resize(gpui::size(gpui::px(1440.), gpui::px(900.)));
@@ -6435,7 +6435,7 @@ fn an_unsafe_link_never_opens(cx: &mut TestAppContext) {
         cx.simulate_mouse_up(at, gpui::MouseButton::Right, Default::default());
         assert_eq!(
             accessible(&tree(cx), "MenuItem", "Open link")["description"],
-            qrouton_gpui::strings::UNAVAILABLE
+            qrouton_window::strings::UNAVAILABLE
         );
         click(cx, "open-link");
         assert_eq!(cx.opened_url(), None, "{url:?}");
@@ -6647,7 +6647,7 @@ fn update_panel_closes_when_its_release_goes(cx: &mut TestAppContext) {
 // Catches a version check that cannot read this build, or that opens a window.
 #[test]
 fn build_names_the_release_and_protocol_on_one_line() {
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_qrouton-gpui"))
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_qrouton-window"))
         .arg("--build")
         .env_remove("WAYLAND_DISPLAY")
         .env_remove("DISPLAY")
@@ -6659,7 +6659,7 @@ fn build_names_the_release_and_protocol_on_one_line() {
         "{said}"
     );
     let said: serde_json::Value = serde_json::from_str(&said).unwrap();
-    let mine = qrouton_gpui::session::DESKTOP;
+    let mine = qrouton_window::session::DESKTOP;
     assert_eq!(
         said,
         serde_json::json!({"build": mine.build, "protocol": mine.protocol})
@@ -6677,9 +6677,9 @@ fn a_start_with_no_display_says_so_to_its_launcher() {
         .suffix("7")
         .tempfile_in(dir.path())
         .unwrap();
-    let status = std::process::Command::new(env!("CARGO_BIN_EXE_qrouton-gpui"))
+    let status = std::process::Command::new(env!("CARGO_BIN_EXE_qrouton-window"))
         .arg(dir.path().join("host.grpc"))
-        .args(["window-7", "--start", ""])
+        .args(["window-7", "--start", "", "--launcher", "/bin/qrouton"])
         .env_remove("WAYLAND_DISPLAY")
         .env("DISPLAY", "")
         .status()

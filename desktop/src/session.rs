@@ -37,7 +37,8 @@ use tokio::{sync::watch, time::timeout};
 use tonic::{Code, Status};
 
 pub const DESKTOP: Caller = Caller {
-    name: env!("CARGO_PKG_NAME"),
+    // The daemon asks this client alone for a handoff summary, so the name is not the crate's.
+    name: "qrouton-window",
     build: env!("QROUTON_BUILD"),
     protocol: PROTOCOL,
 };
@@ -407,7 +408,6 @@ impl Session {
                 payload @ (Payload::CapabilityRequest(_)
                 | Payload::AssemblyRequested(_)
                 | Payload::RepositoryRefresh(_)
-                | Payload::OrgsChanged(_)
                 | Payload::AssemblyProgress(_)),
             ) if self.view.mode == Mode::Normal => {
                 if matches!(

@@ -1,7 +1,7 @@
-use qrouton_gpui::window;
+use qrouton_window::window;
 
 use gpui::{App, AppContext, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size};
-use qrouton_gpui::{session, strings};
+use qrouton_window::{session, strings};
 use session::{Mode, State};
 use std::{
     env,
@@ -45,6 +45,16 @@ fn said(arg: &OsStr) -> Option<String> {
     arg.to_str().filter(|n| !n.is_empty()).map(str::to_owned)
 }
 
+/// The host or the session that the last arguments name. Neither is this machine's dashboard.
+fn placed(place: &[OsString]) -> Option<(Option<String>, Option<String>)> {
+    match place {
+        [] => Some((None, None)),
+        [flag, host] if flag == "--host" => said(host).map(|host| (Some(host), None)),
+        [flag, session] if flag == "--session" => said(session).map(|on| (None, Some(on))),
+        _ => None,
+    }
+}
+
 /// What the launcher is told once the window has settled, or could not be drawn.
 fn answer(settled: Result<&State, &str>) -> Option<Vec<u8>> {
     match settled {
@@ -69,7 +79,7 @@ fn has_display(var: impl Fn(&str) -> Option<OsString>) -> bool {
 
 fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    let (path, mode, ready, notice, host, session) = match args.as_slice() {
+    let (path, mode, started, notice, host, session) = match args.as_slice() {
         [flag] if flag == "--font-licenses" => {
             println!(
                 "{}\n{}\n{}\n{}\n{}",
@@ -77,7 +87,7 @@ fn main() -> ExitCode {
                 strings::TIGHTENED_FONT,
                 include_str!("../assets/fonts/SpaceGrotesk-OFL.txt"),
                 include_str!("../assets/fonts/JetBrainsMono-OFL.txt"),
-                qrouton_gpui::syntax_notices()
+                qrouton_window::syntax_notices()
             );
             return ExitCode::SUCCESS;
         }
@@ -91,32 +101,12 @@ fn main() -> ExitCode {
         [fixture, socket] if fixture == "--fixture" => {
             (socket, Mode::Fixture, None, None, None, None)
         }
-        [socket, name, flag, notice] if flag == "--start" => {
-            (socket, Mode::Normal, Some(name), said(notice), None, None)
-        }
-        [socket, name, flag, notice, remote, host]
-            if flag == "--start" && remote == "--host" && said(host).is_some() =>
+        [socket, name, start, notice, by, launcher, place @ ..]
+            if start == "--start" && by == "--launcher" && placed(place).is_some() =>
         {
-            (
-                socket,
-                Mode::Normal,
-                Some(name),
-                said(notice),
-                said(host),
-                None,
-            )
-        }
-        [socket, name, flag, notice, on, session]
-            if flag == "--start" && on == "--session" && said(session).is_some() =>
-        {
-            (
-                socket,
-                Mode::Normal,
-                Some(name),
-                said(notice),
-                None,
-                said(session),
-            )
+            let (host, session) = placed(place).unwrap();
+            let started = Some((name, PathBuf::from(launcher)));
+            (socket, Mode::Normal, started, said(notice), host, session)
         }
         _ => {
             let _ = writeln!(io::stderr(), "{}", strings::USAGE);
@@ -128,7 +118,8 @@ fn main() -> ExitCode {
         let _ = writeln!(io::stderr(), "{}", strings::USAGE);
         return ExitCode::FAILURE;
     }
-    let Ok(mut ready) = ready.map(|name| readiness(&socket, name)).transpose() else {
+    let (name, launcher) = started.unzip();
+    let Ok(mut ready) = name.map(|name| readiness(&socket, name)).transpose() else {
         let _ = writeln!(io::stderr(), "{}", strings::READY_ERROR);
         return ExitCode::FAILURE;
     };
@@ -138,24 +129,20 @@ fn main() -> ExitCode {
         tell(&mut ready, Err(strings::NO_DISPLAY));
         return ExitCode::FAILURE;
     }
-    let endpoint = if ready.is_some() {
+    let endpoint = if let Some(launcher) = launcher {
         let endpoint = match host {
-            Some(host) => session::Endpoint::remote(&socket, &host, notice),
-            None => session::Endpoint::launched(socket, notice),
-        };
-        let Ok(endpoint) = endpoint else {
-            let _ = writeln!(io::stderr(), "{}", strings::BAD_LAUNCHER);
-            return ExitCode::FAILURE;
+            Some(host) => session::Endpoint::linked(&socket, &host, launcher, notice),
+            None => session::Endpoint::published(socket, launcher, notice),
         };
         endpoint.opening_on(session)
     } else {
         socket.into()
     };
     gpui_platform::application().run(move |cx: &mut App| {
-        qrouton_gpui::ui::install_fonts(cx);
-        qrouton_gpui::motion::follow_desktop(cx);
+        qrouton_window::ui::install_fonts(cx);
+        qrouton_window::motion::follow_desktop(cx);
         if cfg!(target_os = "macos") {
-            qrouton_gpui::platform::install_menus(cx);
+            qrouton_window::platform::install_menus(cx);
         }
         let bounds = Bounds::centered(None, size(px(1440.), px(860.)), cx);
         let (commands, updates, task) = session::channels(endpoint, mode);
@@ -269,8 +256,7 @@ fn readiness_only_writes_a_private_precreated_file_beside_the_socket() {
     assert!(readiness(&socket, name).is_err());
 }
 
-// Catches a failure that reads as success, or as the kind that the launcher answers
-// with Wails.
+// Catches a failure that reads as success, or as another kind of failure.
 #[test]
 fn each_outcome_gives_the_launcher_its_own_answer() {
     let refused = State::Error("another release".into());

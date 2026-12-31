@@ -3,7 +3,6 @@ package core
 import (
 	"context"
 	"net/http"
-	"slices"
 	"sync"
 	"time"
 
@@ -318,13 +317,4 @@ func (r *Repositories) clean() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return len(r.errs) == 0
-}
-
-// Orgs is the owner filter's vocabulary. An empty configuration answers with an
-// empty list: nothing here asks for owners, and the step cannot be passed
-// without an editing repository anyway.
-type Orgs struct{ cfg *config.Config }
-
-func (o *Orgs) List() []string {
-	return slices.Clone(o.cfg.Snapshot().Orgs)
 }

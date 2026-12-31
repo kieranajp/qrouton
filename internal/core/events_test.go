@@ -17,7 +17,6 @@ const (
 	reposRefreshName      = "repos:refresh"
 	assemblyProgressName  = "assembly:progress"
 	assemblyRequestedName = "assembly:requested"
-	orgsChangedName       = "orgs:changed"
 	uiScaleName           = "ui:scale"
 	updateName            = "update"
 )
@@ -57,7 +56,6 @@ func (e emitFunc) TerminalExit(kind TerminalKind, id string, code int) {
 func (e emitFunc) RepositoryRefresh(r RefreshEvent)                 { e(reposRefreshName, r) }
 func (e emitFunc) AssemblyProgress(p ProgressEvent)                 { e(assemblyProgressName, p) }
 func (e emitFunc) AssemblyRequested(ticket string, _ func() string) { e(assemblyRequestedName, ticket) }
-func (e emitFunc) OrgsChanged(orgs []string)                        { e(orgsChangedName, orgs) }
 func (e emitFunc) UIScale(scale int)                                { e(uiScaleName, scale) }
 func (e emitFunc) Update(s UpdateState)                             { e(updateName, s) }
 

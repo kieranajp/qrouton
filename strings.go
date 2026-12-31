@@ -12,17 +12,15 @@ const (
 	appName  = "qrouton"
 	appUsage = "assemble a multi-repo session and run a coding agent in it"
 
-	desktopFlag      = "desktop"
-	desktopGPUI      = "gpui"
-	desktopWails     = "wails"
-	desktopFlagUsage = "desktop to open, gpui or wails"
-	gpuiEndpointFlag = "gpui-endpoint"
-	gpuiReviveFlag   = "gpui-revive"
-	hostFlag         = "host"
-	sessionFlag      = "session"
-	noticeFlag       = "notice"
-	gpuiName         = "qrouton-gpui"
-	gpuiSubject      = "the GPUI desktop"
+	appDescription = "qrouton opens the workbench. Sessions are assembled in the window, and running it\n" +
+		"again opens another window on the same daemon."
+
+	windowEndpointFlag = "window-endpoint"
+	windowReviveFlag   = "window-revive"
+	hostFlag           = "host"
+	sessionFlag        = "session"
+	noticeFlag         = "notice"
+	windowName         = "qrouton-window"
 
 	// linearIssueFlag is hidden, but Linear's config on users' machines calls it.
 	linearIssueFlag    = "linear-issue"
@@ -30,7 +28,6 @@ const (
 	ticketFlagUsage    = "open a Linear, Asana or GitHub ticket as a new session"
 	linearPromptEnvVar = "LINEAR_PROMPT"
 	pathEnvVar         = "PATH"
-	inspectEnvVar      = "QROUTON_INSPECT"
 
 	possessName        = "possess"
 	possessUsage       = "check this machine, then leave a daemon running on it with no window"
@@ -144,7 +141,7 @@ const (
 	noSuchDaemonCommand = "No help topic for 'daemon'"
 	rehearsalDirPattern = "check-*"
 	rehearsalSocket     = "daemon.sock"
-	gpuiBuildFlag       = "--build"
+	windowBuildFlag     = "--build"
 
 	notifySocketEnvVar = "NOTIFY_SOCKET"
 	notifyReady        = "READY=1"
@@ -198,11 +195,6 @@ const (
 	openedFormat       = "opened %s — window log: %s, daemon log: %s\n"
 	openedRemoteFormat = "opened %s on %s — window log: %s\n"
 	notConnectedFormat = "there is no working connection to %s; run qrouton connect %s in another terminal, leave it running once it has connected, then try again"
-	noSessionSubject   = "an empty workbench"
-
-	gpuiFailedFormat   = "GPUI couldn’t start, so this is the Wails desktop. Reason: %s. Run qrouton --desktop gpui to try again."
-	gpuiMissingNotice  = "GPUI is not installed, so this is the Wails desktop."
-	bothDesktopsFailed = "%w; GPUI was tried first: %w"
 
 	unscopedNotice = "systemd-run --user --scope is unavailable (it needs systemd 254 or later and a user manager), so sessions and tabs share the workbench's cgroup"
 
@@ -238,7 +230,6 @@ var (
 )
 
 var (
-	errNoWindow       = errors.New("this build has no window; run qrouton possess to leave a daemon running here, and open it from the desktop app")
 	errUnknownCommand = errors.New("unknown command")
 	errNoDaemon       = errors.New("no running daemon was found")
 	errNotPossessed   = errors.New("no daemon was started; run the commands above, then qrouton possess again")
@@ -264,7 +255,7 @@ const (
 	installedLogFormat     = "daemon: installed build %s is waiting"
 	unfitLogFormat         = "daemon: installed build %q cannot start: %v"
 	uncheckedLogFormat     = "daemon: %s changed, but cannot say which build it is: %v"
-	unfinishedLogFormat    = "daemon: %s is build %s, but the qrouton-gpui beside it is not"
+	unfinishedLogFormat    = "daemon: %s is build %s, but the window installed with it is not"
 	pinFailedLogFormat     = "daemon: sessions will run the installed binary, whichever build that becomes: %v"
 
 	markFailedLogFormat  = "daemon: cannot tell windows that it was stopped: %v"

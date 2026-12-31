@@ -12,7 +12,6 @@ Reach for a window rather than describing what one would have shown. Anything th
 - `show_diff` — display a repo's changes for review, or every editing repo's at once. By default it shows the branch's committed and uncommitted work since it left its base branch; `base` takes a ref or an `A..B` / `A...B` range.
 - `open_thoughts` — when the thoughts tools are offered, show the user a thoughts document in a pane, marked at the lines a hit points to.
 - `notify` — get the user's attention when you finish, need a decision, or are blocked. Use it sparingly.
-- `share_page` — render a session document as a self-contained page for somebody outside this session. Publishing it, verbatim, and handing over the link are yours to do; qrouton sends nothing anywhere.
 - `close_window` / `list_windows` — manage what's open.
 - `report_bug` — propose a qrouton defect with a title and evidence. The user reviews it in the app and chooses Create issue before anything is sent to GitHub. Return the issue link on success; never bypass cancelled review, and inspect GitHub before retrying an uncertain result.
 

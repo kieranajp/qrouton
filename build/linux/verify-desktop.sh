@@ -1,5 +1,5 @@
 #!/bin/bash
-# Opens real windows from a package that holds GPUI, and upgrades a published release to it.
+# Opens real windows from a package, and upgrades a published release to it.
 set -euo pipefail
 export LC_ALL=C
 
@@ -23,7 +23,7 @@ finish() {
 	fi
 	docker rm --force "$app" "$name-x" >/dev/null 2>&1 || true
 	docker volume rm "$name" >/dev/null 2>&1 || true
-	docker image rm "$name" "$name-x" >/dev/null 2>&1 || true
+	docker image rm "$name-old" "$name" "$name-x" >/dev/null 2>&1 || true
 	rm -rf "$work"
 }
 trap finish EXIT
@@ -62,6 +62,12 @@ COPY old.deb new.deb /
 RUN apt-get update -qq -o Acquire::Retries=3 && apt-get satisfy -y -qq -o Acquire::Retries=3 --no-install-recommends "$(dpkg-deb --field /new.deb Depends)" >/dev/null
 COPY startagent codex git /usr/local/bin/
 EOF
+# The published release needs libraries that the package no longer brings.
+docker build --tag "$name-old" - <<EOF
+FROM $name
+ENV DEBIAN_FRONTEND=noninteractive WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1
+RUN apt-get update -qq -o Acquire::Retries=3 && apt-get satisfy -y -qq -o Acquire::Retries=3 --no-install-recommends "\$(dpkg-deb --field /old.deb Depends)" >/dev/null
+EOF
 docker build --tag "$name-x" - <<'EOF'
 FROM ubuntu:24.04
 RUN apt-get update -qq -o Acquire::Retries=3 && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq -o Acquire::Retries=3 --no-install-recommends xvfb x11-utils imagemagick >/dev/null
@@ -74,10 +80,12 @@ docker run --detach --name "$name-x" --init --network none --user ubuntu --ipc s
 
 # begin PACKAGE starts a machine of its own for one case, with the package installed.
 begin() {
+	image=$name
+	[ "$1" = new ] || image=$name-old
 	docker rm --force "$app" >/dev/null 2>&1 || true
 	docker run --detach --name "$app" --init --network none --user ubuntu --workdir /home/ubuntu \
 		--ipc "container:$name-x" --volume "$name:/tmp/.X11-unix" \
-		--env DISPLAY=:7 --env SHELL=/bin/bash "$name" sleep infinity >/dev/null
+		--env DISPLAY=:7 --env SHELL=/bin/bash "$image" sleep infinity >/dev/null
 	as_root dpkg -i "/$1.deb"
 }
 as_root() { docker exec --user root "$app" "$@"; }
@@ -101,15 +109,16 @@ drawn() {
 		in_x cat /tmp/shot.png > "$shots/$1.png" &&
 		[ "$(in_x identify -format %k /tmp/shot.png)" -gt 500 ]
 }
-# opens CASE COMMAND... wants a GPUI window with something in it.
+# opens CASE COMMAND... wants a window with something in it.
 opens() {
 	user "${@:2}" > "$work/said" 2>&1 || fail "$1: no window opened: $(cat "$work/said")"
-	says '^opened the GPUI desktop' "$1: GPUI did not open"
+	says '^opened qrouton' "$1: the window did not open"
 	until_true 20 "$1: a window of class qrouton" one_window
 	until_true 20 "$1: the window to draw text" drawn "$1"
 	status_says '^open windows: 1$' "$1: the daemon does not count one window"
 }
 
+counts() { user qrouton possess status > "$work/said" && grep -q "^open windows: $1\$" "$work/said"; }
 has_draft() { [ "$(user startagent offer "$1")" = draft ]; }
 
 begin new
@@ -135,14 +144,14 @@ one_window || fail 'ticket: offering it again opened another window'
 pass ticket
 
 begin new
-as_root rm -r /usr/share/fonts
-[ -z "$(user fc-list)" ] || fail 'no-font: a font is still installed'
+as_root rm -rf /usr/share/fonts
+[ -z "$(user find /usr /home -name '*.[ot]t[fc]' 2>/dev/null)" ] || fail 'no-font: a font is still installed'
 opens no-font qrouton
 pass no-font
 
 begin new
 as_root rm -r /usr/share/glvnd/egl_vendor.d
-refused qrouton --desktop gpui
+refused qrouton
 says 'the window cannot be drawn: .*surface' 'no-driver: the reason is missing'
 pass no-driver
 
@@ -170,7 +179,7 @@ same() { [ "$2" = "$3" ] || fail "upgrade: $1 changed from $2 to $3"; }
 rest() {
 	user kill "$1"
 	until_true 10 'upgrade: the agent to end' stopped "$1"
-	user pkill -x qrouton-gpui || true
+	user pkill -x qrouton-window || true
 	until_true 10 'upgrade: the window to close' no_window
 	until_true 20 'upgrade: the daemon to have nothing to do' idle
 }
@@ -211,10 +220,32 @@ until_true 20 'upgrade: the session to resume' another_agent "$agent"
 user grep -q 'resume --last' agent.args || fail 'upgrade: the agent did not resume its conversation'
 pass upgrade
 
+# A window of the old release, as one on another machine is, over the daemon of the new.
+daemon=$(daemon_pid) agent=$(agent_pid)
+as_root dpkg-deb --extract /old.deb /opt/old
+user /opt/old/usr/bin/qrouton || fail 'old-window: it did not open'
+until_true 20 'old-window: the daemon to count it' counts 2
+sleep 10
+counts 2 || fail "old-window: it did not stay connected: $(cat "$work/said")"
+same 'the daemon' "$daemon" "$(daemon_pid)"
+running "$agent" || fail 'old-window: the agent ended'
+user pkill -f /opt/old/ || true
+until_true 10 'old-window: it to close' counts 1
+pass old-window
+
 rest "$(agent_pid)"
 as_root dpkg -i /old.deb
-if user test -e /usr/bin/qrouton-gpui; then fail 'downgrade: qrouton-gpui is still there'; fi
+if user test -e /usr/lib/qrouton; then fail 'downgrade: the window is still there'; fi
 user qrouton possess
 status_says "^build: $old, the same" 'downgrade: the old daemon is not serving'
 still_reads 'downgrade: 0.21.0'
 pass downgrade
+
+begin old
+user qrouton || fail 'left-open: 0.21.0 did not open'
+until_true 30 'left-open: the 0.21.0 window to draw text' drawn left-open
+as_root dpkg -i /new.deb
+user qrouton || fail 'left-open: the new window did not open'
+until_true 30 'left-open: both windows on the new daemon' counts 2
+status_says ', the same as this qrouton$' 'left-open: the idle daemon was not replaced'
+pass left-open

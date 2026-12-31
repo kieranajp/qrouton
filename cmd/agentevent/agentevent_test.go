@@ -2,8 +2,7 @@ package agentevent
 
 // The middle of the attention chain: the subcommand parses one runner hook
 // payload, maps it to an activity, and dials a real control socket. The socket
-// here speaks the line protocol itself rather than running the desktop server,
-// which links WebKit and would need a display.
+// here speaks the line protocol itself, so no daemon has to run.
 
 import (
 	"bufio"

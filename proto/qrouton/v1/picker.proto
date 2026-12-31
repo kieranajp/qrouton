@@ -9,14 +9,11 @@ option go_package = "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1;qr
 // PickerService adds repositories to a live session, for the add button and
 // for an agent's escalation.
 service PickerService {
-  rpc Escalate(PickerServiceEscalateRequest) returns (PickerServiceEscalateResponse);
   rpc Load(PickerServiceLoadRequest) returns (PickerServiceLoadResponse);
   // Confirm answers the escalation request_id names, or makes a plain add when
   // it is empty. Its call's context ends the add.
   rpc Confirm(PickerServiceConfirmRequest) returns (PickerServiceConfirmResponse);
   rpc Cancel(PickerServiceCancelRequest) returns (PickerServiceCancelResponse);
-  // Abort cancels the session's running add and says whether one ran.
-  rpc Abort(PickerServiceAbortRequest) returns (PickerServiceAbortResponse);
 }
 
 // HeldRepo is a repository the session already holds.
@@ -38,12 +35,6 @@ message PickerInput {
   repeated RepoPick repos = 1;
   repeated string upgrades = 2;
 }
-
-message PickerServiceEscalateRequest {
-  string slug = 1;
-}
-
-message PickerServiceEscalateResponse {}
 
 message PickerServiceLoadRequest {
   string slug = 1;
@@ -67,11 +58,3 @@ message PickerServiceCancelRequest {
 }
 
 message PickerServiceCancelResponse {}
-
-message PickerServiceAbortRequest {
-  string slug = 1;
-}
-
-message PickerServiceAbortResponse {
-  bool running = 1;
-}

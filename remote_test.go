@@ -286,7 +286,7 @@ func TestARemoteWithNoDaemonSaysSoAndStartsNone(t *testing.T) {
 	if err := f.refuses(t); !strings.Contains(err.Error(), "qrouton possess") || !strings.Contains(err.Error(), farHost) || errors.Is(err, remote.ErrRefused) {
 		t.Fatalf("with no daemon = %v", err)
 	}
-	if _, ok := f.ports.Find(); ok {
+	if _, ok := daemonSocket(); ok {
 		t.Fatal("the relay started a daemon")
 	}
 }

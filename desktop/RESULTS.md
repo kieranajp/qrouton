@@ -61,17 +61,3 @@ GPUI delivers an event after the pane's update ends, so `Workbench` can update t
 **Panes are cached, except for accessibility.** `layout::pane` reuses a pane's last paint until the pane is notified, its bounds change or the whole window refreshes, as it does when focus moves. GPUI builds the accessibility tree from fresh paint, so a cached pane would drop out of it. While `Window::is_a11y_active()` is true, `layout::pane` draws every pane on screen afresh in each frame.
 
 The Overview clock redraws ages each minute, or each second while a working agent's time shows seconds. It stops whenever the window is not showing Overview and starts again when Overview returns.
-
-## Before retiring Wails
-
-Keep Wails available until each workflow has a verified replacement. These items record coverage gaps, without setting a switch date.
-
-- [x] [Work on another machine](README.md#work-on-another-machine) in GPUI, with host selection and reconnect. Checked from Linux on Wayland to an Ubuntu 24.04 virtual machine: a password shared by two windows, an unknown host, a changed host key, a minute without network, a minute suspended, a daemon upgrade and the way back. **GPUI remote access has not run on macOS.** A daemon that freezes while its host stays up goes unnoticed.
-- [x] [Manage accounts in GPUI](README.md#manage-accounts). Private daemon tests use synthetic sign-in terminals. Live provider authentication remains unverified.
-- [x] [View galleries](README.md#view-a-gallery) in GPUI. The private daemon test covers navigation and reopening. Videos open externally.
-- [x] [Present slides with speaker notes](README.md#read-a-deck) in GPUI. Window tests cover the keys, edits during a talk and both windows. macOS and two monitors remain unverified.
-- [ ] Verify [page sharing](../internal/share/) from a GPUI session. End-to-end sharing is untested.
-- [ ] Replace the Wails [update control](../internal/desktop/frontend/src/lib/UpdateButton.svelte) and test upgrade and recovery.
-- [ ] Extend [review edit fixtures](../internal/markdown/testdata/review-edits.json) to cover the remaining editor workflows, including external changes and draft recovery. Shared fixtures cover a subset of parity.
-- [ ] Qualify [release packaging](../.github/workflows/release.yml), installation and launch on clean Linux and macOS machines. CI installs a `.deb` in an Ubuntu 24.04 container with only its required packages. A window opens there under Xvfb with software OpenGL, with and without system fonts. Settings, an account and a session written by 0.21.0 survive the upgrade, and a running agent keeps its process. Wayland, real graphics drivers, a desktop environment and macOS remain unverified.
-- [ ] Complete [native checks](README.md) for focus, input methods, scaling, reduced motion and assistive technology on both platforms. Test-window draws alone cannot establish platform readiness.

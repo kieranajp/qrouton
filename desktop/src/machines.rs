@@ -358,7 +358,6 @@ impl Launch {
             return Err(Down::said(Reason::Window, strings::BAD_LAUNCHER.into()));
         }
         let mut command = Command::new(launcher);
-        command.args(["--desktop", "gpui"]);
         if let Some(host) = machine.host() {
             command.arg(format!("--host={host}"));
         }

@@ -18,5 +18,5 @@
     "this was actually",
     "in hindsight"
   ],
-  "pathExtensions": ["go", "js", "jsx", "ts", "tsx", "svelte", "css", "md"]
+  "pathExtensions": ["go", "md"]
 }

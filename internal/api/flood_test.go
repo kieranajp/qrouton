@@ -18,7 +18,7 @@ import (
 	"google.golang.org/grpc"
 )
 
-// viewer reads its stream at once into an unbounded queue, as Wails does, and
+// viewer reads its stream at once into an unbounded queue, and
 // draws that queue on one goroutine, as a page does.
 type viewer struct {
 	t         *testing.T

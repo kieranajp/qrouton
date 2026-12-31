@@ -107,7 +107,6 @@ slow_pkgs=(
 	"$root_pkg/internal/api"
 	"$root_pkg/internal/link"
 	"$root_pkg/internal/core"
-	"$root_pkg/internal/desktop"
 )
 non_root_first=()
 non_root_rest=()
@@ -123,9 +122,6 @@ while IFS= read -r pkg; do
 	if [ -z "$pkg" ] || [ "$pkg" = "$root_pkg" ]; then
 		continue
 	fi
-	case "$pkg" in
-	*/node_modules/*) continue ;;
-	esac
 	is_slow=0
 	for slow in "${slow_pkgs[@]}"; do
 		if [ "$pkg" = "$slow" ]; then

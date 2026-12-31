@@ -184,7 +184,7 @@ func TestStopKeepsAWindowThatMissedItFromStartingADaemon(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.signal(t, syscall.SIGKILL)
-	eventually(t, "the daemon to die", func() bool { _, ok := h.ports.Find(); return !ok })
+	eventually(t, "the daemon to die", func() bool { _, ok := daemonSocket(); return !ok })
 	h.start(t)
 }
 
@@ -219,7 +219,7 @@ func TestPossessLeavesOneDaemonOnTheNewestEnvironment(t *testing.T) {
 	if out, err := h.run(); err != nil || !strings.Contains(out, ".log") {
 		t.Fatalf("possess = %q, %v", out, err)
 	}
-	first, ok := h.ports.Find()
+	first, ok := daemonSocket()
 	if !ok {
 		t.Fatal("possess returned before its daemon was published")
 	}
@@ -227,7 +227,7 @@ func TestPossessLeavesOneDaemonOnTheNewestEnvironment(t *testing.T) {
 	if _, err := h.run(); err != nil {
 		t.Fatal(err)
 	}
-	if again, ok := h.ports.Find(); !ok || again != first {
+	if again, ok := daemonSocket(); !ok || again != first {
 		t.Fatalf("a second possess moved the daemon from %s to %s", first, again)
 	}
 	if count, err := daemonWindows(workbench.GRPCPath(first)); err != nil || count != 0 {
@@ -284,7 +284,7 @@ func TestStopRefusesWhileAnAgentRunsUnlessForced(t *testing.T) {
 	if _, err := h.run(possessStopName); !errors.Is(err, errStopBusy) {
 		t.Fatalf("stopping over a running agent = %v", err)
 	}
-	if found, ok := h.ports.Find(); !ok || found != socket || gone(agent) {
+	if found, ok := daemonSocket(); !ok || found != socket || gone(agent) {
 		t.Fatalf("a refused stop left %s, %v, agent gone %v", found, ok, gone(agent))
 	}
 	ended := h.watching(t, socket)
@@ -318,7 +318,7 @@ func TestStopEndsAnIdleDaemonAndLeavesRoomForTheNext(t *testing.T) {
 	if _, err := h.run(); err != nil {
 		t.Fatal(err)
 	}
-	if next, ok := h.ports.Find(); !ok || next == first {
+	if next, ok := daemonSocket(); !ok || next == first {
 		t.Fatalf("possess after a stop left %s, %v", next, ok)
 	}
 }

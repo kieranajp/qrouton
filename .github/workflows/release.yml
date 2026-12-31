@@ -43,17 +43,12 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: internal/desktop/frontend/package-lock.json
       - uses: ./.github/actions/setup-linux
         with:
           packaging: 'true'
-          gpui: 'true'
+          window: 'true'
       - name: Build and verify Ubuntu package
-        run: make deb-check VERSION="$RELEASE_VERSION" WITH_GPUI=1
+        run: make deb-check VERSION="$RELEASE_VERSION"
       - name: Upload Linux release assets
         env:
           GH_TOKEN: ${{ github.token }}
@@ -78,11 +73,6 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: internal/desktop/frontend/package-lock.json
       - name: Build and verify headless binaries
         run: make headless-check VERSION="$RELEASE_VERSION"
       - name: Upload headless release assets
@@ -116,13 +106,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: internal/desktop/frontend/package-lock.json
-      - uses: ./.github/actions/setup-macos-gpui
-      - run: make front
+      - uses: ./.github/actions/setup-macos-window
       - run: go test ./...
 
       - name: Import Developer ID certificate
@@ -142,7 +126,7 @@ jobs:
       - name: Build universal macOS app
         run: |
           signing_identity=${MACOS_SIGNING_IDENTITY:--}
-          make app-check VERSION="$RELEASE_VERSION" WITH_GPUI=1 BUILD_NUMBER="${{ github.run_number }}" SIGN_IDENTITY="$signing_identity"
+          make app-check VERSION="$RELEASE_VERSION" BUILD_NUMBER="${{ github.run_number }}" SIGN_IDENTITY="$signing_identity"
           make archive VERSION="$RELEASE_VERSION"
 
       - name: Notarize macOS app

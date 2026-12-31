@@ -1,7 +1,6 @@
 package core
 
-// Term is the conversation terminals' Go half; a page calls these methods over
-// the Wails bridge, naming the terminal it draws. A terminal's child is a
+// Term is the conversation terminals. A window names the one it draws. A terminal's child is a
 // session's agent supervisor, so its stdio is the PTY that runner inherits.
 type Term struct {
 	sessions *Sessions
