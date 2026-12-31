@@ -44,6 +44,9 @@ In a terminal you control, a program that asks for the mouse receives left,
 middle and right clicks, drags and hover. Hold Shift while dragging to select
 text locally, and use Shift+right-click for the terminal’s menu.
 While you are scrolled back, the mouse and wheel stay local.
+On Linux, text you select in a terminal is ready to paste with a middle-click,
+here or in another program. The paste goes to the terminal under the pointer
+and gives it the keyboard. Hold Shift if a program there uses the mouse.
 Confirming **Send** also takes control of the active provider and presses
 Enter. Clear any unfinished terminal input first.
 

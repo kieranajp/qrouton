@@ -1521,20 +1521,41 @@ impl Workbench {
                     self.changed(outcome, cx);
                 }
             }
-            Destination::Terminal(_) if self.input_target().is_some() => {
-                let mode = *self
-                    .view
-                    .current()
-                    .unwrap()
-                    .screen
-                    .lock()
-                    .unwrap()
-                    .term
-                    .mode();
-                self.write(input::paste(text, mode), cx)
+            Destination::Terminal(_) => {
+                if let Some(target) = self.input_target() {
+                    self.paste_into(target, text, cx)
+                }
             }
             _ => (),
         }
+    }
+    fn paste_into(&mut self, target: Target, text: &str, cx: &mut Context<Self>) {
+        let Some(pane) = self.view.panes.iter().find(|pane| pane.target == target) else {
+            return;
+        };
+        let mut screen = pane.screen.lock().unwrap();
+        screen.scroll(Scroll::Bottom);
+        let bytes = input::paste(text, *screen.term.mode());
+        drop(screen);
+        self.dispatch(Action::Write(target, bytes), cx);
+    }
+    /// Pastes the primary selection into one terminal and gives it the keyboard.
+    pub(crate) fn paste_primary(
+        &mut self,
+        target: &Target,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut panes = self.view.panes.iter();
+        if !panes.any(|pane| pane.target == *target && pane.accepts_input()) {
+            return;
+        }
+        let Some(text) = crate::platform::read_primary(cx).filter(|text| !text.is_empty()) else {
+            return;
+        };
+        self.activate(target.clone(), window, cx);
+        // The view names the old terminal as active until the daemon answers.
+        self.paste_into(target.clone(), &text, cx);
     }
     pub(crate) fn can_edit(&self, at: &Address, cmd: EditCommand, cx: &App) -> bool {
         if self.composing() {

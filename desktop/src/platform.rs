@@ -179,3 +179,19 @@ impl Workbench {
         root
     }
 }
+
+/// The primary selection, which holds the last text selected in any program. Only Linux has one.
+#[cfg(target_os = "linux")]
+pub(crate) fn read_primary(cx: &App) -> Option<String> {
+    cx.read_from_primary()?.text()
+}
+#[cfg(target_os = "linux")]
+pub(crate) fn write_primary(text: String, cx: &App) {
+    cx.write_to_primary(gpui::ClipboardItem::new_string(text));
+}
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn read_primary(_: &App) -> Option<String> {
+    None
+}
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn write_primary(_: String, _: &App) {}

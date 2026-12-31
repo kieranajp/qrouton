@@ -326,6 +326,7 @@ impl Grids {
         })
     }
     /// Ends the press that `up` belongs to, or any press when there is no button to name.
+    /// A button that ends a selection also shares its text.
     pub fn release(
         &self,
         up: Option<MouseButton>,
@@ -344,19 +345,26 @@ impl Grids {
                 };
                 up.is_none_or(|up| ends(button, up, cfg!(target_os = "macos")))
             });
-            if let Some(Selection {
+            let Some(Selection {
                 target,
                 screen,
-                owner: Owner::Program(button),
+                owner,
             }) = ended
-            {
-                let screen = screen.lock().unwrap();
+            else {
+                continue;
+            };
+            let screen = screen.lock().unwrap();
+            if let Owner::Program(button) = owner {
                 let (col, row) = grid.layout.get().clamped(position, screen.size);
                 // The program only knows its live screen, which scrolling back moves down.
                 let cell = (col, row.saturating_sub(screen.scrolled_back()));
                 grid.reported.set(Some(cell));
                 report = Mouse::button(&screen, button, Gesture::Release, modifiers, cell)
                     .map(|report| (target, report));
+            } else if up.is_some()
+                && let Some(text) = screen.selected_text()
+            {
+                crate::platform::write_primary(text, cx);
             }
         }
         report
@@ -531,10 +539,13 @@ impl Grid {
             .on_mouse_down(
                 MouseButton::Middle,
                 cx.listener(move |this, e: &gpui::MouseDownEvent, window, cx| {
-                    if this.accepts_grid(epoch, selection, &middle.target)
-                        && middle.reach_program(e.modifiers)
-                    {
+                    if !this.accepts_grid(epoch, selection, &middle.target) {
+                        return;
+                    }
+                    if middle.reach_program(e.modifiers) {
                         middle.press(this, e, window, cx);
+                    } else if !middle.wanted(e.modifiers) {
+                        this.paste_primary(&middle.target, window, cx);
                     }
                 }),
             )

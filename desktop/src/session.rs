@@ -2306,7 +2306,8 @@ read -r end"#,
             assert!(!menu(&mut mice), "{button:?}");
             assert!(mice.selected(), "{button:?}");
             assert_eq!(click(&mut mice, button, SHIFT), button == Right);
-            assert!(mice.reports().is_empty(), "{button:?} with Shift");
+            let pasted = cfg!(target_os = "linux") && button == Middle;
+            assert_eq!(mice.reports().len(), usize::from(pasted), "{button:?}");
         }
 
         mice.cx.simulate_mouse_down(shell, Right, SHIFT);
@@ -2389,6 +2390,145 @@ read -r end"#,
         assert!(crate::grid::ends(Right, Left, true));
         assert!(!crate::grid::ends(Right, Left, false));
         assert!(!crate::grid::ends(Left, Right, true));
+    }
+
+    #[cfg(target_os = "linux")]
+    fn set_primary(mice: &mut Mice, text: &str) {
+        let item = gpui::ClipboardItem::new_string(text.into());
+        mice.cx.update(|_, cx| cx.write_to_primary(item));
+    }
+
+    // Catches a second copy, the wrong terminal and the wrong paste mode.
+    #[cfg(target_os = "linux")]
+    #[gpui::test]
+    fn primary_paste_goes_once_to_the_terminal_under_the_pointer(cx: &mut gpui::TestAppContext) {
+        use gpui::MouseButton::Middle;
+        let mut mice = mice(cx, b"", 10);
+        let none = gpui::Modifiers::default();
+        feed(&mut mice.shell, b"\x1b[?2004h");
+        set_primary(&mut mice, "one\n\x1b[201~two");
+        let at = mice.cell("grid-shell", 4, 2);
+        mice.cx.simulate_mouse_down(at, Middle, none);
+        mice.cx.simulate_mouse_up(at, Middle, none);
+        let mut next = || mice.sent.try_recv().map(|cmd| cmd.action);
+        assert!(matches!(next(), Ok(Action::Activate(t)) if t == mice.shell.pane.target));
+        let Ok(Action::Write(target, data)) = next() else {
+            panic!("nothing was pasted");
+        };
+        assert!(target == mice.shell.pane.target);
+        assert_eq!(data, b"\x1b[200~one\n[201~two\x1b[201~");
+        assert!(next().is_err());
+
+        let at = mice.cell("grid-provider", 4, 2);
+        mice.cx.simulate_mouse_down(at, Middle, none);
+        mice.cx.simulate_mouse_up(at, Middle, none);
+        let reports = mice.reports();
+        assert_eq!(reports, [r"provider write one\r\x1b[201~two"]);
+    }
+
+    // Catches a paste into a terminal that has moved on, or behind something that covers it.
+    #[cfg(target_os = "linux")]
+    #[gpui::test]
+    fn primary_paste_is_dropped_when_the_terminal_changes(cx: &mut gpui::TestAppContext) {
+        use gpui::MouseButton::{Middle, Right};
+        let mut mice = mice(cx, b"", 10);
+        let none = gpui::Modifiers::default();
+        set_primary(&mut mice, "text");
+        let at = mice.cell("grid-shell", 4, 2);
+        for case in ["menu", "composing", "grant", "ended"] {
+            match case {
+                "menu" => mice.cx.simulate_mouse_down(at, Right, none),
+                "composing" => mice.root.update(mice.cx, |w, _| {
+                    w.composition.mark(mice.agent.pane.target.clone(), "e")
+                }),
+                // The window has the new grant, but still shows a frame drawn before it.
+                "grant" => mice.root.update(mice.cx, |w, _| {
+                    w.view.panes[1].target.generation += 1;
+                }),
+                _ => {
+                    mice.sender
+                        .send_modify(|view| Arc::make_mut(view).panes[1].exit = Some(0));
+                    mice.cx.run_until_parked();
+                }
+            }
+            if case != "grant" {
+                mice.cx.update(|window, cx| window.draw(cx).clear(cx));
+            }
+            mice.cx.simulate_mouse_down(at, Middle, none);
+            mice.cx.simulate_mouse_up(at, Middle, none);
+            assert!(mice.reports().is_empty(), "{case}");
+            match case {
+                // A press beside a menu closes it, and that is all it does.
+                "menu" => assert!(mice.root.read_with(mice.cx, |w, _| w.popup.is_none())),
+                "composing" => mice
+                    .root
+                    .update(mice.cx, |w, _| w.composition = Default::default()),
+                "grant" => mice.root.update(mice.cx, |w, _| {
+                    w.view.panes[1].target.generation -= 1;
+                }),
+                _ => continue,
+            }
+            mice.cx.update(|window, cx| window.draw(cx).clear(cx));
+            mice.cx.simulate_mouse_down(at, Middle, none);
+            assert_eq!(
+                mice.reports(),
+                ["shell activate", "shell write text"],
+                "after {case}"
+            );
+        }
+    }
+
+    // Catches a selection that middle-click cannot paste, and one that replaces a copy.
+    #[cfg(target_os = "linux")]
+    #[gpui::test]
+    fn primary_holds_what_was_selected_and_leaves_the_clipboard_alone(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::commands::{Address, Destination, EditCommand};
+        use gpui::{ClipboardItem, MouseButton::Left};
+        let mut mice = mice(cx, b"", 10);
+        let none = gpui::Modifiers::default();
+        feed(&mut mice.agent, &b"\r\nred green".repeat(40));
+        let at = mice.cell("grid-provider", 1, 1);
+        let to = mice.cell("grid-provider", 5, 1);
+        let kept = ClipboardItem::new_string("copied".into());
+        mice.cx.update(|_, cx| cx.write_to_clipboard(kept));
+        let primary = |mice: &mut Mice| {
+            let copied = mice.cx.read_from_clipboard().and_then(|item| item.text());
+            assert_eq!(copied.as_deref(), Some("copied"));
+            let item = mice.cx.update(|_, cx| cx.read_from_primary());
+            item.and_then(|item| item.text()).unwrap()
+        };
+        let press = |mice: &mut Mice, click_count| {
+            mice.cx.simulate_event(gpui::MouseDownEvent {
+                position: at,
+                button: Left,
+                click_count,
+                ..Default::default()
+            });
+        };
+        for (clicks, drag, expected) in [
+            (1, true, "ed gr"),
+            (2, false, "red"),
+            (3, false, "red green"),
+            (1, false, "before"),
+        ] {
+            set_primary(&mut mice, "before");
+            press(&mut mice, clicks);
+            if drag {
+                mice.cx.simulate_mouse_move(to, Some(Left), none);
+            }
+            assert_eq!(primary(&mut mice), "before", "still held");
+            mice.cx.simulate_mouse_up(at, Left, none);
+            assert_eq!(primary(&mut mice), expected, "{clicks} clicks");
+        }
+        mice.root.update(mice.cx, |w, cx| {
+            let target = Destination::Terminal(w.view.panes[0].target.clone());
+            let address = Address::new(&w.view, target);
+            w.edit(&address, EditCommand::SelectAll, cx);
+        });
+        assert!(mice.selected());
+        assert_eq!(primary(&mut mice), "before");
     }
 
     // Catches a release for a press that never left the window.
