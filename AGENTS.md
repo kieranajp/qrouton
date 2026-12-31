@@ -50,11 +50,14 @@ The Go daemon owns live sessions. Closing a desktop leaves them running.
 
 ## Before handoff
 
-Add a focused regression test for each behaviour change. Run `gofmt` on
-changed Go files, then run the repository checks from the root.
+Match checking to risk. Add one focused regression test for each behaviour
+change. Deletions, renames and moved code need no new tests. Move a test only
+when it is the sole cover for behaviour we are keeping.
 
-```sh
-make check
-```
+While working, run the tests for the packages you touched. Before handoff,
+run `gofmt` on changed Go files and `make check` once from the root. For GPUI
+or shared client protocol changes, also run `make gpui-check` once.
 
-For GPUI or shared client protocol changes, also run `make gpui-check`.
+Leave package, upgrade and cross-platform checks to CI unless you changed them.
+Break code on purpose only to check a test that guards against losing work.
+If checking takes longer than the change did, stop and say so.
