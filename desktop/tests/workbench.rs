@@ -2593,7 +2593,7 @@ fn picker_enter_replaces_query_and_retains_role_after_resize(cx: &mut gpui::Test
             window.draw(cx).clear(cx);
             window.debug_a11y_tree_json().unwrap()
         });
-        if tree.contains("At least one editing repo is needed.") {
+        if tree.contains("Pick a repository") {
             break tree;
         }
         assert!(
