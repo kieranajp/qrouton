@@ -3558,6 +3558,8 @@ fn two_failed_items_each_keep_their_own_way_to_save(cx: &mut TestAppContext) {
     cx.run_until_parked();
     cx.simulate_keystrokes("f6");
     tab_to(cx, "Two");
+    // Past the box, which has the same name.
+    cx.simulate_keystrokes("tab");
     press(cx, "space");
     tree(cx);
     click(cx, "done");
