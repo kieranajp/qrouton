@@ -1128,6 +1128,15 @@ impl Settings {
         this
     }
 
+    /// The first agent open, and Linear just installed with its config on show.
+    pub(crate) fn sample_open(&mut self) {
+        self.linear_result = Some(Ok(()));
+        if let Some(f) = &mut self.form {
+            f.expanded = Some(0);
+            f.config = true;
+        }
+    }
+
     /// Accounts and a folder change, while the main window has a new session half made.
     pub(crate) fn sample_draft(&mut self) {
         let profile = |id: &str, label: &str| v1::ProfileRow {

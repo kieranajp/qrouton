@@ -833,7 +833,10 @@ pub(crate) mod prefs {
     pub const SHOW_CONFIG: &str = "Show config";
     pub const HIDE_CONFIG: &str = "Hide config";
     pub const INSTALL: &str = "Install";
-    pub const INSTALLED: &str = "Installed Linear integration";
+    pub const INSTALLED: &str = "Installed";
+    pub fn by_hand(path: &str) -> String {
+        format!("To install it yourself, put this in {path}, and keep any other keys.")
+    }
     pub const LINEAR_HINT: &str = "Adds qrouton under Work on issue in Linear’s desktop app.";
     pub const NAME: &str = "Name";
     pub const SHARED: &str = "Shared folder";

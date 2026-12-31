@@ -1786,6 +1786,57 @@ fn remote() {
     let forge = Machine::away("forge");
     let nothing = |_: &mut Workbench, _: &mut Window, _: &mut Context<Workbench>| ();
     window(
+/// An agent's start command, and Linear before and after it is installed.
+#[test]
+#[ignore]
+fn settings_details() {
+    let (_runtime, rpc) = offline();
+    for (page, name, open) in [
+        (1, "agents-open", true),
+        (2, "linear", false),
+        (2, "linear-installed", true),
+    ] {
+        for (width, scale) in [(920., 100), (640., 100), (920., 150)] {
+            let view = v1::SettingsView {
+                orgs: vec!["harbour".into()],
+                linear: Some(v1::LinearView {
+                    path: "~/.linear/coding-tools.json".into(),
+                    snippet: "{\n  \"openIssue\": {\n    \"path\": \"/usr/bin/qrouton\"\n  }\n}"
+                        .into(),
+                    ..Default::default()
+                }),
+                runners: vec![v1::RunnerLegend {
+                    id: "claude".into(),
+                    label: "Claude Code".into(),
+                    default_command: "claude --dangerously-skip-permissions".into(),
+                }],
+                ..Default::default()
+            };
+            capture(
+                &format!("settings-{name}"),
+                (width, 690., scale),
+                |window, cx| {
+                    Settings::sample(
+                        gpui::WeakEntity::new_invalid(),
+                        rpc.clone(),
+                        page,
+                        scale as f32 / 100.,
+                        view,
+                        window,
+                        cx,
+                    )
+                },
+                |settings, _, _| {
+                    if open {
+                        settings.sample_open()
+                    }
+                },
+                None,
+            );
+        }
+    }
+}
+
         "remote-dashboard",
         || away(&forge, dashboard_view()),
         nothing,
