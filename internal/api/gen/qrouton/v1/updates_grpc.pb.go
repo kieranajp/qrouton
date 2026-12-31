@@ -19,7 +19,8 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	UpdateService_State_FullMethodName = "/qrouton.v1.UpdateService/State"
+	UpdateService_State_FullMethodName   = "/qrouton.v1.UpdateService/State"
+	UpdateService_Running_FullMethodName = "/qrouton.v1.UpdateService/Running"
 )
 
 // UpdateServiceClient is the client API for UpdateService service.
@@ -30,6 +31,8 @@ const (
 // clients on other machines reach it too.
 type UpdateServiceClient interface {
 	State(ctx context.Context, in *UpdateServiceStateRequest, opts ...grpc.CallOption) (*UpdateServiceStateResponse, error)
+	// Running answers what a restart would stop.
+	Running(ctx context.Context, in *UpdateServiceRunningRequest, opts ...grpc.CallOption) (*UpdateServiceRunningResponse, error)
 }
 
 type updateServiceClient struct {
@@ -50,6 +53,16 @@ func (c *updateServiceClient) State(ctx context.Context, in *UpdateServiceStateR
 	return out, nil
 }
 
+func (c *updateServiceClient) Running(ctx context.Context, in *UpdateServiceRunningRequest, opts ...grpc.CallOption) (*UpdateServiceRunningResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(UpdateServiceRunningResponse)
+	err := c.cc.Invoke(ctx, UpdateService_Running_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // UpdateServiceServer is the server API for UpdateService service.
 // All implementations must embed UnimplementedUpdateServiceServer
 // for forward compatibility.
@@ -58,6 +71,8 @@ func (c *updateServiceClient) State(ctx context.Context, in *UpdateServiceStateR
 // clients on other machines reach it too.
 type UpdateServiceServer interface {
 	State(context.Context, *UpdateServiceStateRequest) (*UpdateServiceStateResponse, error)
+	// Running answers what a restart would stop.
+	Running(context.Context, *UpdateServiceRunningRequest) (*UpdateServiceRunningResponse, error)
 	mustEmbedUnimplementedUpdateServiceServer()
 }
 
@@ -70,6 +85,9 @@ type UnimplementedUpdateServiceServer struct{}
 
 func (UnimplementedUpdateServiceServer) State(context.Context, *UpdateServiceStateRequest) (*UpdateServiceStateResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method State not implemented")
+}
+func (UnimplementedUpdateServiceServer) Running(context.Context, *UpdateServiceRunningRequest) (*UpdateServiceRunningResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method Running not implemented")
 }
 func (UnimplementedUpdateServiceServer) mustEmbedUnimplementedUpdateServiceServer() {}
 func (UnimplementedUpdateServiceServer) testEmbeddedByValue()                       {}
@@ -110,6 +128,24 @@ func _UpdateService_State_Handler(srv interface{}, ctx context.Context, dec func
 	return interceptor(ctx, in, info, handler)
 }
 
+func _UpdateService_Running_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(UpdateServiceRunningRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(UpdateServiceServer).Running(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: UpdateService_Running_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(UpdateServiceServer).Running(ctx, req.(*UpdateServiceRunningRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // UpdateService_ServiceDesc is the grpc.ServiceDesc for UpdateService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -120,6 +156,10 @@ var UpdateService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "State",
 			Handler:    _UpdateService_State_Handler,
+		},
+		{
+			MethodName: "Running",
+			Handler:    _UpdateService_Running_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

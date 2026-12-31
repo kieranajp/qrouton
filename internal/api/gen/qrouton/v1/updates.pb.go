@@ -244,6 +244,175 @@ func (x *Release) GetCommand() string {
 	return ""
 }
 
+type UpdateServiceRunningRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UpdateServiceRunningRequest) Reset() {
+	*x = UpdateServiceRunningRequest{}
+	mi := &file_qrouton_v1_updates_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UpdateServiceRunningRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UpdateServiceRunningRequest) ProtoMessage() {}
+
+func (x *UpdateServiceRunningRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_qrouton_v1_updates_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UpdateServiceRunningRequest.ProtoReflect.Descriptor instead.
+func (*UpdateServiceRunningRequest) Descriptor() ([]byte, []int) {
+	return file_qrouton_v1_updates_proto_rawDescGZIP(), []int{4}
+}
+
+type UpdateServiceRunningResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Sessions      []*RunningSession      `protobuf:"bytes,1,rep,name=sessions,proto3" json:"sessions,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UpdateServiceRunningResponse) Reset() {
+	*x = UpdateServiceRunningResponse{}
+	mi := &file_qrouton_v1_updates_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UpdateServiceRunningResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UpdateServiceRunningResponse) ProtoMessage() {}
+
+func (x *UpdateServiceRunningResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_qrouton_v1_updates_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UpdateServiceRunningResponse.ProtoReflect.Descriptor instead.
+func (*UpdateServiceRunningResponse) Descriptor() ([]byte, []int) {
+	return file_qrouton_v1_updates_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *UpdateServiceRunningResponse) GetSessions() []*RunningSession {
+	if x != nil {
+		return x.Sessions
+	}
+	return nil
+}
+
+// RunningSession is a session with an agent, a shell or a command in it.
+type RunningSession struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Slug  string                 `protobuf:"bytes,1,opt,name=slug,proto3" json:"slug,omitempty"`
+	// Its own agent, and that one's helpers. Zero when it has none.
+	Agents int32 `protobuf:"varint,2,opt,name=agents,proto3" json:"agents,omitempty"`
+	// How many of the agents are in the middle of something.
+	Working int32 `protobuf:"varint,3,opt,name=working,proto3" json:"working,omitempty"`
+	// What its own agent is doing, as AgentSummary.state says it.
+	State  string `protobuf:"bytes,4,opt,name=state,proto3" json:"state,omitempty"`
+	Shells int32  `protobuf:"varint,5,opt,name=shells,proto3" json:"shells,omitempty"`
+	// The name of each command that is still going.
+	Commands      []string `protobuf:"bytes,6,rep,name=commands,proto3" json:"commands,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RunningSession) Reset() {
+	*x = RunningSession{}
+	mi := &file_qrouton_v1_updates_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RunningSession) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RunningSession) ProtoMessage() {}
+
+func (x *RunningSession) ProtoReflect() protoreflect.Message {
+	mi := &file_qrouton_v1_updates_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RunningSession.ProtoReflect.Descriptor instead.
+func (*RunningSession) Descriptor() ([]byte, []int) {
+	return file_qrouton_v1_updates_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *RunningSession) GetSlug() string {
+	if x != nil {
+		return x.Slug
+	}
+	return ""
+}
+
+func (x *RunningSession) GetAgents() int32 {
+	if x != nil {
+		return x.Agents
+	}
+	return 0
+}
+
+func (x *RunningSession) GetWorking() int32 {
+	if x != nil {
+		return x.Working
+	}
+	return 0
+}
+
+func (x *RunningSession) GetState() string {
+	if x != nil {
+		return x.State
+	}
+	return ""
+}
+
+func (x *RunningSession) GetShells() int32 {
+	if x != nil {
+		return x.Shells
+	}
+	return 0
+}
+
+func (x *RunningSession) GetCommands() []string {
+	if x != nil {
+		return x.Commands
+	}
+	return nil
+}
+
 var File_qrouton_v1_updates_proto protoreflect.FileDescriptor
 
 const file_qrouton_v1_updates_proto_rawDesc = "" +
@@ -264,9 +433,20 @@ const file_qrouton_v1_updates_proto_rawDesc = "" +
 	"\aRelease\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\tR\aversion\x12\x10\n" +
 	"\x03url\x18\x02 \x01(\tR\x03url\x12\x18\n" +
-	"\acommand\x18\x03 \x01(\tR\acommand2g\n" +
+	"\acommand\x18\x03 \x01(\tR\acommand\"\x1d\n" +
+	"\x1bUpdateServiceRunningRequest\"V\n" +
+	"\x1cUpdateServiceRunningResponse\x126\n" +
+	"\bsessions\x18\x01 \x03(\v2\x1a.qrouton.v1.RunningSessionR\bsessions\"\xa0\x01\n" +
+	"\x0eRunningSession\x12\x12\n" +
+	"\x04slug\x18\x01 \x01(\tR\x04slug\x12\x16\n" +
+	"\x06agents\x18\x02 \x01(\x05R\x06agents\x12\x18\n" +
+	"\aworking\x18\x03 \x01(\x05R\aworking\x12\x14\n" +
+	"\x05state\x18\x04 \x01(\tR\x05state\x12\x16\n" +
+	"\x06shells\x18\x05 \x01(\x05R\x06shells\x12\x1a\n" +
+	"\bcommands\x18\x06 \x03(\tR\bcommands2\xc5\x01\n" +
 	"\rUpdateService\x12V\n" +
-	"\x05State\x12%.qrouton.v1.UpdateServiceStateRequest\x1a&.qrouton.v1.UpdateServiceStateResponseBDZBgithub.com/kieranajp/qrouton/internal/api/gen/qrouton/v1;qroutonv1b\x06proto3"
+	"\x05State\x12%.qrouton.v1.UpdateServiceStateRequest\x1a&.qrouton.v1.UpdateServiceStateResponse\x12\\\n" +
+	"\aRunning\x12'.qrouton.v1.UpdateServiceRunningRequest\x1a(.qrouton.v1.UpdateServiceRunningResponseBDZBgithub.com/kieranajp/qrouton/internal/api/gen/qrouton/v1;qroutonv1b\x06proto3"
 
 var (
 	file_qrouton_v1_updates_proto_rawDescOnce sync.Once
@@ -280,23 +460,29 @@ func file_qrouton_v1_updates_proto_rawDescGZIP() []byte {
 	return file_qrouton_v1_updates_proto_rawDescData
 }
 
-var file_qrouton_v1_updates_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
+var file_qrouton_v1_updates_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
 var file_qrouton_v1_updates_proto_goTypes = []any{
-	(*UpdateServiceStateRequest)(nil),  // 0: qrouton.v1.UpdateServiceStateRequest
-	(*UpdateServiceStateResponse)(nil), // 1: qrouton.v1.UpdateServiceStateResponse
-	(*UpdateState)(nil),                // 2: qrouton.v1.UpdateState
-	(*Release)(nil),                    // 3: qrouton.v1.Release
+	(*UpdateServiceStateRequest)(nil),    // 0: qrouton.v1.UpdateServiceStateRequest
+	(*UpdateServiceStateResponse)(nil),   // 1: qrouton.v1.UpdateServiceStateResponse
+	(*UpdateState)(nil),                  // 2: qrouton.v1.UpdateState
+	(*Release)(nil),                      // 3: qrouton.v1.Release
+	(*UpdateServiceRunningRequest)(nil),  // 4: qrouton.v1.UpdateServiceRunningRequest
+	(*UpdateServiceRunningResponse)(nil), // 5: qrouton.v1.UpdateServiceRunningResponse
+	(*RunningSession)(nil),               // 6: qrouton.v1.RunningSession
 }
 var file_qrouton_v1_updates_proto_depIdxs = []int32{
 	2, // 0: qrouton.v1.UpdateServiceStateResponse.state:type_name -> qrouton.v1.UpdateState
 	3, // 1: qrouton.v1.UpdateState.release:type_name -> qrouton.v1.Release
-	0, // 2: qrouton.v1.UpdateService.State:input_type -> qrouton.v1.UpdateServiceStateRequest
-	1, // 3: qrouton.v1.UpdateService.State:output_type -> qrouton.v1.UpdateServiceStateResponse
-	3, // [3:4] is the sub-list for method output_type
-	2, // [2:3] is the sub-list for method input_type
-	2, // [2:2] is the sub-list for extension type_name
-	2, // [2:2] is the sub-list for extension extendee
-	0, // [0:2] is the sub-list for field type_name
+	6, // 2: qrouton.v1.UpdateServiceRunningResponse.sessions:type_name -> qrouton.v1.RunningSession
+	0, // 3: qrouton.v1.UpdateService.State:input_type -> qrouton.v1.UpdateServiceStateRequest
+	4, // 4: qrouton.v1.UpdateService.Running:input_type -> qrouton.v1.UpdateServiceRunningRequest
+	1, // 5: qrouton.v1.UpdateService.State:output_type -> qrouton.v1.UpdateServiceStateResponse
+	5, // 6: qrouton.v1.UpdateService.Running:output_type -> qrouton.v1.UpdateServiceRunningResponse
+	5, // [5:7] is the sub-list for method output_type
+	3, // [3:5] is the sub-list for method input_type
+	3, // [3:3] is the sub-list for extension type_name
+	3, // [3:3] is the sub-list for extension extendee
+	0, // [0:3] is the sub-list for field type_name
 }
 
 func init() { file_qrouton_v1_updates_proto_init() }
@@ -310,7 +496,7 @@ func file_qrouton_v1_updates_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_qrouton_v1_updates_proto_rawDesc), len(file_qrouton_v1_updates_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   4,
+			NumMessages:   7,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

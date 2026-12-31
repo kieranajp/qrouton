@@ -108,7 +108,7 @@ func Serve(kernel *core.Core, remote *Remote, socket, build string) (*InProcess,
 	qroutonv1.RegisterFirstRunServiceServer(server, &firstRunService{firstRun: kernel.FirstRun})
 	qroutonv1.RegisterPlacementServiceServer(server, &placementService{placement: kernel.Placement})
 	qroutonv1.RegisterProfileServiceServer(server, &profileService{hub: hub, profiles: kernel.Profiles})
-	qroutonv1.RegisterUpdateServiceServer(server, &updateService{updates: kernel.Updates})
+	qroutonv1.RegisterUpdateServiceServer(server, &updateService{updates: kernel.Updates, running: kernel.Running})
 	if kernel.Ollama != nil {
 		qroutonv1.RegisterOllamaServiceServer(server, &ollamaService{ollama: kernel.Ollama})
 	}

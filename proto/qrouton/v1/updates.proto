@@ -8,6 +8,8 @@ option go_package = "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1;qr
 // clients on other machines reach it too.
 service UpdateService {
   rpc State(UpdateServiceStateRequest) returns (UpdateServiceStateResponse);
+  // Running answers what a restart would stop.
+  rpc Running(UpdateServiceRunningRequest) returns (UpdateServiceRunningResponse);
 }
 
 message UpdateServiceStateRequest {}
@@ -35,4 +37,24 @@ message Release {
   // The command that installs it on the daemon's system. Empty when only the
   // page can.
   string command = 3;
+}
+
+message UpdateServiceRunningRequest {}
+
+message UpdateServiceRunningResponse {
+  repeated RunningSession sessions = 1;
+}
+
+// RunningSession is a session with an agent, a shell or a command in it.
+message RunningSession {
+  string slug = 1;
+  // Its own agent, and that one's helpers. Zero when it has none.
+  int32 agents = 2;
+  // How many of the agents are in the middle of something.
+  int32 working = 3;
+  // What its own agent is doing, as AgentSummary.state says it.
+  string state = 4;
+  int32 shells = 5;
+  // The name of each command that is still going.
+  repeated string commands = 6;
 }

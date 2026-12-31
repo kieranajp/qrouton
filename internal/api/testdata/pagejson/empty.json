@@ -727,6 +727,14 @@
     "profiles": [],
     "runner": ""
   },
+  "RunningSession": {
+    "agents": 0,
+    "commands": [],
+    "shells": 0,
+    "slug": "",
+    "state": "",
+    "working": 0
+  },
   "SaveResult": {
     "restartRequired": false
   },
@@ -1037,6 +1045,10 @@
   },
   "UIScaleChanged": {
     "scale": 0
+  },
+  "UpdateServiceRunningRequest": {},
+  "UpdateServiceRunningResponse": {
+    "sessions": []
   },
   "UpdateServiceStateRequest": {},
   "UpdateServiceStateResponse": {
