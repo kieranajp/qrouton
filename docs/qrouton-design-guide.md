@@ -770,14 +770,14 @@ When the desktop asks for less motion, show every end state straight away, inclu
 | State | Row | Elsewhere | Sound |
 |---|---|---|---|
 | Needs you | “Needs you” in butter, 500 weight | Block on the dashboard | A three-note chime, if switched on, and never for the session you’re looking at |
-| Unread | A brighter name, and “Unread” in butter with a small butter square | “Unread” on the dashboard, not in butter | A two-note chime on the same terms, when the agent finishes its turn |
+| Unread | A brighter name, and “Unread” in butter with a small butter square | “Unread” in butter on the dashboard | A two-note chime on the same terms, when the agent finishes its turn |
 | `notify` while working | “Working” | The agent’s message, in a tab | The three-note chime on the same terms, once it has worked on for 3 seconds |
 | Your turn | “Your turn”, bright. A running agent that has gone quiet says this too | None | None |
 | Working | “Working” or the number of agents, with a pulsing teal square | The stage’s square fades slowly | None |
 | Failed test or agent | Normal | Red tab in that session | None |
 | Idle, no agent running | Two lines, the age beside the repo, the crumb at half strength | None | None |
 
-Unread means an agent finished and you haven’t looked yet. It clears when you open the session. It is butter in the sidebar so that you don’t miss it. If a session both needs you and is unread, show only Needs you.
+Unread means an agent finished and you haven’t looked yet. It clears when you open the session. It is butter in the sidebar and on the Dashboard so that you don’t miss it. If a session both needs you and is unread, show only Needs you.
 
 A session chimes once until you type in it. If that chime was for `notify`, the end of the turn is silent.
 

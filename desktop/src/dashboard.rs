@@ -640,11 +640,7 @@ impl Workbench {
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        // Unread is butter only in the sidebar.
-                        .text_color(rgb(match status.1 {
-                            Tone::Unread => BRIGHT,
-                            tone => row_ink(tone),
-                        }))
+                        .text_color(rgb(row_ink(status.1)))
                         .when(matches!(status.1, Tone::Warning), |d| {
                             d.font_weight(FontWeight::MEDIUM)
                         })
@@ -714,6 +710,10 @@ impl Workbench {
                     1.
                 };
                 let title = asking(s.summary.as_ref(), &status);
+                let ink = match status.1 {
+                    Tone::Unread => row_ink(Tone::Unread),
+                    _ => BRIGHT,
+                };
                 let face = row()
                     .h(units(52.))
                     .px(units(11.))
@@ -725,7 +725,7 @@ impl Workbench {
                             .child(
                                 div()
                                     .truncate()
-                                    .text_color(rgb(BRIGHT))
+                                    .text_color(rgb(ink))
                                     .font_weight(FontWeight::MEDIUM)
                                     .child(title.clone()),
                             )
