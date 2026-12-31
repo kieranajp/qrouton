@@ -57,6 +57,8 @@ type SessionState struct {
 	// picker is the escalation waiting for the user to arrive at this session.
 	// Agent requests expire with their caller; one opened by the user does not.
 	picker *workbench.PickerRequest
+	// guided is the user's own request to switch, until it ends or its failure is dismissed.
+	guided *guidedSwitch
 	// shells counts the shells the session has had rather than the ones still
 	// open: a number freed by a close would name two terminals at once.
 	shells int
@@ -101,11 +103,17 @@ func (s *SessionState) holdConversation() {
 
 // RequestPicker queues an escalation on this session under a fresh id. A later
 // request replaces an earlier one: both pollers then read the one stanza the
-// confirm writes.
+// confirm writes. An agent asked to write its summary has its answer coming, so
+// its request joins that switch.
 func (s *SessionState) RequestPicker(req workbench.PickerRequest) {
 	req.ID = randomid.Hex(pickerIDBytes)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.guided.running() {
+		s.guided.escalated = true
+		return
+	}
+	s.guided = nil
 	s.picker = &req
 }
 
@@ -115,6 +123,10 @@ func (s *SessionState) PendingPicker() *workbench.PickerRequest {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.pendingPickerLocked()
+}
+
+func (s *SessionState) pendingPickerLocked() *workbench.PickerRequest {
 	if s.picker == nil || (!s.picker.Deadline.IsZero() && !time.Now().Before(s.picker.Deadline)) {
 		return nil
 	}

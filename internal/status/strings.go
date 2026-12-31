@@ -25,6 +25,13 @@ const (
 	legacyQuestionsSuffix = "-questions.md"
 )
 
+// A switch to guided waits for the agent's summary, then replaces the agent.
+const (
+	SwitchWriting   = "writing"
+	SwitchSwitching = "switching"
+	SwitchFailed    = "failed"
+)
+
 // A pull request row's state, which sets its icon and colour.
 const (
 	PullRequestStateOpen   = "open"
