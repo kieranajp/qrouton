@@ -360,7 +360,7 @@ impl Strip {
             .position(|t| t.id == id)
             .is_some_and(|i| !self.visible.contains(&i))
     }
-    pub fn layout(view: &View, width: f32, window: &gpui::Window) -> Self {
+    pub fn layout(view: &View, compared: Option<&str>, width: f32, window: &gpui::Window) -> Self {
         let tabs = &view.surfaces.tabs;
         let selection = view.selected_tab().unwrap_or_default();
         let mut visible: Vec<_> = tabs
@@ -400,17 +400,18 @@ impl Strip {
                 }],
                 None,
             );
-            let max = if tab.id == selection {
-                TAB_CAPTION_MAX
-            } else {
-                54.
-            };
             let mark = if matches!(name.icon, TabIcon::Badge(_)) {
                 28.
             } else {
                 14.
             };
-            (f32::from(text.width) / view.scale()).min(max)
+            let split = if compared == Some(tab.id.as_str()) {
+                ICON_SIZE + GAP
+            } else {
+                0.
+            };
+            (f32::from(text.width) / view.scale()).min(TAB_CAPTION_MAX)
+                + split
                 + mark
                 + TAB_PAD
                 + KEY_GAP
@@ -437,7 +438,7 @@ impl Strip {
             }
             let next = used + measure(index) + TAB_GAP;
             if next + controls(visible.len() + 1) > width {
-                break;
+                continue;
             }
             used = next;
             visible.push(index);
@@ -670,7 +671,7 @@ impl Workbench {
         cx.notify();
     }
     pub(crate) fn layout_strip(&mut self, width: f32, window: &gpui::Window) {
-        let strip = Strip::layout(&self.view, width, window);
+        let strip = Strip::layout(&self.view, self.comparison(), width, window);
         if (self.strip.selection != strip.selection
             || self.strip.selected_slot != strip.selected_slot
             || self.strip.visible != strip.visible

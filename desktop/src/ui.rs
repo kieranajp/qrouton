@@ -2082,7 +2082,7 @@ pub fn tab_group(id: impl Into<ElementId>, label: Action, close: Option<Action>)
         .when(label.control.fixed_tab, |d| d.flex_none())
         .when(!label.control.fixed_tab, |d| {
             d.min_w_0()
-                .when(label.control.tab_surface.is_none(), |d| d.flex_shrink(10.))
+                .when(label.control.tab_surface.is_none(), |d| d.flex_none())
         })
         .h(units(TAB_HEIGHT))
         .gap_0()
@@ -2113,6 +2113,7 @@ pub struct FadingTab {
 impl FadingTab {
     pub fn new(group: Stateful<Div>, idle: bool) -> Self {
         Self { group, idle }
+        // Only the selected tab may shrink. The strip has measured the others at full width.
     }
 }
 

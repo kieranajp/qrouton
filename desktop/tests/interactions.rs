@@ -5883,6 +5883,7 @@ fn crowded_tabs_protect_the_active_caption_and_keep_moves_out_of_the_dropdown(
                         0 => "Overview".into(),
                         1 if shell => "shell".into(),
                         1 => "Qrouton desktop design and layout".into(),
+                        2 => "Release".into(),
                         _ => format!("Shared components and document tools {i}"),
                     },
                     pinned: i == 0,
@@ -5946,6 +5947,51 @@ fn crowded_tabs_protect_the_active_caption_and_keep_moves_out_of_the_dropdown(
         crowded,
         cx.debug_bounds("tab-caption-Api").unwrap().size.width
     );
+}
+
+/// Catches a short name cut to an ellipsis because a long title beside it took the room.
+#[gpui::test]
+fn a_short_tab_name_stays_whole_beside_long_titles(cx: &mut TestAppContext) {
+    use gpui::{px, size};
+    let (_, sender, cx) = setup(cx);
+    let names = |view: &mut View, long: usize| {
+        let short = ["shell", "go test"].map(|name| (name.to_owned(), "terminal"));
+        let titles = (0..long).map(|i| {
+            (
+                format!("Reuse the refund key on every retry {i}"),
+                "document",
+            )
+        });
+        view.surfaces.tabs = titles
+            .chain(short)
+            .map(|(label, kind)| Tab {
+                id: label.clone(),
+                label,
+                kind: kind.into(),
+                ..Default::default()
+            })
+            .collect();
+        view.surfaces.selected = view.surfaces.tabs[0].id.clone();
+    };
+    cx.simulate_resize(size(px(1908.), px(900.)));
+    sender.send_modify(|view| names(view, 1));
+    cx.run_until_parked();
+    let captions = ["tab-caption-shell", "tab-caption-go test"];
+    let whole = captions.map(|id| cx.debug_bounds(id).unwrap().size.width);
+    cx.simulate_resize(size(px(1440.), px(900.)));
+    for long in 1..4 {
+        sender.send_modify(|view| names(view, long));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        for (id, whole) in captions.into_iter().zip(whole) {
+            if let Some(caption) = cx.debug_bounds(id) {
+                assert_eq!(caption.size.width, whole, "{id} beside {long}");
+            }
+        }
+        if long == 1 {
+            assert!(cx.debug_bounds(captions[0]).is_some());
+        }
+    }
 }
 
 #[gpui::test]
