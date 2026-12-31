@@ -28,7 +28,7 @@ Code comments: default to none. Existence is earned first, size second — if it
 
 {{fix-discipline}}
 
-Scale checking to what a mistake would cost. By default, run the phase's checks once and read your own diff. Brief `code-reviewer` once, at the end of the authorized work. Break guarded code in a scratch copy only when a silently weak test could lose data, break security or orphan running work, and then only for that test. Never repeat a review because a test changed. If checking outgrows the change, stop and report what remains unchecked.
+Scale checking to what a mistake would cost. By default, run the phase's checks once and read your own diff. Brief `code-reviewer` once, at the end of the plan or bounded task, never after each phase. Break guarded code in a scratch copy only when a silently weak test could lose data, break security or orphan running work, and then only for that test. Never repeat a review because a test changed. If checking outgrows the change, stop and report what remains unchecked.
 
 Resolve material review findings within scope and rerun affected checks after fixes. Report failures, skipped checks and their impact. Leave unverified work open. Tick manual observations only when confirmed.
 
