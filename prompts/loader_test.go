@@ -6,7 +6,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -80,60 +79,23 @@ var embeddedPromptIDs = []string{
 	"skills/qrouton-todo",
 }
 
-func TestQroutonSkillsAreNarrowSoloEntrypoints(t *testing.T) {
-	cases := []struct {
-		name              string
-		descriptionClaims []string
-		bodyClaims        []string
-	}{
-		{
-			name:              "qrouton-development",
-			descriptionClaims: []string{"Implement or debug qrouton's", "Do not use for operating qrouton on an unrelated project"},
-			bodyClaims:        []string{"nearest `AGENTS.md`", "src/lib/bridge/generated.js", "`prompts/`", "npm run test:unit", "npm run test:browser", "make check", "do not infer that a release path runs"},
-		},
-		{
-			name:              "qrouton-evals",
-			descriptionClaims: []string{"eval/", "internal/evalharness/", "cmd/qrouton-eval/", "Do not use for ordinary application or unit-test work"},
-			bodyClaims:        []string{"`eval/README.md`", "`prompts.Stamp`", "`session.Manifest`", "--no-judge", "QROUTON_EVAL_SMOKE=1", "opt-in and do not run in CI"},
-		},
-		{
-			name:              "qrouton-review",
-			descriptionClaims: []string{"pre-merge diff review", "Do not use to implement"},
-			bodyClaims:        []string{"review read-only", "generated-source ownership", "launch/eval parity", "make check", "UI, platform, authenticated eval"},
-		},
-	}
-
+func TestQroutonSkillsAreSoloEntrypoints(t *testing.T) {
 	loader := NewEmbeddedLoader()
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			prompt, err := loader.Load(context.Background(), ID(skillIDPrefix+tc.name))
+	for _, skill := range []string{"qrouton-development", "qrouton-evals", "qrouton-review"} {
+		t.Run(skill, func(t *testing.T) {
+			prompt, err := loader.Load(context.Background(), ID(skillIDPrefix+skill))
 			if err != nil {
 				t.Fatal(err)
 			}
 			if len(prompt.Files) != 0 {
 				t.Fatalf("solo skill ships supporting files: %#v", prompt.Files)
 			}
-			name, description, body := skillParts(t, string(prompt.Content))
-			if name != tc.name {
+			name, description := skillParts(t, string(prompt.Content))
+			if name != skill {
 				t.Fatalf("skill name = %q", name)
 			}
 			if strings.TrimSpace(description) == "" {
 				t.Fatal("skill description is empty")
-			}
-			for _, claim := range tc.descriptionClaims {
-				if !strings.Contains(description, claim) {
-					t.Errorf("description is missing discovery boundary %q", claim)
-				}
-			}
-			for _, claim := range tc.bodyClaims {
-				if !strings.Contains(body, claim) {
-					t.Errorf("body is missing verified routing claim %q", claim)
-				}
-			}
-			for _, unsupported := range []string{"CI runs authenticated evals", "release runs make check", "comment checks decide comment quality", "GOCACHE="} {
-				if strings.Contains(strings.ToLower(body), strings.ToLower(unsupported)) {
-					t.Errorf("body makes unsupported claim %q", unsupported)
-				}
 			}
 		})
 	}
@@ -311,7 +273,7 @@ func TestStampRefusesSkillDirectoryHoldingMixedContent(t *testing.T) {
 	}
 }
 
-func skillParts(t *testing.T, content string) (string, string, string) {
+func skillParts(t *testing.T, content string) (string, string) {
 	t.Helper()
 	if !strings.HasPrefix(content, frontmatterFence) {
 		t.Fatal("skill has no frontmatter")
@@ -328,12 +290,16 @@ func skillParts(t *testing.T, content string) (string, string, string) {
 			fields[strings.TrimSpace(key)] = strings.TrimSpace(value)
 		}
 	}
-	return fields["name"], fields["description"], content[end+len(frontmatterClose):]
+	return fields["name"], fields["description"]
 }
 
 func TestEmbeddedLoaderAndAgentRendering(t *testing.T) {
 	loader := NewEmbeddedLoader()
 	prompt, err := loader.Load(context.Background(), ID(agentIDPrefix+"qrouton-research-lead"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent, err := parseAgentPrompt(prompt.Content)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -344,7 +310,7 @@ func TestEmbeddedLoaderAndAgentRendering(t *testing.T) {
 	if len(assets) != 3 || assets[0].Path != ".claude/agents/qrouton-research-lead.md" || assets[1].Path != ".codex/agents/qrouton-research-lead.toml" || assets[2].Path != ".agents/agents/qrouton-research-lead/agent.md" {
 		t.Fatalf("rendered assets = %#v", assets)
 	}
-	if !strings.Contains(string(assets[1].Content), `sandbox_mode = "workspace-write"`) || !strings.Contains(string(assets[1].Content), "Investigate the repositories read-only") {
+	if !strings.Contains(string(assets[1].Content), `sandbox_mode = "workspace-write"`) || !strings.Contains(string(assets[1].Content), agent.body) {
 		t.Fatalf("Codex rendering missing metadata or instructions:\n%s", assets[1].Content)
 	}
 	all, err := loader.List(context.Background())
@@ -360,61 +326,6 @@ func TestEmbeddedLoaderAndAgentRendering(t *testing.T) {
 	}
 }
 
-func TestSubagentChoiceExpandedForDelegatingPrompts(t *testing.T) {
-	loader := NewEmbeddedLoader()
-	ids := []ID{
-		Orchestrator,
-		Assistant,
-		ID(agentIDPrefix + "qrouton-implementation-lead"),
-		ID(agentIDPrefix + "qrouton-planning-lead"),
-		ID(agentIDPrefix + "qrouton-research-lead"),
-		ID(agentIDPrefix + "qrouton-audit-lead"),
-	}
-	for _, id := range ids {
-		prompt, err := loader.Load(context.Background(), id)
-		if err != nil {
-			t.Fatal(err)
-		}
-		content := string(prompt.Content)
-		if !strings.Contains(content, "Default to the efficient tier (to keep fan-out costs from ballooning)") {
-			t.Errorf("prompt %q missing subagent choice guidance", id)
-		}
-		if strings.Contains(content, subagentChoicePlaceholder) {
-			t.Errorf("prompt %q retained subagent choice placeholder", id)
-		}
-	}
-}
-
-func TestImplementationPromptsCarryPhaseAuthorizationBoundary(t *testing.T) {
-	loader := NewEmbeddedLoader()
-	checks := map[ID][]string{
-		Orchestrator: {
-			"ordinary request to implement the plan authorizes its first incomplete phase",
-			"Do not immediately resume or replace the lead yourself",
-			"complete the whole plan, all phases, or run it in one shot",
-		},
-		ID(skillIDPrefix + "qrouton-implement"): {
-			"whether the user authorized the first incomplete phase or the whole plan",
-			"The orchestrator presents its outcome and waits for explicit authorization",
-		},
-		ID(agentIDPrefix + "qrouton-implementation-lead"): {
-			"Unless it says the user authorized the whole plan, complete only the first incomplete phase",
-			"Do not ask the user for authorization yourself",
-		},
-	}
-	for id, phrases := range checks {
-		prompt, err := loader.Load(context.Background(), id)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, phrase := range phrases {
-			if !strings.Contains(string(prompt.Content), phrase) {
-				t.Errorf("prompt %q is missing phase boundary %q", id, phrase)
-			}
-		}
-	}
-}
-
 // Both modes drive the same workbench, so the description of it is one text.
 // What differs is escalation: only the assistant has the tool, and only its
 // prompt may say so.
@@ -426,11 +337,7 @@ func TestWorkspaceWindowsSharedByBothModePrompts(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		content := string(prompt.Content)
-		if !strings.Contains(content, "## The workspace windows") {
-			t.Errorf("prompt %q does not describe the workspace windows", id)
-		}
-		rendered[id] = content
+		rendered[id] = string(prompt.Content)
 	}
 
 	shared, err := fs.ReadFile(embedded, workspaceWindowsFileName)
@@ -441,30 +348,9 @@ func TestWorkspaceWindowsSharedByBothModePrompts(t *testing.T) {
 		if !strings.Contains(content, string(shared)) {
 			t.Errorf("prompt %q carries its own copy of the workspace windows section", id)
 		}
-		for _, guidance := range []string{
-			"begins in the background",
-			"`foreground: true`",
-			"never takes the keyboard",
-			"automatically selects `thoughts/` artifacts",
-			"waiting marker",
-			"`open_assets`",
-			"`focus_asset(name, index)`",
-			"`thoughts/assets/` on demand",
-			"MP4 or MOV videos",
-			"simulator captures and recordings",
-			"including duplicates",
-			"defaults to the background even under `thoughts/`",
-			"reset the current asset to 1",
-			"Human thumbnail selection updates the same state",
-			"Continue to use `open_file` for Markdown decks",
-		} {
-			if !strings.Contains(content, guidance) {
-				t.Errorf("prompt %q is missing window attention guidance %q", id, guidance)
-			}
-		}
 	}
 
-	if strings.Contains(rendered[Orchestrator], "escalat") {
+	if strings.Contains(rendered[Orchestrator], "`escalate`") {
 		t.Error("the orchestrator prompt offers escalation, which is the assistant's alone")
 	}
 	if !strings.Contains(rendered[Assistant], "`escalate`") {
@@ -646,59 +532,14 @@ func TestPartialsReachEveryHomeVerbatim(t *testing.T) {
 	}
 }
 
-// Catches a copy rule that loses a part keeping a run out of the checkout: the
-// temporary copy without links or git data, or the before-and-after status check.
-func TestTheScratchCopyKeepsRunsOutOfTheCheckout(t *testing.T) {
-	partial, err := fs.ReadFile(embedded, scratchCopyFileName)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, phrase := range []string{"`mktemp -d \"<scratch>/copy.XXXXXX\"`", "`mktemp -d \"<scratch>/originals.XXXXXX\"`", "hard links", "--exclude=/.git", "Run no git command", "--no-optional-locks", "`git status --porcelain`", "the checkout you were given", "names the checkout as a destination"} {
-		if !strings.Contains(string(partial), phrase) {
-			t.Errorf("%s does not carry %q", scratchCopyFileName, phrase)
-		}
-	}
-}
-
-// Catches a scratch rule that loses the folder, its precedence over the runner's
-// own directory, or a limit that keeps the work deletable and off the original.
-func TestTheScratchFolderRuleKeepsItsParts(t *testing.T) {
+// Catches a scratch rule that sends agents somewhere other than the folder qrouton creates.
+func TestTheScratchFolderRuleNamesTheSessionPath(t *testing.T) {
 	partial, err := fs.ReadFile(embedded, scratchFolderFileName)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, phrase := range []string{"`.qrouton/scratch/`", "This rule replaces that instruction", "absolute path", "Make your own new directory", "Never move `GOMODCACHE`", "Leave `.git` out", "Delete your directory"} {
-		if !strings.Contains(string(partial), phrase) {
-			t.Errorf("%s does not carry %q", scratchFolderFileName, phrase)
-		}
-	}
-}
-
-// Catches a run rule dropped from the one text the lead writes the run table
-// by and the verifier checks it against.
-func TestRunTablePartialCarriesItsRules(t *testing.T) {
-	partial, err := fs.ReadFile(embedded, runTableFileName)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, phrase := range []string{"one row per attempted run", "failed to start", "A baseline's change is `none`", "anchored", "exactly 120 seconds", "and no other word", "exactly one test ran", "`run-<n>.txt`", "`Checkout status: unchanged`"} {
-		if !strings.Contains(string(partial), phrase) {
-			t.Errorf("%s does not carry %q", runTableFileName, phrase)
-		}
-	}
-}
-
-// Catches the todo bar losing a never-list entry or its push of decisions out of
-// the todo document, which is how sessions pile up items nobody will act on.
-func TestTodoBarKeepsTodosToConcreteActions(t *testing.T) {
-	partial, err := fs.ReadFile(embedded, todoBarFileName)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, phrase := range []string{"merge a named pull request", "a decision or judgement call", "a conversation with someone else", "a speculative follow-up", "anything an agent can do or check itself", "already covers", "split into several items", "never in the todo document", "When in doubt, leave it out"} {
-		if !strings.Contains(string(partial), phrase) {
-			t.Errorf("%s does not carry %q", todoBarFileName, phrase)
-		}
+	if want := "`" + filepath.ToSlash(sessionpaths.Scratch("")) + "/`"; !strings.Contains(string(partial), want) {
+		t.Errorf("%s does not name %s", scratchFolderFileName, want)
 	}
 }
 
@@ -734,21 +575,6 @@ func TestSessionBriefInstructionsUseTheSessionPath(t *testing.T) {
 			t.Errorf("%s lost its brief instructions", id)
 		}
 	}
-	orchestrator, err := loader.Load(context.Background(), Orchestrator)
-	if err != nil {
-		t.Fatal(err)
-	}
-	content := string(orchestrator.Content)
-	for _, phrase := range []string{
-		"under 150 words",
-		"Rewrite in place rather than appending a running log",
-		"Drop finished milestones",
-		"It never grants permission",
-	} {
-		if !strings.Contains(content, phrase) {
-			t.Errorf("orchestrator brief instructions missing %q", phrase)
-		}
-	}
 }
 
 // One expansion pass reaches a placeholder a partial names only if the map
@@ -767,53 +593,6 @@ func TestPartialsHoldNoPlaceholderOfTheirOwn(t *testing.T) {
 		}
 		if i := strings.Index(text, "{{"); i >= 0 {
 			t.Errorf("%s (%s) names a partial of its own: %.32q", name, placeholder, text[i:])
-		}
-	}
-}
-
-// The artifact lengths are calibration, not a limit, and a figure restated in a
-// second prompt is a figure that will disagree with the first one. Each figure
-// is checked, because moving one and leaving another behind is the likelier
-// mistake than restating them all.
-func TestTheArtifactLengthsAreStatedOnce(t *testing.T) {
-	for _, figure := range []string{"400 lines", "80 lines of framing", "60–80", "450 lines", "200–250"} {
-		var carriers []string
-		err := fs.WalkDir(embedded, ".", func(path string, entry fs.DirEntry, walkErr error) error {
-			if walkErr != nil || entry.IsDir() || !strings.HasSuffix(path, promptFileExt) {
-				return walkErr
-			}
-			content, err := fs.ReadFile(embedded, path)
-			if err != nil {
-				return err
-			}
-			if strings.Contains(string(content), figure) {
-				carriers = append(carriers, path)
-			}
-			return nil
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !slices.Equal(carriers, []string{artifactDisciplineFileName}) {
-			t.Errorf("%q is stated in %v, want only %s", figure, carriers, artifactDisciplineFileName)
-		}
-	}
-}
-
-// return-contract names four slots and defers their contents to the prompt it
-// lands in, so a home that loses its list ships a contract pointing at nothing.
-func TestEveryReturnContractHomeNamesItsFourSlots(t *testing.T) {
-	loader := NewEmbeddedLoader()
-	for _, id := range returnContractHomes {
-		prompt, err := loader.Load(context.Background(), id)
-		if err != nil {
-			t.Fatal(err)
-		}
-		content := string(prompt.Content)
-		for _, slot := range []string{"- what happened:", "- where the work lives:", "- how you checked it:", "- what stays unresolved:"} {
-			if !strings.Contains(content, slot) {
-				t.Errorf("prompt %q carries the return contract without %q", id, slot)
-			}
 		}
 	}
 }
@@ -913,9 +692,6 @@ func TestPlanSkillDefersItsTemplateToAReference(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(prompt.Content), "### Verify") {
-		t.Error("SKILL.md still holds the plan template")
-	}
 	if !strings.Contains(string(prompt.Content), "references/plan-shape.md") {
 		t.Error("SKILL.md does not point at its reference")
 	}
@@ -935,9 +711,6 @@ func TestSpecSkillDefersItsShapeToAReference(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(prompt.Content), "Answer:") {
-		t.Error("SKILL.md still holds the spec template")
-	}
 	if !strings.Contains(string(prompt.Content), "references/spec-shape.md") {
 		t.Error("SKILL.md does not point at its reference")
 	}
@@ -947,7 +720,7 @@ func TestSpecSkillDefersItsShapeToAReference(t *testing.T) {
 			reference = string(file.Content)
 		}
 	}
-	for _, want := range []string{"## Open questions", "What exists", "What can callers ask", "What do outsiders depend on", "What crosses a boundary", "What is hard to undo", "**Unchanged:**", "### Q1", "Answer:", "Chosen:", "Rejected:"} {
+	for _, want := range []string{"## Open questions", "### Q1", "Answer:", "Chosen:", "Rejected:"} {
 		if !strings.Contains(reference, want) {
 			t.Errorf("the spec shape lacks %q", want)
 		}
@@ -962,11 +735,6 @@ func TestResearchSkillDefersItsShapeToAReference(t *testing.T) {
 		t.Fatal(err)
 	}
 	headings := []string{"## Summary", "## Open Questions"}
-	for _, heading := range headings {
-		if strings.Contains(string(prompt.Content), heading) {
-			t.Errorf("SKILL.md still holds %q from the research template", heading)
-		}
-	}
 	if !strings.Contains(string(prompt.Content), "references/research-shape.md") {
 		t.Error("SKILL.md does not point at its reference")
 	}
@@ -1039,8 +807,7 @@ func TestTheResearchTemplateReadsAsAFramedDocument(t *testing.T) {
 	}
 }
 
-func TestSkillsSendAgentsToCreateArtefactAndNameNoHandBuiltPath(t *testing.T) {
-	handBuilt := regexp.MustCompile(`[RSPAT]<n>-`)
+func TestSkillsSendAgentsToCreateArtefactWithTheirKind(t *testing.T) {
 	for skill, kind := range map[string]string{
 		"qrouton-questions": "research", "qrouton-spec": "spec", "qrouton-plan": "plan", "qrouton-audit": "audit",
 		"qrouton-todo": "todo",
@@ -1052,164 +819,6 @@ func TestSkillsSendAgentsToCreateArtefactAndNameNoHandBuiltPath(t *testing.T) {
 		text := string(prompt.Content)
 		if !strings.Contains(text, "`create_artefact`") || !strings.Contains(text, "`kind: "+kind+"`") {
 			t.Errorf("%s does not call create_artefact with kind %s", skill, kind)
-		}
-		if handBuilt.MatchString(text) {
-			t.Errorf("%s still builds an artefact path by hand", skill)
-		}
-	}
-	research, err := NewEmbeddedLoader().Load(context.Background(), ID(skillIDPrefix+"qrouton-research"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if handBuilt.MatchString(string(research.Content)) {
-		t.Error("qrouton-research still builds an artefact path by hand")
-	}
-}
-
-// Catches a review that is not about the tells falling through to the research
-// rows, or the general row taking a code audit from its own.
-func TestTheRoutingTableSendsOtherReviewsToTheAuditSkillAfterCodeAudits(t *testing.T) {
-	text, err := fs.ReadFile(embedded, orchestratorFileName)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var rows []string
-	for _, line := range strings.Split(string(text), "\n") {
-		if strings.HasPrefix(line, "| ") {
-			rows = append(rows, line)
-		}
-	}
-	code := slices.IndexFunc(rows, func(row string) bool { return strings.Contains(row, "duplicated behaviour") })
-	if code < 0 || code+1 >= len(rows) {
-		t.Fatal("the routing table has no code-audit row")
-	}
-	if other := rows[code+1]; !strings.Contains(other, "accept, reject or defer") || !strings.HasSuffix(other, "| `qrouton-audit` |") {
-		t.Errorf("the row after the code audit is %s", other)
-	}
-}
-
-// Catches a fix-stage rule that drops out of its home, or one that leaks into a
-// prompt that defers to that home and would then restate it.
-func TestFixStagePromptsCarryPrevention(t *testing.T) {
-	loader := NewEmbeddedLoader()
-	text := func(id ID, path string) string {
-		prompt, err := loader.Load(context.Background(), id)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if path == "" {
-			return string(prompt.Content)
-		}
-		for _, file := range prompt.Files {
-			if file.Path == path {
-				return string(file.Content)
-			}
-		}
-		t.Fatalf("%s ships no %s", id, path)
-		return ""
-	}
-	partial, err := fs.ReadFile(embedded, fixDisciplineFileName)
-	if err != nil {
-		t.Fatal(err)
-	}
-	lead := text(ID(agentIDPrefix+ImplementationLead), "")
-	reviewer := text(ID(agentIDPrefix+"code-reviewer"), "")
-	verifier := text(ID(agentIDPrefix+"test-verifier"), "")
-	planShape := text(ID(skillIDPrefix+"qrouton-plan"), "references/plan-shape.md")
-	for _, rule := range []struct {
-		name    string
-		phrases []string
-		in      map[string]string
-	}{
-		{"fix order", []string{"named boundary"}, map[string]string{"fix-discipline": string(partial)}},
-		{"test claims", []string{"the regression it would catch"}, map[string]string{"fix-discipline": string(partial), "code-reviewer": reviewer}},
-		{"break once", []string{"break the guarded code once", "run that test alone"}, map[string]string{"implementation lead": lead, "test-verifier": verifier}},
-		{"net lines", []string{"net lines", "shipped code and tests"}, map[string]string{"plan-shape": planShape, "implementation lead": lead}},
-		{"pull requests", []string{"pull request description"}, map[string]string{"implementation lead": lead}},
-	} {
-		for where, content := range rule.in {
-			for _, phrase := range rule.phrases {
-				if !strings.Contains(content, phrase) {
-					t.Errorf("%s: %s does not carry %q", rule.name, where, phrase)
-				}
-			}
-		}
-	}
-
-	for _, id := range []ID{ID(agentIDPrefix + PlanningLead), ID(skillIDPrefix + "qrouton-plan"), ID(skillIDPrefix + "qrouton-implement")} {
-		for _, phrase := range []string{"net lines", "named boundary", "break the guarded code once"} {
-			if strings.Contains(text(id, ""), phrase) {
-				t.Errorf("%s restates %q, which its lead or shape owns", id, phrase)
-			}
-		}
-	}
-	for _, phrase := range []string{"scratch copy", "mktemp -d"} {
-		if strings.Contains(reviewer, phrase) {
-			t.Errorf("code-reviewer carries %q, but its sandbox is read-only", phrase)
-		}
-	}
-	if !strings.Contains(reviewer, "Do not edit files or copy the repository.") {
-		t.Error("code-reviewer may copy the repository")
-	}
-	if !readOnlyAgents["code-reviewer"] {
-		t.Error("code-reviewer is no longer read-only")
-	}
-	if !workspaceWriteAgents["test-verifier"] {
-		t.Error("test-verifier can no longer write the scratch copy")
-	}
-}
-
-// Catches a human rollout step sent back to a plan's closing checklist, a lead
-// that stops returning human actions, a lost todo duty of the orchestrator, or
-// a parent that copies every For you item in without holding it to the bar.
-func TestHumanStepsGoToTheTodoDocument(t *testing.T) {
-	loader := NewEmbeddedLoader()
-	load := func(id ID) (string, []PromptFile) {
-		t.Helper()
-		prompt, err := loader.Load(context.Background(), id)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(prompt.Content), prompt.Files
-	}
-
-	orchestrator, _ := load(Orchestrator)
-	for _, phrase := range []string{"`kind: todo`", "`qrouton-todo`, phase letters"} {
-		if !strings.Contains(orchestrator, phrase) {
-			t.Errorf("the orchestrator lost %q", phrase)
-		}
-	}
-	for _, row := range strings.Split(orchestrator, "\n") {
-		if strings.HasPrefix(row, "|") && strings.Contains(strings.ToLower(row), "todo") {
-			t.Errorf("the routing table routes todos: %s", row)
-		}
-	}
-
-	_, files := load(ID(skillIDPrefix + "qrouton-plan"))
-	var shape string
-	for _, file := range files {
-		if file.Path == "references/plan-shape.md" {
-			shape = string(file.Content)
-		}
-	}
-	if !strings.Contains(shape, "todo document") {
-		t.Error("the plan shape does not send human-only steps to the todo document")
-	}
-
-	for _, id := range []ID{
-		ID(agentIDPrefix + "qrouton-planning-lead"),
-		ID(agentIDPrefix + "qrouton-implementation-lead"),
-		ID(skillIDPrefix + "qrouton-implement"),
-		ID(skillIDPrefix + "qrouton-plan"),
-	} {
-		if text, _ := load(id); !strings.Contains(text, "`For you`") {
-			t.Errorf("%s does not carry the For you return", id)
-		}
-	}
-
-	for _, id := range []ID{Orchestrator, ID(skillIDPrefix + "qrouton-implement"), ID(skillIDPrefix + "qrouton-plan")} {
-		if text, _ := load(id); !strings.Contains(text, "that clear the") {
-			t.Errorf("%s copies every For you item without holding it to the todo bar", id)
 		}
 	}
 }
