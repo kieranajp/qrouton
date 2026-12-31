@@ -66,6 +66,7 @@ func newSettings(cfg *config.Config, events Events, validateEditor func([]string
 func (s *Settings) Load() *qroutonv1.SettingsView {
 	cfg := s.cfg.Snapshot()
 	file, err := config.ReadFile()
+	waiting := err == nil && s.waitsForRestart(cfg, file)
 	if err != nil {
 		file = cfg
 	}
@@ -81,7 +82,13 @@ func (s *Settings) Load() *qroutonv1.SettingsView {
 		Thoughts:     &qroutonv1.ThoughtsView{DefaultRoot: in.Thoughts.DefaultRoot, Roots: in.Thoughts.Roots, Derived: config.DefaultThoughtsRoot(in.Root)},
 		Pinned:       &qroutonv1.SettingsPinned{Root: config.RootOverridden(), Orgs: config.OrgsOverridden()},
 		Runners:      s.runnerLegend(), SupportsBaseline: true,
+		RestartRequired: proto.Bool(waiting),
 	}
+}
+
+// waitsForRestart is whether file holds folders that only a fresh daemon takes up.
+func (s *Settings) waitsForRestart(live, file *config.Config) bool {
+	return restartRequired(live, s.pinnedRoot, file) || thoughtsRoutingChanged(live, file)
 }
 
 func settingsInput(file *config.Config) *qroutonv1.SettingsInput {
@@ -426,7 +433,7 @@ func (s *Settings) Relaunch() error {
 			if err != nil {
 				return err
 			}
-			if restartRequired(live, s.pinnedRoot, next) || thoughtsRoutingChanged(live, next) {
+			if s.waitsForRestart(live, next) {
 				return s.applyHost()
 			}
 			return nil
@@ -455,7 +462,7 @@ func (s *Settings) Reload() (pending bool, warnings []string, err error) {
 			return err
 		}
 		warnings = live.Warnings()
-		pending = restartRequired(current, s.pinnedRoot, file) || thoughtsRoutingChanged(current, file)
+		pending = s.waitsForRestart(current, file)
 		live.Root, live.Thoughts = current.Root, current.Thoughts
 		s.cfg.Replace(live)
 		if scale := live.EffectiveUIScale(); scale != current.EffectiveUIScale() {

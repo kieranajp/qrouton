@@ -34,6 +34,8 @@ message SettingsView {
   SettingsPinned pinned = 11;
   repeated RunnerLegend runners = 12;
   bool supports_baseline = 13;
+  // Whether the saved folders wait for a restart. Absent from a daemon that can’t say.
+  optional bool restart_required = 14;
 }
 
 // LinearView is what Install would write for Linear, and where.
