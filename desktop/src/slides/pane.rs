@@ -297,10 +297,12 @@ impl Slides {
                     .any(|line| line.trim().is_empty())
             });
             above = Some(i);
-            let line = div()
-                .w_full()
-                .text_color(rgb(TEXT))
-                .mt(units(if apart { 12. } else { 2. }));
+            let gap = match (block.well && !block.top, apart) {
+                (true, _) => 0.,
+                (_, true) => 12.,
+                _ => 2.,
+            };
+            let line = div().w_full().text_color(rgb(TEXT)).mt(units(gap));
             let plain = |el, _: &Rc<_>, _: &_| (el, None);
             body = body.child(page_row(
                 &sheet,

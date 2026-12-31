@@ -423,6 +423,7 @@ pub const READER_SUBHEADING: Metrics = Metrics(15., 23.);
 pub const READER_NUMBER: Metrics = Metrics(11., PROSE.1);
 pub const PROSE: Metrics = Metrics(15., 23.);
 pub const CODE: Metrics = Metrics(12., 18.);
+pub const CODE_BLOCK: Metrics = Metrics(12., 20.);
 pub const SOURCE: Metrics = Metrics(13., 22.);
 pub const TERMINAL: Metrics = Metrics(13., 18.);
 pub const LABEL: Metrics = Metrics(11.5, 17.);

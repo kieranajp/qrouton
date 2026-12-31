@@ -461,6 +461,14 @@ fn audit() -> String {
     text
 }
 
+const CODE: &str = "# Retry rules\n\nThe worker sends each event again until it lands.\n\n\
+```go\n// Settle rounds once, at the end.\nfunc Settle(amount Money, tries int) (Money, error) {\n\tif tries > 24 {\n\t\treturn nil, errors.New(\"gave up\")\n\t}\n\n\treturn amount.RoundHalfEven(2), nil\n}\n```\n\n\
+The page asks for the same thing:\n\n\
+```ts\nexport interface Retry { id: string; tries: number }\n\nconst wait = async (retry: Retry): Promise<void> => {\n  await sleep(2 ** retry.tries * 1000); // doubles each time, and never waits longer than the merchant asked for\n};\n```\n\n\
+Then try it:\n\n\
+```sh\n# Send one event twice\nfor n in 1 2; do\n  curl -s \"$HOST/events\" --data @event.json | jq '.id'\ndone\n```\n\n\
+```wat-is-this\nif this is (code) { return \"plain\" } // 42\n```\n";
+
 const TODO_PATH: &str = "thoughts/shared/todos/T1-2026-12-24-webhook-retries.md";
 const AUDIT_PATH: &str = "thoughts/shared/audits/A1-2026-12-24-webhook-retries.md";
 const SPEC_PATH: &str = "thoughts/shared/specs/S4-2026-12-18-one-workbench-several-clients.md";
@@ -489,6 +497,54 @@ fn spec_question() {
     window(
         "spec-question",
         || reading("SPEC", "S4", SPEC_PATH, SPEC),
+        |this, window, cx| review(this, Op::At(1), window, cx),
+    );
+}
+
+/// Code in a page, in a spec's decision and in an open research section.
+#[test]
+#[ignore]
+fn code_blocks() {
+    let sizes = [(1440., 1100., 100), (640., 1100., 100), (640., 1100., 150)];
+    let page = || reading("", "", "docs/retries.md", CODE);
+    draw("code", &sizes, None, page, |_, _, _| ());
+    let pointed = || {
+        let mut view = page();
+        let doc = Arc::make_mut(view.documents.get_mut("page").unwrap());
+        (doc.line, doc.to) = (7, 8);
+        view
+    };
+    draw("code-pointed", &sizes[..1], None, pointed, |_, _, _| ());
+    for (name, text) in [("code-found", "return"), ("code-fence-found", "wat")] {
+        draw(name, &sizes[..1], None, page, |this, window, cx| {
+            this.run(Intent::Find("page".into()), window, cx);
+            this.paste_text(&this.address(), text, cx);
+        });
+    }
+    draw("code-selected", &sizes[..1], None, page, |this, _, cx| {
+        this.reader
+            .update(cx, |pane, cx| pane.change(cx, |ws| ws.select_all("page")));
+    });
+    let block = CODE.split("\n\n").skip(2).take(2).collect::<Vec<_>>();
+    let spec = SPEC.replace(
+        "Watching costs",
+        &format!("{}\n\nWatching costs", block.join("\n\n")),
+    );
+    draw(
+        "code-spec",
+        &sizes[..2],
+        None,
+        || reading("SPEC", "S4", SPEC_PATH, &spec),
+        |this, window, cx| review(this, Op::At(2), window, cx),
+    );
+    let research = RESEARCH
+        .replace("same key.", &format!("same key.\n\n{}", block.join("\n\n")))
+        .replace("In `webhooks/send.go`.", &block.join("\n\n"));
+    draw(
+        "code-research",
+        &sizes[..2],
+        None,
+        || reading("RESEARCH", "R1", "retries.md", &research),
         |this, window, cx| review(this, Op::At(1), window, cx),
     );
 }

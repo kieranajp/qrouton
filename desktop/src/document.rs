@@ -1,5 +1,5 @@
 mod diff;
-use crate::markdown::{Block, Marks, Page, Sheet, page_row};
+use crate::markdown::{Block, Marks, Page, Sheet, WELL_ABOVE, page_row};
 pub(crate) use diff::Patch;
 mod controls;
 pub use controls::{answer_option, finding_row, task_row};
@@ -372,6 +372,10 @@ impl Reader {
             item_ix: line.min(self.source.lines.len() - 1),
             offset_in_item: px(0.),
         });
+    }
+    /// Whether a code block's delimiter has a match or the agent's mark on it.
+    fn shows_fence(&self, line: usize) -> bool {
+        self.pointed(line) || !overlapping(&self.matches, &self.source.lines[line].span).is_empty()
     }
     pub fn page(&mut self, dir: f32) {
         self.scroll
@@ -812,6 +816,7 @@ pub(crate) fn short_path(path: &str) -> String {
     }
 }
 
+const SECTION_AFTER: f32 = 18.;
 const PATCH_GROW: f32 = 1.3;
 
 impl DocumentPane {
@@ -1014,6 +1019,13 @@ impl DocumentPane {
                     .child(div().w_full().px(units(margin)).child(lost))
                     .into_any_element();
             }
+            if this.ends_open_section(&id, i) {
+                item = column()
+                    .w_full()
+                    .pb(units(SECTION_AFTER))
+                    .child(item)
+                    .into_any_element();
+            }
             if markdown && (i == 0 || i == last) {
                 column()
                     .w_full()
@@ -1036,6 +1048,21 @@ impl DocumentPane {
                     .children(observer)
                     .children(footer),
             )
+    }
+
+    fn ends_open_section(&self, id: &str, i: usize) -> bool {
+        let reader = &self.workspace.readers[id];
+        self.selected(id)
+            && reader.structured() == Some(crate::artifacts::Kind::Research)
+            && reader
+                .source
+                .artifact
+                .sections
+                .iter()
+                .enumerate()
+                .any(|(n, s)| {
+                    !s.summary() && s.lines.end == i + 1 && reader.review.expanded.contains(&n)
+                })
     }
 
     fn source_row(
@@ -1104,6 +1131,8 @@ impl DocumentPane {
 
         let mut literal;
         let parsed = source.blocks.get(i);
+        let opens =
+            parsed.is_some_and(|b| b.fence) && source.blocks.get(i + 1).is_some_and(|b| b.top);
         let block = if let Some(block) = parsed
             && (!marked || !block.empty())
             && hits.iter().all(|hit| block.shows(hit, &doc.text))
@@ -1114,10 +1143,23 @@ impl DocumentPane {
             block
         } else {
             literal = Block::literal(text, span.end - text.len());
-            literal.level = parsed.map_or(0, |b| b.level);
-
+            if let Some(parsed) = parsed {
+                literal.level = parsed.level;
+                literal.well = parsed.well || parsed.fence;
+                literal.top = parsed.top || opens;
+                literal.bottom = parsed.bottom || parsed.fence && !opens;
+            }
             &literal
         };
+        let shown = |i: usize| {
+            parsed.is_some_and(|b| b.well)
+                && source.blocks.get(i).is_some_and(|b| b.fence)
+                && reader.shows_fence(i)
+        };
+        let joined = (
+            block.top && i > 0 && shown(i - 1),
+            block.bottom && shown(i + 1),
+        );
         row = if markdown {
             PROSE
                 .apply(row)
@@ -1185,7 +1227,13 @@ impl DocumentPane {
             }
         } else {
             let width = if compact { 24. } else { 30. };
-            let number = if markdown { READER_NUMBER } else { SIDEBAR };
+            let number = if block.well {
+                Metrics(READER_NUMBER.0, CODE_BLOCK.1)
+            } else if markdown {
+                READER_NUMBER
+            } else {
+                SIDEBAR
+            };
             row = row.pr(units(margin)).child(
                 number
                     .apply(mono(div()))
@@ -1202,6 +1250,9 @@ impl DocumentPane {
                             .h_full()
                     })
                     .when(block.level == 1, |d| d.pt(units(6.)))
+                    .when(block.well && block.top && !joined.0, |d| {
+                        d.pt(units(WELL_ABOVE))
+                    })
                     .child(n.to_string()),
             );
         }
@@ -1258,10 +1309,24 @@ impl DocumentPane {
                 pointed: marked,
                 plan: structured == Some(crate::artifacts::Kind::Plan),
                 tight: false,
+                joined,
             },
             cx,
         );
+        // A list measures a row without its margins.
+        let content = if marked {
+            column().w_full().child(content).into_any_element()
+        } else {
+            content
+        };
         let Some(parsed) = parsed else { return content };
+        let above = if joined.0 {
+            0.
+        } else if opens {
+            source.blocks[i + 1].gap
+        } else {
+            parsed.gap
+        };
         if selected
             && reader.structured() == Some(crate::artifacts::Kind::Research)
             && let Some(n) = source
@@ -1339,8 +1404,12 @@ impl DocumentPane {
                         column()
                             .w_full()
                             .bg(rgb(SHELL))
-                            .pt(units(if first { 14. } else { parsed.gap }))
-                            .pb(units(if last { 16. } else { 3. }))
+                            .pt(units(if first { 14. } else { above }))
+                            .pb(units(match (last, parsed.well && !parsed.bottom) {
+                                (true, _) => 16.,
+                                (_, true) => 0.,
+                                _ => 3.,
+                            }))
                             .child(content),
                     )
                     .into_any_element();
@@ -1363,7 +1432,7 @@ impl DocumentPane {
         ) {
             if parsed.level >= 3 {
                 SUBSECTION_BEFORE
-            } else if parsed.gap > 0.
+            } else if above > 0.
                 && source.blocks[..i]
                     .iter()
                     .rev()
@@ -1372,10 +1441,10 @@ impl DocumentPane {
             {
                 SUBSECTION_AFTER
             } else {
-                parsed.gap
+                above
             }
         } else {
-            parsed.gap
+            above
         };
         if gap == 0. {
             return content;

@@ -7,7 +7,7 @@ use gpui::{FontStyle, FontWeight, HighlightStyle};
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 use std::ops::Range;
 
-pub(crate) use render::{Marks, Page, Sheet, page_row};
+pub(crate) use render::{Marks, Page, Sheet, WELL_ABOVE, page_row};
 
 #[derive(Default)]
 pub(crate) struct Block {
@@ -19,7 +19,14 @@ pub(crate) struct Block {
     quote: bool,
     table_head: bool,
     table: Option<Rc<layout::Table>>,
+    /// Whether the row is code, and whether it is the first or last row of its block.
     pub well: bool,
+    pub top: bool,
+    pub bottom: bool,
+    /// Whether the row is a code block's delimiter, which draws nothing.
+    pub fence: bool,
+    /// Whether the block opened on the row before this one.
+    fenced: bool,
     pub copy: Option<String>,
     pub cells: Vec<Rc<Cell>>,
 }
@@ -182,6 +189,13 @@ impl Block {
     }
 }
 
+/// A code block that is still being read.
+struct Code {
+    opened: usize,
+    rows: Option<Range<usize>>,
+    text: String,
+}
+
 #[derive(Default)]
 struct Inline<'a> {
     strong: usize,
@@ -232,7 +246,7 @@ pub(crate) fn parse(text: &str, brief: bool) -> Vec<Block> {
     let mut inline = Inline::default();
     let mut lists = Vec::new();
     let mut quote = 0usize;
-    let mut well = None;
+    let mut code: Option<Code> = None;
     let mut join = None;
     let mut table = None;
     let mut body_start = 0;
@@ -282,22 +296,30 @@ pub(crate) fn parse(text: &str, brief: bool) -> Vec<Block> {
             Event::Start(Tag::Emphasis) => inline.italic += 1,
             Event::End(TagEnd::Emphasis) => inline.italic -= 1,
             Event::Start(Tag::CodeBlock(kind)) => {
-                well = Some(i);
-                rows[i].well = true;
-                rows[i].copy = Some(String::new());
-                if let CodeBlockKind::Fenced(info) = kind {
-                    let lang = info.split_whitespace().next().unwrap_or_default();
-                    if let Some(at) = text[span.clone()]
-                        .lines()
-                        .next()
-                        .and_then(|line| line.find(lang))
-                    {
-                        let from = span.start + at;
-                        rows[i].cell().push(lang, from..from + lang.len());
-                    }
+                join = None;
+                rows[first].fence = matches!(kind, CodeBlockKind::Fenced(_));
+                code = Some(Code {
+                    opened: first,
+                    rows: None,
+                    text: String::new(),
+                });
+            }
+            Event::End(TagEnd::CodeBlock) => {
+                let Some(code) = code.take() else { continue };
+                let closed = line(span.end.saturating_sub(1));
+                let range = code.rows.unwrap_or(code.opened..code.opened + 1);
+                if rows[code.opened].fence && closed >= range.end {
+                    rows[closed].fence = true;
+                }
+                rows[range.start].fenced = range.start > code.opened;
+                rows[range.start].copy = Some(code.text);
+                rows[range.start].top = true;
+                rows[range.end - 1].bottom = true;
+                for row in &mut rows[range] {
+                    row.well = true;
+                    row.fence = false;
                 }
             }
-            Event::End(TagEnd::CodeBlock) => well = None,
             Event::SoftBreak | Event::HardBreak if brief => {
                 rows[i].cell().push(
                     if matches!(event, Event::SoftBreak) {
@@ -351,17 +373,17 @@ pub(crate) fn parse(text: &str, brief: bool) -> Vec<Block> {
                 }
             }
             Event::Text(s) | Event::InlineHtml(s) | Event::Html(s) => {
-                if let Some(start) = well {
-                    let copy = rows[start].copy.as_mut().unwrap();
+                if let Some(code) = &mut code {
                     if s.starts_with('\n') && text[..span.start].ends_with('\r') {
-                        copy.push('\r');
+                        code.text.push('\r');
                     }
-                    copy.push_str(&s);
+                    code.text.push_str(&s);
+                    let start = code.rows.as_ref().map_or(first, |rows| rows.start);
+                    code.rows = Some(start..line(span.end.saturating_sub(1)) + 1);
                 }
                 let mut from = span.start;
                 for part in s.split_inclusive('\n') {
                     let row = &mut rows[join.unwrap_or_else(|| line(from))];
-                    row.well = well.is_some();
                     row.quote = quote > 0;
                     row.depth = lists.len();
                     let value = part.trim_end_matches(['\r', '\n']);
@@ -466,8 +488,38 @@ fn tables_tasks_quotes_and_code_use_the_same_source_lines_in_both_pages() {
         assert!(blocks[4].table_head);
         assert!(blocks[5].empty());
         assert_eq!(blocks[6].cells[1].text, "a|b");
-        assert_eq!(blocks[8].copy.as_deref(), Some("α\r\n\r\nβ\r\n"));
+        assert_eq!(blocks[9].copy.as_deref(), Some("α\r\n\r\nβ\r\n"));
         assert_eq!(blocks[11].cells[0].text, "β");
         assert!(blocks[12].empty());
+    }
+}
+
+// A block that loses its first row, its end or its Copy key would not look whole.
+#[test]
+fn a_code_block_starts_on_its_code_and_an_empty_one_keeps_a_row() {
+    let shape = |source: &str| -> String {
+        let row = |b: &Block| match (b.fence, b.well, b.top, b.bottom) {
+            (true, false, ..) => '-',
+            (false, true, true, true) => '=',
+            (false, true, true, false) => '^',
+            (false, true, false, true) => '_',
+            (false, true, ..) => '|',
+            _ => ' ',
+        };
+        let blocks = parse(source, false);
+        for block in &blocks {
+            assert_eq!(block.copy.is_some(), block.top, "{source}");
+        }
+        blocks.iter().map(row).collect()
+    };
+    for (source, rows) in [
+        ("```go\na\n\nb\n```\nc", "-^|_- "),
+        ("```\n```", "=-"),
+        ("```\nopen", "-="),
+        ("a\n\n    b\n    c", "  ^_"),
+        ("- one\n  two\n  ```sh\n  a\n  ```", "  -=-"),
+        ("> ```\n> a\n>\n> b\n> ```", "-^|_-"),
+    ] {
+        assert_eq!(shape(source), rows, "{source}");
     }
 }

@@ -6641,3 +6641,74 @@ fn a_start_with_no_display_says_so_to_its_launcher() {
     assert_eq!(status.code(), Some(1));
     assert!(said.starts_with("cannot draw: "), "{said}");
 }
+
+fn show_markdown(sender: &Views, cx: &mut VisualTestContext, text: &str, lines: (i32, i32)) {
+    sender.send_modify(|view| {
+        let doc = Arc::make_mut(view.documents.get_mut("plan").unwrap());
+        doc.text = text.into();
+        (doc.line, doc.to) = lines;
+    });
+    cx.run_until_parked();
+}
+
+// A gap between rows cuts the block into strips, and an overlap hides a line the agent pointed at.
+#[gpui::test]
+fn code_rows_touch_and_the_lines_an_agent_points_at_stay_whole(cx: &mut TestAppContext) {
+    let (_root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    let text = "```go\na\n\nb\nc\n```\nafter";
+    for lines in [(0, 0), (4, 5)] {
+        show_markdown(&sender, cx, text, lines);
+        tree(cx);
+        assert!(cx.debug_bounds("document-plan-0").is_none());
+        let rows = [
+            "document-plan-1",
+            "document-plan-2",
+            "document-plan-3",
+            "document-plan-4",
+        ]
+        .map(|id| cx.debug_bounds(id).unwrap());
+        for pair in rows.windows(2) {
+            let apart = pair[1].top() - pair[0].bottom();
+            assert!(apart >= gpui::px(0.), "{lines:?} {apart}");
+            assert!(lines.0 > 0 || apart == gpui::px(0.), "{apart}");
+        }
+    }
+}
+
+// Find would count a match that nobody can see.
+#[gpui::test]
+fn find_still_reveals_a_match_on_the_fence_line(cx: &mut TestAppContext) {
+    let (_root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    show_markdown(&sender, cx, "one\n\n```typescript\nlet a;\n```", (0, 0));
+    tree(cx);
+    assert!(cx.debug_bounds("document-plan-2").is_none());
+    cx.simulate_keystrokes(FIND);
+    cx.simulate_input("typescript");
+    accessible(&tree(cx), "Paragraph", "```typescript");
+    let fence = cx.debug_bounds("document-plan-2").unwrap();
+    let code = cx.debug_bounds("document-plan-3").unwrap();
+    assert_eq!(fence.bottom(), code.top());
+}
+
+// Without the space, the next rule touches the last line of the section.
+#[gpui::test]
+fn an_open_research_section_leaves_room_before_the_next(cx: &mut TestAppContext) {
+    let (_root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    let text = "# Research\n## Input\nFirst\n## Output\nSecond";
+    show_structured(&sender, cx, "RESEARCH", text);
+    let apart = |cx: &mut VisualTestContext, above| {
+        let above = cx.debug_bounds(above).unwrap();
+        cx.debug_bounds("section-1").unwrap().top() - above.bottom()
+    };
+    let closed = apart(cx, "section-0");
+    click(cx, "section-0");
+    tree(cx);
+    let open = apart(cx, "document-plan-2");
+    assert!(
+        (open - closed - gpui::px(18.)).abs() < gpui::px(1.),
+        "{closed} {open}"
+    );
+}

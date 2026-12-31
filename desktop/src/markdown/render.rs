@@ -69,6 +69,8 @@ pub(crate) struct Marks<'a> {
     pub pointed: bool,
     pub plan: bool,
     pub tight: bool,
+    /// Whether the code block's delimiter shows above this row, and below it.
+    pub joined: (bool, bool),
 }
 
 impl Cell {
@@ -106,6 +108,11 @@ impl Cell {
         gpui::combine_highlights(styles, hits).collect()
     }
 }
+
+pub(crate) const WELL_ABOVE: f32 = 12.;
+const WELL_BELOW: f32 = 13.;
+const COPY_RIGHT: f32 = 8.;
+const COPY_WIDTH: f32 = 62.;
 
 struct Column {
     cell: Rc<Cell>,
@@ -240,11 +247,28 @@ pub(crate) fn page_row(
             .text_color(rgb(ON_KEY));
     }
     if block.well {
-        body = CODE
+        let top = block.top && !marks.joined.0;
+        let bottom = block.bottom && !marks.joined.1;
+        let (above, below) = (
+            if top { WELL_ABOVE } else { 0. },
+            if bottom { WELL_BELOW } else { 0. },
+        );
+        let shade = gpui::BoxShadow::new(px(0.), px(2.), rgb(WELL_SHADE).into()).inset();
+        body = CODE_BLOCK
             .apply(mono(body))
             .bg(rgb(WELL))
-            .px(units(12.))
-            .min_h(units(CODE.1));
+            .text_color(rgb(if marks.pointed { BRIGHT } else { TEXT }))
+            .pt(units(above))
+            .pb(units(below))
+            .pl(units(14.))
+            .pr(units(if brief || sheet.interactive {
+                COPY_RIGHT + COPY_WIDTH + 8.
+            } else {
+                14.
+            }))
+            .min_h(units(above + CODE_BLOCK.1 + below))
+            .when(top, |d| d.rounded_t(units(2.)).shadow(vec![shade]))
+            .when(bottom, |d| d.rounded_b(units(2.)));
     }
     if block.table_head {
         body = layout::HEADER
@@ -449,32 +473,25 @@ pub(crate) fn page_row(
         });
     }
     body = body.children(reveal);
-    if block.copy.is_some() {
+    if block.copy.is_some() && sheet.interactive {
         let copied = matches!(sheet.copied, Some(Copied::Code(p,n)) if p == &page && *n == i);
-        body = body
-            .py(units(GAP))
-            .child(
-                div()
-                    .id(format!("code-{page:?}"))
-                    .child(if sheet.interactive {
-                        sheet
-                            .controls
-                            .bind(
-                                Control::feedback(
-                                    format!("copy-code-{i}"),
-                                    "Copy",
-                                    "Copied",
-                                    copied,
-                                )
-                                .size(ui::KeySize::Small),
-                                Intent::CopyCode(page, i),
-                                sheet.connected,
-                            )
-                            .into_any_element()
-                    } else {
-                        div().h(units(KEY_SMALL)).w(units(60.)).into_any_element()
-                    }),
-            );
+        // A document names the key by the line that opens the block. A brief has dropped that line.
+        let opened = i - usize::from(block.fenced && !brief);
+        let key = Control::feedback(format!("copy-code-{opened}"), "Copy", "Copied", copied)
+            .size(ui::KeySize::Small);
+        body = body.child(
+            div()
+                .id(format!("code-{page:?}"))
+                .absolute()
+                // The next row paints over anything lower.
+                .top(units(if marks.joined.0 { -6. } else { 6. }))
+                .right(units(COPY_RIGHT))
+                .child(
+                    sheet
+                        .controls
+                        .bind(key, Intent::CopyCode(page, i), sheet.connected),
+                ),
+        );
     }
     line.child(body).into_any_element()
 }

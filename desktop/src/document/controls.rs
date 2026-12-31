@@ -5,7 +5,7 @@ use crate::{
     pane::FieldInput,
 };
 impl Reader {
-    fn pointed(&self, line: usize) -> bool {
+    pub(super) fn pointed(&self, line: usize) -> bool {
         let doc = &self.source.doc;
         doc.line > 0 && (doc.line..=doc.to.max(doc.line)).contains(&(line as i32 + 1))
     }
