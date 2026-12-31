@@ -27,12 +27,26 @@ pub(crate) enum Operation {
 pub(crate) struct Request {
     pub slug: String,
     pub operation: Operation,
-    pub check: Option<Result<Vec<String>, String>>,
+    pub check: Option<Check>,
+}
+
+/// The repositories with uncommitted changes, or why nobody knows.
+type Check = Result<Vec<String>, String>;
+
+/// Allows a deletion only where the dialog warned about everything that is there now.
+fn may_delete(shown: Option<&Check>, now: &Check) -> Result<(), String> {
+    match (shown, now) {
+        (Some(Err(_)), Ok(found)) if !found.is_empty() => Err(strings::changes_found(found)),
+        (Some(Err(_)), _) => Ok(()),
+        (Some(Ok(shown)), Ok(found)) if shown == found => Ok(()),
+        (_, Err(message)) => Err(message.clone()),
+        _ => Err(strings::SESSION_CHANGED.into()),
+    }
 }
 
 impl Request {
     pub fn ready(&self) -> bool {
-        self.operation != Operation::Clean || matches!(self.check, Some(Ok(_)))
+        self.operation != Operation::Clean || self.check.is_some()
     }
     pub fn prompt(&self, name: &str) -> ui::Prompt {
         let (action, detail) = match self.operation {
@@ -145,11 +159,11 @@ impl Rpc {
                     .await?;
             }
             Operation::Clean => {
-                let current = self.dirty(slug.clone()).await?;
-                if !self.active() || req.check != Some(Ok(current)) {
-                    return Err(tonic::Status::aborted(
-                        "The session changed. Check again before cleaning up.",
-                    ));
+                let now = self.dirty(slug.clone()).await;
+                let now = now.map_err(|e| e.message().to_string());
+                may_delete(req.check.as_ref(), &now).map_err(tonic::Status::aborted)?;
+                if !self.active() {
+                    return Err(tonic::Status::aborted(strings::SESSION_CHANGED));
                 }
                 client
                     .cleanup(id.request(v1::SessionServiceCleanupRequest { slug }))
@@ -488,7 +502,7 @@ mod tests {
                         operation: Operation::Clean,
                         check,
                     };
-                    assert_eq!(req.ready(), i >= 2);
+                    assert_eq!(req.ready(), i >= 1);
                     let prompt = req.prompt("second");
                     assert_eq!(prompt.safe, "Keep it");
                     assert_eq!(prompt.action == "Clean up and lose them", i == 3);
@@ -523,6 +537,144 @@ mod tests {
             cx.run_until_parked();
             assert!(root.read_with(cx, |w, _| w.confirm.is_none()), "case {i}");
         }
+    }
+
+    // Catches listed work deleted after a failed second check, and newly found work deleted
+    // without a word.
+    #[test]
+    fn clean_up_deletes_only_what_the_dialog_warned_about() {
+        let found = |names: &[&str]| Ok(names.iter().map(|n| (*n).to_owned()).collect());
+        let failed = || Err("offline".to_owned());
+        let one =
+            "harbour/api has uncommitted changes, so nothing was deleted. Choose Clean up again.";
+        let many = "3 repositories have uncommitted changes, so nothing was deleted. Choose Clean up again.";
+        for (shown, now, refusal) in [
+            (Some(failed()), failed(), None),
+            (Some(failed()), found(&[]), None),
+            (Some(failed()), found(&["harbour/api"]), Some(one)),
+            (Some(failed()), found(&["a", "b", "c"]), Some(many)),
+            (Some(found(&[])), found(&[]), None),
+            (Some(found(&["a"])), found(&["a"]), None),
+            (
+                Some(found(&[])),
+                found(&["a"]),
+                Some(strings::SESSION_CHANGED),
+            ),
+            (
+                Some(found(&["a"])),
+                found(&["a", "b"]),
+                Some(strings::SESSION_CHANGED),
+            ),
+            (
+                Some(found(&["a"])),
+                found(&[]),
+                Some(strings::SESSION_CHANGED),
+            ),
+            (Some(found(&[])), failed(), Some("offline")),
+            (Some(found(&["a"])), failed(), Some("offline")),
+            (None, found(&[]), Some(strings::SESSION_CHANGED)),
+            (None, failed(), Some("offline")),
+        ] {
+            assert_eq!(
+                may_delete(shown.as_ref(), &now).err().as_deref(),
+                refusal,
+                "{shown:?} then {now:?}"
+            );
+        }
+    }
+
+    // Catches a delete sent on a connection that has since been replaced.
+    #[test]
+    fn clean_up_deletes_nothing_once_its_connection_is_replaced() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        for replaced in [true, false] {
+            let rpc = if replaced {
+                let _guard = runtime.enter();
+                Rpc::idle(Default::default())
+            } else {
+                Rpc::unreachable(&runtime)
+            };
+            let request = Request {
+                slug: "first".into(),
+                operation: Operation::Clean,
+                check: Some(Err("offline".into())),
+            };
+            let refused = runtime.block_on(rpc.execute(request)).unwrap_err();
+            assert_eq!(refused.message() == strings::SESSION_CHANGED, replaced);
+        }
+    }
+
+    // Catches a disabled key, the wrong words, and an Enter that deletes.
+    #[gpui::test]
+    fn a_failed_check_warns_and_leaves_enter_on_keep_it(cx: &mut TestAppContext) {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let (commands, _, _task) = session::channels(PathBuf::new().into(), Mode::Fixture);
+        let mut view = View {
+            status: State::Connected,
+            rpc: Some(Rpc::unreachable(&runtime)),
+            ..Default::default()
+        };
+        view.chrome.sessions.push(v1::SessionRow {
+            slug: "second".into(),
+            name: "second".into(),
+            ..Default::default()
+        });
+        let (_sender, updates) = tokio::sync::watch::channel(Arc::new(view));
+        let (root, cx) =
+            cx.add_window_view(|window, cx| Workbench::new(commands, updates, window, cx));
+        cx.simulate_accessibility_activation();
+        for enter in [true, false] {
+            root.update_in(cx, |w, window, cx| {
+                let request = Request {
+                    slug: "second".into(),
+                    operation: Operation::Clean,
+                    check: None,
+                };
+                w.confirm_session(request, window, cx);
+            });
+            let look = |cx: &mut gpui::VisualTestContext| {
+                cx.run_until_parked();
+                cx.update(|window, cx| {
+                    window.draw(cx).clear(cx);
+                    let dialog = root.read(cx).confirm.as_ref().unwrap();
+                    assert!(dialog.keep.is_focused(window));
+                    window.debug_a11y_tree_json().unwrap()
+                })
+            };
+            assert!(!look(cx).contains(strings::CHANGES_UNKNOWN));
+            let clean = cx.debug_bounds("apply-session").unwrap().center();
+            cx.simulate_click(clean, Default::default());
+            assert!(root.read_with(cx, |w, _| w.confirm.is_some() && w.asked.is_empty()));
+            root.update(cx, |w, cx| {
+                let Decision::Session(request) = &mut w.confirm.as_mut().unwrap().action else {
+                    panic!("another dialog is open");
+                };
+                request.check = Some(Err("index file corrupt".into()));
+                assert_eq!(request.prompt("second").action, "Clean up");
+                cx.notify();
+            });
+            let shown = look(cx);
+            assert!(shown.contains(
+                "Couldn’t check for uncommitted files. Any that are there will be lost."
+            ));
+            assert!(!shown.contains("index file corrupt"));
+            if enter {
+                cx.simulate_keystrokes("enter");
+                cx.simulate_event(gpui::KeyUpEvent {
+                    keystroke: gpui::Keystroke::parse("enter").unwrap(),
+                });
+            } else {
+                let clean = cx.debug_bounds("apply-session").unwrap().center();
+                cx.simulate_click(clean, Default::default());
+            }
+            root.read_with(cx, |w, _| {
+                assert!(w.confirm.is_none());
+                assert_eq!(w.asked.is_empty(), enter);
+            });
+        }
+        root.read_with(cx, |w, _| {
+            assert!(w.asked == [("second".to_owned(), Operation::Clean)]);
+        });
     }
 
     // Catches Show files left in a menu, or refused only where it is drawn.

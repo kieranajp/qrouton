@@ -23,6 +23,9 @@ uncommitted changes. It deletes worktrees and session files, keeping documents a
 Use a matching daemon and desktop for session creation. Older daemons can
 broadcast a ticket to several windows or refuse setup without GitHub.
 Cleanup shows repository names only and rechecks them before deletion.
+If the check fails, the dialog warns that uncommitted files will be lost
+and you can still clean up. If the recheck then finds changes, nothing is
+deleted. Choose **Clean up** again to see which repositories have them.
 It cannot detect a change to the files within an already dirty repository.
 
 **Switch to guided** needs a matching, identified build and a fresh summary

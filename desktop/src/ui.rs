@@ -1733,9 +1733,14 @@ pub fn cleanup_status(check: Option<&Result<Vec<String>, String>>) -> Div {
     let area = column().mt(units(16.)).text_color(rgb(DIM));
     match check {
         None => area.child(strings::CHECKING_CHANGES),
-        Some(Err(message)) => area
-            .text_color(rgb(GOLD))
-            .child(format!("Couldn’t check for changes. {message}")),
+        Some(Err(_)) => area.child(
+            div()
+                .id("changes-unknown")
+                .role(Role::Alert)
+                .aria_label(strings::CHANGES_UNKNOWN)
+                .text_color(rgb(GOLD))
+                .child(strings::CHANGES_UNKNOWN),
+        ),
         Some(Ok(list)) if list.is_empty() => area.child(strings::NO_CHANGES),
         Some(Ok(list)) => area
             .child(

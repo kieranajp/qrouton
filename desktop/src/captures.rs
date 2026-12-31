@@ -1412,13 +1412,13 @@ fn clean_up() {
         view
     };
     let many = || (1..=12).map(|n| format!("ledger-service-{n}")).collect();
-    let ask = |repos: Vec<String>| {
+    let ask = |check: Result<Vec<String>, String>| {
         move |this: &mut Workbench, _: &mut Window, cx: &mut Context<Workbench>| {
             this.confirm_action(
                 Decision::Session(Request {
                     slug: "webhook-retries".into(),
                     operation: Operation::Clean,
-                    check: Some(Ok(repos.clone())),
+                    check: Some(check.clone()),
                 }),
                 cx,
             )
@@ -1427,9 +1427,10 @@ fn clean_up() {
     window(
         "clean-up",
         view,
-        ask(vec!["webhooks".into(), "provider-sdk".into()]),
+        ask(Ok(vec!["webhooks".into(), "provider-sdk".into()])),
     );
-    window("clean-up-many", view, ask(many()));
+    window("clean-up-many", view, ask(Ok(many())));
+    window("clean-up-failed", view, ask(Err("offline".into())));
     let wheel = Pointer {
         x: 720.,
         y: 460.,
@@ -1443,7 +1444,7 @@ fn clean_up() {
         &SIZES[1..2],
         Some(wheel),
         view,
-        ask(many()),
+        ask(Ok(many())),
     );
 }
 
