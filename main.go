@@ -478,9 +478,9 @@ func (p workbenchPorts) CopyFile(path string) []string { return launch.CopyFileA
 
 func (p workbenchPorts) Chime() []string { return launch.ChimeArgv() }
 
-// Document reaches the same decision the agent's file tool does.
-func (p workbenchPorts) Document(sessionRoot, name string) (workbench.WindowOptions, error) {
-	return launch.DocumentWindow(sessionRoot, name, editorFor(p.cfg.Snapshot()), workbench.LineSpan{})
+// Document opens what the agent's file tool does, and files named from a repository's root.
+func (p workbenchPorts) Document(sessionRoot, name string, line int) (workbench.WindowOptions, error) {
+	return launch.LocationWindow(sessionRoot, name, editorFor(p.cfg.Snapshot()), line)
 }
 
 // Runners lists each runner's default account, then its named profiles in

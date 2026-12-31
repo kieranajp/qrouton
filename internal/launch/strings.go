@@ -276,6 +276,10 @@ const (
 	assetPathRequiredError  = "asset path is required"
 	unsupportedAssetError   = "unsupported asset format"
 	assetEntryErrorFormat   = "asset %d %q: %w"
+	locationMissingError    = "Couldn’t find"
+	locationAmbiguousError  = "More than one repository has"
+	locationErrorFormat     = "%w %s"
+	locationSourceFormat    = "%s:%d"
 )
 
 var (

@@ -20,7 +20,7 @@ func (*documentLauncher) SignInCommand(string, config.RunnerProfile) ([]string, 
 	return []string{"/bin/cat"}, nil
 }
 
-func (*documentLauncher) Document(_, name string) (workbench.WindowOptions, error) {
+func (*documentLauncher) Document(_, name string, _ int) (workbench.WindowOptions, error) {
 	return workbench.WindowOptions{Kind: workbench.KindDocument, Source: name, Label: name,
 		Format: workbench.FormatMarkdown, Content: "one\ntwo\nthree"}, nil
 }

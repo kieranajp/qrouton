@@ -19,7 +19,7 @@ type Windows struct {
 	terminals   *terminals
 	diagrams    *diagramWorker
 	newShell    func(owner *SessionState) (string, error)
-	newDocument func(owner *SessionState, name string) (workbench.WindowOptions, error)
+	newDocument func(owner *SessionState, name string, line int) (workbench.WindowOptions, error)
 	stopFollow  context.CancelFunc
 }
 
@@ -80,20 +80,27 @@ func (w *Windows) showDocument(slug, name string, line int, show func(string, *D
 	w.sourceMu.Lock()
 	defer w.sourceMu.Unlock()
 	id, exists := w.showing(owner, name)
+	if exists && line > 0 && !w.rendered(id) {
+		// An editor cannot be moved to a line, so the line gets a tab of its own.
+		exists = false
+	}
 	if !exists {
 		if w.newDocument == nil {
 			return "", ErrNoEditorCommand
 		}
-		opts, err := w.newDocument(owner, name)
+		opts, err := w.newDocument(owner, name, line)
 		if err != nil {
 			return "", err
 		}
-		if show == nil {
-			opts.Span = workbench.LineSpan{Line: line}
-		}
-		id, err = w.openStructural(owner, opts)
-		if err != nil {
-			return "", err
+		// The name may be short for the file that an open tab already shows.
+		if id, exists = w.showing(owner, opts.Source); !exists {
+			opts.Span = workbench.LineSpan{}
+			if show == nil {
+				opts.Span.Line = line
+			}
+			if id, err = w.openStructural(owner, opts); err != nil {
+				return "", err
+			}
 		}
 	}
 	if show != nil {
@@ -119,6 +126,15 @@ func (w *Windows) showDocument(slug, name string, line int, show func(string, *D
 		}
 	}
 	return id, w.selectWindow(owner, id)
+}
+
+func (w *Windows) rendered(id string) bool {
+	var rendered bool
+	_ = w.with(id, func(window *agentWindow) error {
+		_, rendered = window.document()
+		return nil
+	})
+	return rendered
 }
 
 // focusLine points a rendered document at a line and pushes it, so its page

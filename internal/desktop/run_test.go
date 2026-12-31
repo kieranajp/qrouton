@@ -245,7 +245,7 @@ func (b *stubBoot) CopyFile(path string) []string {
 	return b.copyDoc(path)
 }
 
-func (b *stubBoot) Document(string, string) (workbench.WindowOptions, error) {
+func (b *stubBoot) Document(string, string, int) (workbench.WindowOptions, error) {
 	return workbench.WindowOptions{}, core.ErrNoEditorCommand
 }
 

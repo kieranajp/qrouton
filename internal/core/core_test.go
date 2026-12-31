@@ -114,7 +114,7 @@ func (f *fakeClient) Chime(sessionRoot string) {
 type stubBoot struct {
 	argv     []string
 	shell    func(sessionRoot string) []string
-	document func(sessionRoot, name string) (workbench.WindowOptions, error)
+	document func(sessionRoot, name string, line int) (workbench.WindowOptions, error)
 	// booting runs inside each supervisor request, while the session boots.
 	booting func(AgentRequest)
 	signIn  func(runnerID string, profile config.RunnerProfile) ([]string, error)
@@ -160,11 +160,11 @@ func (b *stubBoot) Shell(sessionRoot string) []string {
 	return b.shell(sessionRoot)
 }
 
-func (b *stubBoot) Document(sessionRoot, name string) (workbench.WindowOptions, error) {
+func (b *stubBoot) Document(sessionRoot, name string, line int) (workbench.WindowOptions, error) {
 	if b.document == nil {
 		return workbench.WindowOptions{}, ErrNoEditorCommand
 	}
-	return b.document(sessionRoot, name)
+	return b.document(sessionRoot, name, line)
 }
 
 func (b *stubBoot) Runners() ([]assembly.Runner, error) { return b.listed, nil }
@@ -521,7 +521,7 @@ func TestTheDocumentChipOpensADocumentOnceAndSelectsItAfter(t *testing.T) {
 	r := newFakeClient()
 	opts, boot := testOptions(t)
 	boot.shell = func(dir string) []string { return []string{"/bin/cat", dir} }
-	boot.document = func(root, name string) (workbench.WindowOptions, error) {
+	boot.document = func(root, name string, _ int) (workbench.WindowOptions, error) {
 		return workbench.WindowOptions{
 			Kind: workbench.KindDocument, Label: filepath.Base(name),
 			Source: name, Content: "# " + name, Format: workbench.FormatMarkdown,
@@ -591,7 +591,7 @@ func TestALeadBadgePathOpensItsDocument(t *testing.T) {
 	if err := os.Symlink(vault, filepath.Join(opts.SessionRoot, sessionpaths.ThoughtsDirName)); err != nil {
 		t.Fatal(err)
 	}
-	boot.document = func(root, name string) (workbench.WindowOptions, error) {
+	boot.document = func(root, name string, _ int) (workbench.WindowOptions, error) {
 		return launch.DocumentWindow(root, name, launch.EditorCommand{}, workbench.LineSpan{})
 	}
 	c := testWorkbench(t, r, opts)
@@ -623,7 +623,7 @@ func TestALeadBadgePathOpensItsDocument(t *testing.T) {
 // that window rather than stack a second copy beside it.
 func TestTheDocumentChipSelectsTheWindowTheAgentOpened(t *testing.T) {
 	w, _ := testWindows(t)
-	w.newDocument = func(*SessionState, string) (workbench.WindowOptions, error) {
+	w.newDocument = func(*SessionState, string, int) (workbench.WindowOptions, error) {
 		t.Fatal("the chip opened a second window on a document already up")
 		return workbench.WindowOptions{}, nil
 	}
