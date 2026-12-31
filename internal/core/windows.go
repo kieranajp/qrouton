@@ -101,6 +101,10 @@ func (w *Windows) showDocument(slug, name string, line int, show func(string, *D
 			if id, err = w.openStructural(owner, opts); err != nil {
 				return "", err
 			}
+			// A window that opens the tab leaves the keyboard elsewhere, so nothing else starts it.
+			if err = w.launchTerminal(id, opts); err != nil {
+				return "", err
+			}
 		}
 	}
 	if show != nil {
@@ -172,18 +176,27 @@ func (w *Windows) Reorder(slug, id string, to int) error { return w.reorder(slug
 // once, so it does not wait for the session to be on screen.
 func (w *Windows) openAgentWindow(owner *SessionState, opts workbench.WindowOptions) (string, error) {
 	id, err := w.openWindow(owner, opts)
-	if err != nil || opts.Kind != workbench.KindTerminal {
-		return id, err
+	if err == nil {
+		err = w.launchTerminal(id, opts)
 	}
-	if err := w.terminals.launch(id, unmountedCols, unmountedRows); err != nil {
-		// A later open of the same source may already have replaced this tab.
-		if !w.exists(id) {
-			return id, nil
-		}
-		w.discard(id)
+	if err != nil {
 		return "", err
 	}
 	return id, nil
+}
+
+// launchTerminal runs a new terminal tab's command, and drops the tab if it cannot start.
+func (w *Windows) launchTerminal(id string, opts workbench.WindowOptions) error {
+	if opts.Kind != workbench.KindTerminal {
+		return nil
+	}
+	err := w.terminals.launch(id, unmountedCols, unmountedRows)
+	// A later open of the same source may already have replaced this tab.
+	if err == nil || !w.exists(id) {
+		return nil
+	}
+	w.discard(id)
+	return err
 }
 
 func (w *Windows) Attach(id string, from *uint64, deliver Deliver) error {

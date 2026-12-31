@@ -1846,6 +1846,10 @@ func TestEachLineOfAFileGetsOneEditorTab(t *testing.T) {
 		return id
 	}
 	first, second := open(41), open(327)
+	// Nothing drives a tab that takes no keyboard, so an editor must run by itself.
+	if err := w.Write(first, []byte("x")); err != nil {
+		t.Fatalf("the editor did not start: %v", err)
+	}
 	if first == second || open(41) != first || len(w.list()) != 3 {
 		t.Fatalf("line 41 opened %q, line 327 %q, windows %v", first, second, w.list())
 	}
