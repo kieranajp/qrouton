@@ -572,10 +572,22 @@ printf '%s' "$QROUTON_GPUI_REPLACE.next.grpc"
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", player+string(os.PathListSeparator)+os.Getenv("PATH"))
+	// It sits out the daemon's whole reconnect grace, so it overlaps everything else.
+	const expired = "expired_client_gets_a_new_identity_and_keeps_its_session"
+	var expiredOut bytes.Buffer
+	expiry := exec.CommandContext(ctx, client, "--format", "pretty", "--exact", expired)
+	expiry.Env = append(os.Environ(), "QROUTON_GPUI_SOCKET="+gpuiDaemon(t, ctx))
+	expiry.Stdout, expiry.Stderr = &expiredOut, os.Stderr
+	if err := expiry.Start(); err != nil {
+		t.Fatal(err)
+	}
+	expiryDone := make(chan error, 1)
+	go func() { expiryDone <- expiry.Wait() }()
+	t.Cleanup(func() { _ = expiry.Process.Kill() })
 	t.Run("remote", func(t *testing.T) { gpuiRemote(t, ctx, binary) })
 	t.Run("round trip", func(t *testing.T) { gpuiRoundTrip(t, ctx, binary) })
 	var result bytes.Buffer
-	var apart []string
+	apart := []string{"--skip", expired}
 	alone := func(name string, env ...string) {
 		t.Helper()
 		apart = append(apart, "--skip", name)
@@ -632,6 +644,10 @@ printf '%s' "$QROUTON_GPUI_REPLACE.next.grpc"
 	if err := tests.Run(); err != nil {
 		t.Fatal(err)
 	}
+	if err := <-expiryDone; err != nil {
+		t.Fatalf("%v\n%s", err, &expiredOut)
+	}
+	result.Write(expiredOut.Bytes())
 	for _, name := range append(append(chimes, gpuiSaveCases...),
 		"incompatible_protocol_stops_before_registration",
 		"a_release_reaches_a_connected_window_and_one_that_reconnects",
@@ -656,7 +672,7 @@ printf '%s' "$QROUTON_GPUI_REPLACE.next.grpc"
 		"background_failure_and_review_keep_provider_focus_but_never_redirect_shell_input",
 		"switching_sessions_leaves_other_clients_on_their_own_views",
 		"snapshot_discards_stale_view_updates_but_keeps_sequence_gaps_and_resync",
-		"expired_client_gets_a_new_identity_and_keeps_its_session",
+		expired,
 		"raw_socket_arguments_cannot_open_an_unlaunched_desktop",
 		"ordinary_input_takes_control_once_and_fences_old_bursts_on_the_same_child",
 		"dashboard_leaves_saved_sessions_unloaded_until_selected",

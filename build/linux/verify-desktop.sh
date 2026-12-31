@@ -53,6 +53,12 @@ exec /usr/bin/git "$@"
 EOF
 chmod 755 "$work/codex" "$work/git"
 
+docker build --tag "$name-x" - <<'EOF' &
+FROM ubuntu:24.04
+RUN apt-get update -qq -o Acquire::Retries=3 && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq -o Acquire::Retries=3 --no-install-recommends xvfb x11-utils imagemagick >/dev/null
+RUN install -d -m 1777 /tmp/.X11-unix
+EOF
+x_image=$!
 # The tools get a container of their own, since they could bring in a library
 # that the package forgot to name.
 docker build --tag "$name" --file - "$work" <<'EOF'
@@ -68,11 +74,7 @@ FROM $name
 ENV DEBIAN_FRONTEND=noninteractive WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1
 RUN apt-get update -qq -o Acquire::Retries=3 && apt-get satisfy -y -qq -o Acquire::Retries=3 --no-install-recommends "\$(dpkg-deb --field /old.deb Depends)" >/dev/null
 EOF
-docker build --tag "$name-x" - <<'EOF'
-FROM ubuntu:24.04
-RUN apt-get update -qq -o Acquire::Retries=3 && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq -o Acquire::Retries=3 --no-install-recommends xvfb x11-utils imagemagick >/dev/null
-RUN install -d -m 1777 /tmp/.X11-unix
-EOF
+wait "$x_image"
 docker volume create "$name" >/dev/null
 docker run --detach --name "$name-x" --init --network none --user ubuntu --ipc shareable \
 	--volume "$name:/tmp/.X11-unix" --env DISPLAY=:7 "$name-x" \
