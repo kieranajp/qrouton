@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/kieranajp/qrouton/internal/vault"
@@ -218,7 +219,10 @@ func TestOllamaCancelPullStopsTheRequestAndAnswersMissing(t *testing.T) {
 
 // fakePull streams progress until cancelled and answers with ctx.Err(), as a
 // loopback client does.
-type fakePull struct{ pulls atomic.Int32 }
+type fakePull struct {
+	pulls   atomic.Int32
+	release <-chan struct{}
+}
 
 func (f *fakePull) Model(context.Context) (vault.Model, error) {
 	return vault.Model{}, vault.ErrModelMissing
@@ -226,6 +230,11 @@ func (f *fakePull) Model(context.Context) (vault.Model, error) {
 
 func (f *fakePull) Pull(ctx context.Context, onProgress func(vault.PullProgress)) error {
 	f.pulls.Add(1)
+	if f.release != nil {
+		<-ctx.Done()
+		<-f.release
+		return ctx.Err()
+	}
 	for done := int64(0); ctx.Err() == nil; done = (done + 1) % 100 {
 		onProgress(vault.PullProgress{Status: "pulling abc", Completed: done, Total: 100})
 	}
@@ -250,18 +259,25 @@ func TestOllamaCancelAlwaysEndsMissingAndTheLastEventMatches(t *testing.T) {
 
 func TestOllamaPullAfterACancelIsNotOverwrittenByTheOldOne(t *testing.T) {
 	t.Parallel()
-	client := &fakePull{}
-	events := newOllamaEvents()
-	o := newOllama(client, vault.OllamaModel, emitFunc(events.emit), nil)
-	o.Pull()
-	o.CancelPull()
-	o.Pull()
-	time.Sleep(10 * time.Millisecond)
-	if got := o.snapshot(); got.State != ollamaStatePulling {
-		t.Fatalf("the second pull reads %+v", got)
-	}
-	if n := client.pulls.Load(); n != 2 {
-		t.Fatalf("made %d pull requests, want 2", n)
-	}
-	o.CancelPull()
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		client := &fakePull{release: release}
+		events := newOllamaEvents()
+		o := newOllama(client, vault.OllamaModel, emitFunc(events.emit), nil)
+		o.Pull()
+		synctest.Wait()
+		o.CancelPull()
+		o.Pull()
+		defer o.CancelPull()
+		synctest.Wait()
+		// Let the cancelled request return only once its replacement is running.
+		close(release)
+		synctest.Wait()
+		if got := o.snapshot(); got.State != ollamaStatePulling {
+			t.Fatalf("the second pull reads %+v", got)
+		}
+		if n := client.pulls.Load(); n != 2 {
+			t.Fatalf("made %d pull requests, want 2", n)
+		}
+	})
 }

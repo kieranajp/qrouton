@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -42,12 +43,15 @@ func newUpgrade(t *testing.T) *upgrade {
 	t.Setenv(versionEnvVar, "1.0.0")
 	runner := filepath.Join(dir, "runner")
 	script(t, runner, fmt.Sprintf(`slug=${PWD##*/}
-while read -r pid ran _; do
+runs=%[1]q
+for file in "$runs"/*.run; do
+	[ -f "$file" ] || continue
+	read -r pid ran _ < "$file"
 	[ "$ran" = "$slug" ] && kill -0 "$pid" 2>/dev/null && echo "$slug $pid" >> %[2]q
-done < %[1]q
-echo "$$ $slug $QR_SECRET $*" >> %[1]q
+done
+printf '%%s\n' "$$ $slug $QR_SECRET $*" > "$runs/$$.tmp" && mv "$runs/$$.tmp" "$runs/$$.run"
 exec sleep 300`, up.runs, up.overlaps))
-	if err := os.WriteFile(up.runs, nil, 0o600); err != nil {
+	if err := os.Mkdir(up.runs, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	h.save(t, &config.Config{Root: h.root, Welcomed: true, Launch: map[string][]string{"codex": {runner}}})
@@ -87,11 +91,19 @@ type agentRun struct {
 
 func (up *upgrade) ran(t *testing.T) (runs []agentRun) {
 	t.Helper()
-	body, err := os.ReadFile(up.runs)
+	files, err := os.ReadDir(up.runs)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for line := range strings.Lines(string(body)) {
+	for _, file := range files {
+		if filepath.Ext(file.Name()) != ".run" {
+			continue
+		}
+		body, err := os.ReadFile(filepath.Join(up.runs, file.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		line := string(body)
 		fields := strings.SplitN(strings.TrimSpace(line), " ", 4)
 		pid, err := strconv.Atoi(fields[0])
 		if err != nil || len(fields) != 4 {
@@ -102,10 +114,18 @@ func (up *upgrade) ran(t *testing.T) (runs []agentRun) {
 	return runs
 }
 
+// Runners publish complete records independently, in no particular order.
+func (up *upgrade) since(t *testing.T, before []agentRun) []agentRun {
+	t.Helper()
+	return slices.DeleteFunc(up.ran(t), func(run agentRun) bool {
+		return slices.Contains(before, run)
+	})
+}
+
 // starts makes a session, unless it is the fixture's own, and starts its agent.
 func (up *upgrade) starts(t *testing.T, socket string, slugs ...string) []agentRun {
 	t.Helper()
-	conn, before := up.window(t, socket), len(up.ran(t))
+	conn, before := up.window(t, socket), up.ran(t)
 	for _, slug := range slugs {
 		if dir := filepath.Join(up.root, slug); slug != "octopus" {
 			if err := errors.Join(os.Mkdir(dir, 0o755), session.WriteManifest(dir, session.Manifest{Slug: slug, Mode: session.ModeAssistant, Runner: "codex"})); err != nil {
@@ -114,8 +134,8 @@ func (up *upgrade) starts(t *testing.T, socket string, slugs ...string) []agentR
 		}
 		up.runSession(t, conn, slug)
 	}
-	eventually(t, "every agent", func() bool { return len(up.ran(t)) == before+len(slugs) })
-	return up.ran(t)[before:]
+	eventually(t, "every agent", func() bool { return len(up.ran(t)) == len(before)+len(slugs) })
+	return up.since(t, before)
 }
 
 func (up *upgrade) restart(t *testing.T, args ...string) (report restartReport, out string, err error) {
@@ -170,7 +190,7 @@ func TestRestartMovesABusyDaemonAndReopensItsSessions(t *testing.T) {
 		t.Fatalf("after the restart %s, %v is published and the old daemon answers %v", next, ok, workbench.Answered(old))
 	}
 	eventually(t, "the agents to come back", func() bool { return len(up.ran(t)) == 5 })
-	for _, run := range up.ran(t)[3:] {
+	for _, run := range up.since(t, before) {
 		if run.slug == "broken" || !strings.Contains(run.argv, "resume") || run.secret != secret {
 			t.Fatalf("%s came back with %q", run.slug, run.argv)
 		}
@@ -253,7 +273,7 @@ func TestRestartStopsNothingUnlessTheNewDaemonPublishes(t *testing.T) {
 // Catches two restarts at once stopping the agents twice.
 func TestRestartsAtOnceHandOverOnce(t *testing.T) {
 	up := newUpgrade(t)
-	up.starts(t, up.start(t), "octopus")
+	before := up.starts(t, up.start(t), "octopus")
 	up.installRelease(t, "2.0.0")
 	own, err := os.Executable()
 	if err != nil {
@@ -276,8 +296,8 @@ func TestRestartsAtOnceHandOverOnce(t *testing.T) {
 		t.Fatalf("two restarts at once = %s", got)
 	}
 	eventually(t, "the agent to come back", func() bool { return len(up.ran(t)) >= 2 })
-	if runs := up.ran(t); len(runs) != 2 || gone(runs[1].pid) {
-		t.Fatalf("the agent started %d times", len(runs))
+	if runs := up.since(t, before); len(runs) != 1 || gone(runs[0].pid) {
+		t.Fatalf("the agent restarted %d times", len(runs))
 	}
 }
 

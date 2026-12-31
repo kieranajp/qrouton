@@ -161,7 +161,7 @@ func TestTypingTakesTheTerminalInOrder(t *testing.T) {
 	t.Parallel()
 	const keys = 500
 	typed := filepath.Join(t.TempDir(), "typed")
-	a := newAdapterWorkbench(t, "/bin/sh", "-c", "stty -icanon; "+catToMarker, "sh", typed)
+	a := newAdapterWorkbench(t, "/bin/sh", "-c", "stty -icanon -echo && "+catToMarker, "sh", typed)
 	id := a.conversation(t)
 	first := &Term{terminals: a.in.terminals}
 	if err := first.Start(id, 80, 24); err != nil {
@@ -172,6 +172,8 @@ func TestTypingTakesTheTerminalInOrder(t *testing.T) {
 	if err := second.Start(id, 100, 30); err != nil {
 		t.Fatal(err)
 	}
+	// Wait for stty and the redirection before sending the burst of keys.
+	markedFile(t, typed, "")
 	// The takeover lands after the window has checked that it holds the terminal.
 	spy.before = func(write int) {
 		if write != keys/2 {
