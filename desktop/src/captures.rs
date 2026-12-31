@@ -550,6 +550,45 @@ fn failed_todo() {
     );
 }
 
+/// A list whose rows name pull requests in each state, and one that nobody has reported.
+fn todo_pulls(finished: bool) -> View {
+    let mut text = TODO
+        .replace("signing change\n", "signing change\n  - Where: harbour/provider-sdk#140\n")
+        .replace("retry change\n", "retry change\n  - Where: harbour/webhooks#61\n")
+        .replace("Watch the error rate\n", "Watch the error rate\n- [ ] Merge the alert\n  - Where: https://github.com/harbour/infra/pull/77\n- [ ] Merge the runbook harbour/handbook#9\n");
+    if finished {
+        text = text
+            .replace("- [ ]", "- [x]")
+            .replace("[x] Merge the alert", "[-] Merge the alert");
+    }
+    let mut view = reading("TODO", "T1", TODO_PATH, &text);
+    let mut items = vec![
+        pull("provider-sdk", 140, "Sign every retry", "merged", ""),
+        pull("webhooks", 61, "Back off between retries", "open", ""),
+        pull("infra", 77, "Alert when a webhook gives up", "draft", ""),
+    ];
+    for pull in &mut items {
+        pull.repo = format!("harbour/{}", pull.repo);
+    }
+    view.chrome.pull_requests = Some(v1::PullRequestList {
+        items,
+        ..Default::default()
+    });
+    view
+}
+
+#[test]
+#[ignore]
+fn todos_with_pull_requests() {
+    window("todo-pulls", || todo_pulls(false), |_, _, _| ());
+    window(
+        "todo-pull-open",
+        || todo_pulls(false),
+        |this, window, cx| review(this, Op::At(4), window, cx),
+    );
+    window("todo-finished", || todo_pulls(true), |_, _, _| ());
+}
+
 /// Types into the note on screen, without leaving it.
 fn write_note(this: &mut Workbench, text: &str, window: &mut Window, cx: &mut Context<Workbench>) {
     review(this, Op::Note, window, cx);
