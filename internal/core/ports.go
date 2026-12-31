@@ -33,7 +33,8 @@ type AgentCommand struct {
 type Launcher interface {
 	Agent(AgentRequest) (AgentCommand, error)
 	Shell(sessionRoot string) []string
-	Document(sessionRoot, name string) (workbench.WindowOptions, error)
+	// Document takes a one-based line, or zero for none.
+	Document(sessionRoot, name string, line int) (workbench.WindowOptions, error)
 	Runners() ([]assembly.Runner, error)
 	Signal(sessionRoot string)
 	// SignInCommand and ProbeSignIn take the zero profile as the runner's default.

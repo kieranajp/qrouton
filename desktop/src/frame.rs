@@ -188,4 +188,18 @@ mod tests {
             assert!(w.separate_frame());
         });
     }
+
+    // Catches the pane drawn under the window's own buttons, or an empty strip kept over it.
+    #[gpui::test]
+    fn the_dashboard_keeps_a_strip_only_for_window_buttons(cx: &mut gpui::TestAppContext) {
+        let (bench, cx) = crate::assembly::tests::Bench::open(cx);
+        bench.change(cx, |view| view.chrome.slug.clear());
+        let key = cx.debug_bounds("refresh-dashboard").unwrap();
+        assert!(key.top() < px(HEADER), "{key:?}");
+        bench.root.update(cx, |w, _| {
+            assert!(!w.dashboard_strip());
+            w.frame.right[2] = Some(WindowButton::Close);
+            assert!(w.dashboard_strip());
+        });
+    }
 }

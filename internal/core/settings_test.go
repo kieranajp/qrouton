@@ -128,9 +128,9 @@ func TestSettingsLoadListsTheRunnerIdsLaunchKnows(t *testing.T) {
 		t.Fatalf("no runner source = %#v, want an empty list", got)
 	}
 	s.runners = func() ([]assembly.Runner, error) {
-		return []assembly.Runner{{ID: "claude", Label: "Claude Code", Installed: true}, {ID: "agy", Label: "Antigravity"}}, nil
+		return []assembly.Runner{{ID: "claude", Label: "Claude Code", Installed: true, DefaultCommand: []string{"claude", "--flag", "two words"}}, {ID: "agy", Label: "Antigravity"}}, nil
 	}
-	want := []*qroutonv1.RunnerLegend{{Id: "claude", Label: "Claude Code"}, {Id: "agy", Label: "Antigravity"}}
+	want := []*qroutonv1.RunnerLegend{{Id: "claude", Label: "Claude Code", DefaultCommand: "claude --flag 'two words'"}, {Id: "agy", Label: "Antigravity"}}
 	if got := s.Load().Runners; !reflect.DeepEqual(got, want) {
 		t.Fatalf("runners = %#v, want %#v", got, want)
 	}

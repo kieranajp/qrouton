@@ -396,7 +396,7 @@ impl Workbench {
                 ActionIcon::Dashboard,
                 wide.then_some(strings::DASHBOARD),
             )
-            .selected(chrome.slug.is_empty()),
+            .current(chrome.slug.is_empty()),
             Intent::Choose(String::new()),
             cx,
         );
@@ -406,7 +406,14 @@ impl Workbench {
             .bg(rgb(RAIL))
             .pb(units(13.))
             .child(crate::frame::header(header))
-            .child(column().px(units(pad)).flex_none().child(dashboard))
+            .child(
+                // A deeper crust must not move the sessions below it.
+                column()
+                    .px(units(pad))
+                    .flex_none()
+                    .h(units(KEY_LARGE + KEY_DEPTH))
+                    .child(dashboard),
+            )
             .child(
                 column()
                     .flex_1()

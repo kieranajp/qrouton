@@ -42,6 +42,8 @@ A few values on the boards differ from the design. Build these versions.
 | Near-duplicate greys | `#eaedfd` and `#edf0fe`; `#3a4460` and `#3c4663`; `#1d2030` and `#1e2131` | The token in the colour chapter |
 | Example root folder in Settings | `~/work` | `~/qrouton` |
 | Focus ring | Butter in some base styles, overridden to blue | Blue, always |
+| Refresh on the Dashboard | An arrow leaving a box | The Refresh icon, because it turns while a check runs |
+| A draft whose to-do is gone | “The agent rewrote this item” | “The agent changed or removed an item while you were editing it”, because the app can’t tell which |
 
 
 ---
@@ -60,7 +62,7 @@ Think of a good mechanical keyboard: solid, a bit playful, obviously made by som
 
 ### Tactile, everywhere
 
-Every control is an object with a top face and an edge. This is the most recognisable thing about qrouton and the easiest to lose, because each exception looks harmless. “Connect Linear” and “Connect GitHub” are keys, even though links would take less room, because a link reads as a different app. A text link is allowed only inside a sentence the agent wrote, pointing at another document.
+Every control is an object with a top face and an edge. This is the most recognisable thing about qrouton and the easiest to lose, because each exception looks harmless. “Connect Linear” and “Connect GitHub” are keys, even though links would take less room, because a link reads as a different app. A text link is allowed inside a sentence the agent wrote, pointing at another document. The one other text link is the Ollama download address in Settings. It is the second way to install it, and a key there would compete with **Copy** and **Check again**.
 
 ### Quiet until it matters
 
@@ -770,14 +772,14 @@ When the desktop asks for less motion, show every end state straight away, inclu
 | State | Row | Elsewhere | Sound |
 |---|---|---|---|
 | Needs you | “Needs you” in butter, 500 weight | Block on the dashboard | A three-note chime, if switched on, and never for the session you’re looking at |
-| Unread | A brighter name, and “Unread” in butter with a small butter square | “Unread” on the dashboard, not in butter | A two-note chime on the same terms, when the agent finishes its turn |
+| Unread | A brighter name, and “Unread” in butter with a small butter square | “Unread” in butter on the dashboard | A two-note chime on the same terms, when the agent finishes its turn |
 | `notify` while working | “Working” | The agent’s message, in a tab | The three-note chime on the same terms, once it has worked on for 3 seconds |
 | Your turn | “Your turn”, bright. A running agent that has gone quiet says this too | None | None |
 | Working | “Working” or the number of agents, with a pulsing teal square | The stage’s square fades slowly | None |
 | Failed test or agent | Normal | Red tab in that session | None |
 | Idle, no agent running | Two lines, the age beside the repo, the crumb at half strength | None | None |
 
-Unread means an agent finished and you haven’t looked yet. It clears when you open the session. It is butter in the sidebar so that you don’t miss it. If a session both needs you and is unread, show only Needs you.
+Unread means an agent finished and you haven’t looked yet. It clears when you open the session. It is butter in the sidebar and on the Dashboard so that you don’t miss it. If a session both needs you and is unread, show only Needs you.
 
 A session chimes once until you type in it. If that chime was for `notify`, the end of the turn is silent.
 

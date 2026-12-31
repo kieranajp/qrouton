@@ -61,6 +61,8 @@ type Item struct {
 	Detail string `json:"detail,omitempty"`
 	From   Root   `json:"from"`
 	To     Root   `json:"to"`
+	// BothExist confirms that a conflict found the old and the new folder.
+	BothExist bool `json:"bothExist,omitempty"`
 }
 
 type Report struct {
@@ -93,6 +95,8 @@ type Outcome struct {
 	Slug   string `json:"slug"`
 	Result Result `json:"result"`
 	Detail string `json:"detail,omitempty"`
+	// BothExist is as in Item.
+	BothExist bool `json:"bothExist,omitempty"`
 }
 
 type placer struct {
@@ -191,8 +195,10 @@ func (p placer) moveOne(slug string) Outcome {
 		}
 		o.Result = ResultMoved
 	case item.Reason == ReasonConflict:
-		o.Result = ResultConflict
-	case item.State == StatePlaced || item.State == StateFinished:
+		o.Result, o.BothExist = ResultConflict, item.BothExist
+	case item.State == StatePlaced:
+		o.Result, o.Detail = ResultMoved, detailNotMisplaced
+	case item.State == StateFinished:
 		o.Detail = detailNotMisplaced
 	}
 	return o
@@ -269,8 +275,10 @@ func (p placer) inspect(dir string, m session.Manifest) (Item, func() error) {
 	switch {
 	case exists(source) && exists(to):
 		item.Reason, item.Detail = ReasonConflict, fmt.Sprintf(detailExistsFormat, to)
+		item.BothExist = true
 	case !exists(source) && isDir(to) && !marked(to, mark):
-		item.Reason, item.Detail = ReasonConflict, fmt.Sprintf(detailUnmarkedFormat, to)
+		// Not a conflict, whose advice is to rename the folder that may hold the documents.
+		item.Reason, item.Detail = ReasonLinkBroken, fmt.Sprintf(detailUnmarkedFormat, to)
 	case !exists(source) && isDir(to):
 		item.State = StateFinished
 		return item, func() error { return p.relink(dir, home, routed.ID) }

@@ -186,6 +186,7 @@ pub(crate) enum Intent {
     Submenu(SubmenuKind),
     RepositoryDocument(String, String),
     Refresh,
+    GitHubSettings,
     PullRequest(String),
     Todos(String),
     Switch,
@@ -657,7 +658,7 @@ impl Workbench {
             Confirm if matches!(self.confirm.as_ref().map(|d|&d.action),Some(crate::tabs::Decision::Session(r)) if !r.ready()) => {
                 false
             }
-            Desktop(Shortcut::Settings) => {
+            Desktop(Shortcut::Settings) | GitHubSettings => {
                 self.view.mode == Mode::Normal
                     && (matches!(self.view.status, State::Connected)
                         || self.swapping.news.idle.is_some())
@@ -946,6 +947,20 @@ impl Workbench {
             }
         }
     }
+    /// What a key does in the finding that has the keyboard.
+    fn finding_step(&self, stroke: &gpui::Keystroke, cx: &App) -> Option<Intent> {
+        let id = self.keyboard.document()?;
+        if self.layer() != Layer::Workbench
+            || self.searching()
+            || stroke.modifiers.modified()
+            || self.view.selected_tab() != Some(id)
+        {
+            return None;
+        }
+        let workspace = &self.reader.read(cx).workspace;
+        let step = workspace.finding_step(id, &stroke.key)?;
+        self.enabled(&step, cx).then_some(step)
+    }
     fn dismiss_diagram(&self, cx: &mut Context<Self>) -> bool {
         self.view.selected_tab().is_some_and(|id| {
             self.reader.update(cx, |pane, cx| {
@@ -1002,6 +1017,12 @@ impl Workbench {
         let key = self.answer_key(d);
         if let Op::CopyTask(line, text) = op {
             self.copy_with_feedback(text, Copied::Task(id, line), cx);
+            return;
+        }
+        if let Op::Locate(location) = op {
+            self.dismiss(cx);
+            self.resume_typing();
+            self.dispatch(Action::OpenLocation(location), cx);
             return;
         }
         if let Op::CopyDraft(ref k) = op {
@@ -1184,6 +1205,9 @@ impl Workbench {
             }
             Session(slug, op) => self.session_operation(slug, op, window, cx),
             Refresh => self.refresh_dashboard(cx),
+            GitHubSettings => {
+                self.open_settings(Some(crate::settings::Page::Connections), window, cx)
+            }
             PullRequest(url) => browse(&url, cx),
             Todos(slug) => {
                 self.todo_session = Some(slug.clone());
@@ -1657,7 +1681,7 @@ impl Workbench {
                 if cmd == EditCommand::Copy
                     && let Some(text) = self.reader.read(cx).workspace.selection(id)
                 {
-                    cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
+                    cx.write_to_clipboard(ClipboardItem::new_string(text.into_owned()));
                 }
             }
             Destination::Terminal(target) if cmd == EditCommand::SelectAll => {
@@ -1882,6 +1906,15 @@ impl Workbench {
         } else if key == "escape" && self.dismiss_diagram(cx) {
             self.focus.focus(window, cx);
             cx.notify();
+        } else if let Some(step) = self.finding_step(stroke, cx) {
+            self.focus.focus(window, cx);
+            self.navigating = false;
+            self.run(step, window, cx);
+            // The list gives its row the focus. Only someone moving by keyboard focus wants it.
+            if key == "escape" && !control {
+                self.focus.focus(window, cx);
+                self.navigating = false;
+            }
         } else if key == "escape" && control {
             self.focus.focus(window, cx);
             self.navigating = false;

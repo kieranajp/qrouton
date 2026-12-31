@@ -29,8 +29,8 @@ pub(super) fn footer(
 
 #[derive(Default)]
 pub(super) struct Pager {
-    scroll: gpui::ScrollHandle,
-    layout: Cell<Option<(usize, usize, f32, f32, bool)>>,
+    pub(super) scroll: gpui::ScrollHandle,
+    pub(super) layout: Cell<Option<(usize, usize, f32, f32, bool)>>,
 }
 
 impl DocumentPane {
@@ -86,13 +86,13 @@ impl DocumentPane {
             if kind == Kind::Plan && a.sections.iter().any(|s| s.phase.is_some()) {
                 let mut progress = group();
                 if let Some(n) = r.progress() {
-                    let (label, _, _, _) = r.chapter(a.screens[n]);
+                    let (label, ..) = r.chapter(a.screens[n]);
                     progress = progress
-                        .child(div().size(units(8.)).border_1().border_color(rgb(QUIET)))
+                        .child(ui::stage_square(ui::Stage::Agent))
                         .child(
                             note()
                                 .text_color(rgb(TEXT))
-                                .child(format!("First unmet · Phase {label}")),
+                                .child(strings::agent_phase(&label)),
                         )
                         .child(div().flex_1())
                         .child(
@@ -192,30 +192,11 @@ impl DocumentPane {
                             rows.push(actions.into_any_element());
                         }
                     } else {
-                        let accepted = if kind == Kind::Audit {
-                            let keys = a
-                                .items
-                                .iter()
-                                .filter(|i| i.saved.choice == "accept")
-                                .map(|i| i.id.as_str())
-                                .collect::<Vec<_>>();
-                            if !keys.is_empty() {
-                                let preview = format!("Accepted: {}", keys.join(", "));
-                                rows.push(
-                                    note()
-                                        .id("accepted-findings")
-                                        .role(Role::Status)
-                                        .aria_label(preview.clone())
-                                        .max_h(units(44.))
-                                        .overflow_y_scroll()
-                                        .child(preview)
-                                        .into_any_element(),
-                                );
-                            }
-                            keys.len()
-                        } else {
-                            0
-                        };
+                        let accepted = a
+                            .items
+                            .iter()
+                            .filter(|i| i.saved.choice == "accept")
+                            .count();
                         let send = match kind {
                             Kind::Spec => "Send answers",
                             Kind::Audit => "Plan the accepted fixes",
@@ -312,11 +293,11 @@ impl DocumentPane {
                 .aria_label(format!("{} of {count}", position + 1));
 
             for n in 0..count {
-                let (name, color, op, gap) = if n == 0 {
-                    ("Overview".to_owned(), None, Op::List, false)
+                let (name, stage, op, gap) = if n == 0 {
+                    ("Overview".to_owned(), ui::Stage::Other, Op::List, false)
                 } else {
                     let p = a.screens[n - 1];
-                    let (key, title, state, color) = r.chapter(p);
+                    let (key, title, state, stage) = r.chapter(p);
                     let gap = n == 1
                         || match p {
                             Screen::Section(i) => {
@@ -328,7 +309,7 @@ impl DocumentPane {
                         };
                     (
                         format!("{key} {title} {state}").trim().to_owned(),
-                        color,
+                        stage,
                         Op::At(n - 1),
                         gap,
                     )
@@ -349,7 +330,7 @@ impl DocumentPane {
                                     },
                                     name,
                                     n == position,
-                                    color,
+                                    stage,
                                     dense,
                                 ),
                                 op,
@@ -467,34 +448,48 @@ impl DocumentPane {
         } else {
             strings::ITEM_CHANGED
         };
-        let mut notice = ui::notice("review-conflict").p_2().gap_1().child(
-            note()
-                .font_weight(FontWeight::BOLD)
-                .text_color(rgb(BRIGHT))
-                .truncate()
-                .child(format!("{reason} Your draft for {}", draft.title)),
-        );
+        let mut notice = ui::notice("review-conflict")
+            .aria_label(reason)
+            .aria_description(format!("{}. {}", draft.title, draft.safe()))
+            .p(units(14.))
+            .gap(units(4.))
+            .child(
+                note()
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(rgb(BRIGHT))
+                    .child(reason),
+            )
+            .child(note().child(draft.title.clone()));
         notice = if let Some(editing) = field {
             notice
                 .gap_2()
                 .children(draft.chosen().map(|choice| {
-                    let choice = super::controls::choice_name(a.kind, choice);
+                    let choice = choice_name(choice);
                     note().child(format!("You chose {choice}"))
                 }))
                 .child(row().child(self.field(editing, "Note", None)))
         } else {
-            notice.child(div().truncate().child(draft.copy().replace('\n', " · ")))
+            // A long note scrolls here, so the keys below stay on screen.
+            notice.child(
+                note()
+                    .id("draft-safe")
+                    .text_color(rgb(BRIGHT))
+                    .max_h(units(120.))
+                    .overflow_y_scroll()
+                    .child(draft.safe()),
+            )
         };
         if let Some(i) = item {
+            let choice = match i.saved.choice.as_str() {
+                "open" => "Open",
+                choice => choice_name(choice),
+            };
             notice = notice.child(
                 note()
-                    .child(format!(
-                        "Now · {}   {} {}",
-                        i.title, i.saved.choice, i.saved.note
-                    ))
+                    .child(format!("Now · {}   {choice} {}", i.title, i.saved.note))
                     .truncate(),
             );
         }
-        Some(notice.child(buttons).into_any_element())
+        Some(notice.child(buttons.pt(units(6.))).into_any_element())
     }
 }

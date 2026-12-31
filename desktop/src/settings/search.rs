@@ -1,4 +1,5 @@
 use super::*;
+use crate::commands::browse;
 #[derive(PartialEq, Debug)]
 enum State {
     Ready,
@@ -163,6 +164,24 @@ impl Settings {
                 div()
                     .mt(units(8.))
                     .child(self.snippet("ollama-help", cmd, cx)),
+            )
+        }
+        if state == Absent {
+            let page = Control::feature("ollama-page", OLLAMA_PAGE)
+                .content(|d| {
+                    d.h_auto()
+                        .px_0()
+                        .child(small().text_color(rgb(ACCENT_TEXT)).child(OLLAMA_PAGE))
+                })
+                .on_activate(|_, _, cx| browse(&format!("https://{OLLAMA_PAGE}"), cx))
+                .reveal(self.scroll());
+            info = info.child(
+                row()
+                    .flex_wrap()
+                    .gap(units(4.))
+                    .mt(units(8.))
+                    .child(small().child(OR_DOWNLOAD))
+                    .child(page),
             )
         }
         if state == Pulling {

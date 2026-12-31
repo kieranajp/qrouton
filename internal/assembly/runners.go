@@ -12,6 +12,8 @@ type Runner struct {
 	Profile      string `json:"profile"`
 	ProfileLabel string `json:"profileLabel"`
 	Installed    bool   `json:"installed"`
+	// DefaultCommand is what starts the runner without an override.
+	DefaultCommand []string `json:"-"`
 }
 
 // Installed keeps only the runners that can actually be started, which is what

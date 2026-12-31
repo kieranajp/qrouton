@@ -103,7 +103,7 @@ func placementItems(items []placement.Item) []*qroutonv1.PlacementItem {
 	out := make([]*qroutonv1.PlacementItem, len(items))
 	for i, item := range items {
 		out[i] = &qroutonv1.PlacementItem{Slug: item.Slug, Name: item.Name, State: string(item.State),
-			Reason: string(item.Reason), Detail: item.Detail, From: placementRoot(item.From), To: placementRoot(item.To)}
+			Reason: string(item.Reason), Detail: item.Detail, From: placementRoot(item.From), To: placementRoot(item.To), BothExist: item.BothExist}
 	}
 	return out
 }

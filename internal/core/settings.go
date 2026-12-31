@@ -100,7 +100,7 @@ func settingsInput(file *config.Config) *qroutonv1.SettingsInput {
 		thoughts.Roots = append(thoughts.Roots, &qroutonv1.ThoughtsRow{Id: r.ID, Path: r.Path, Orgs: strings.Join(r.Orgs, thoughtsOrgJoin)})
 	}
 	return &qroutonv1.SettingsInput{
-		Orgs: slices.Clone(file.Orgs), Root: root, Editor: editorCommand(file.Editor), Launch: launch,
+		Orgs: slices.Clone(file.Orgs), Root: root, Editor: quotedCommand(file.Editor), Launch: launch,
 		Stickers: stickerMessages(file.EffectiveStickers()), Chime: !file.Quiet, UiScale: int32(file.EffectiveUIScale()), Thoughts: thoughts,
 	}
 }
@@ -115,7 +115,7 @@ func (s *Settings) runnerLegend() []*qroutonv1.RunnerLegend {
 		return legend
 	}
 	for _, r := range runners {
-		legend = append(legend, &qroutonv1.RunnerLegend{Id: r.ID, Label: r.Label})
+		legend = append(legend, &qroutonv1.RunnerLegend{Id: r.ID, Label: r.Label, DefaultCommand: quotedCommand(r.DefaultCommand)})
 	}
 	return legend
 }
@@ -141,7 +141,7 @@ func expandThoughts(in config.Thoughts) config.Thoughts {
 	return out
 }
 
-func editorCommand(argv []string) string {
+func quotedCommand(argv []string) string {
 	words := slices.Clone(argv)
 	for i, word := range words {
 		parsed, err := shlex.Split(word)

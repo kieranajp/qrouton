@@ -112,6 +112,13 @@ pub const AUDIT_PROBLEMS: &str = "The agent should fix these problems in the aud
 pub const NO_CHECKS: &str = "No checks stated";
 pub const NO_OPEN_QUESTIONS: &str = "No open questions";
 pub const TRY_AGAIN: &str = "Try again";
+pub fn matches(count: usize) -> String {
+    if count == 1 {
+        "1 match".into()
+    } else {
+        format!("{count} matches")
+    }
+}
 pub fn checks(met: usize, total: usize) -> String {
     if total == 0 {
         NO_CHECKS.into()
@@ -163,6 +170,10 @@ pub const BACK: &str = "Back";
 pub const NEXT: &str = "Next";
 pub const PREVIOUS: &str = "Previous";
 pub const REFRESH: &str = "Refresh";
+pub const GITHUB_SETTINGS: &str = "GitHub settings";
+pub const MONTHS: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
 pub const COPIED: &str = "Copied";
 
 /// A release as people say it, so 1.8.0 is 1.8.
@@ -240,8 +251,26 @@ pub const ITEM_CHANGED: &str = "This item changed.";
 pub const ITEM_REMOVED: &str = "This item was removed.";
 pub const LOST_FINDING: &str = "A finding you decided was removed";
 pub const LOST_NOTE: &str = "A finding with a note was removed";
-pub const TASK_GONE: &str = "This item was changed or removed.";
-pub const ORPHAN_ANSWER: &str = "An answer lost its question";
+pub const TASK_GONE: &str = "The agent changed or removed an item while you were editing it";
+/// A heading for the answers whose questions are gone, and what became of them.
+pub fn lost_answers(count: usize) -> (String, String) {
+    let (heading, questions) = match count {
+        1 => ("1 answer has lost its question".into(), "it"),
+        many => (format!("{many} answers have lost their questions"), "them"),
+    };
+    let detail = format!(
+        "The agent renamed or removed {questions} while you were answering. \
+         Your words are kept until you discard them."
+    );
+    (heading, detail)
+}
+pub fn agent_phase(phase: &str) -> String {
+    format!("Agent is on phase {phase}")
+}
+pub const OPEN_IN_EDITOR: &str = "Open in your editor";
+pub const NOTHING_TO_FIX: &str = "Nothing to fix";
+pub const SHOW_DETAILS: &str = "Why it was flagged";
+pub const HIDE_DETAILS: &str = "Hide details";
 pub const UNAVAILABLE: &str = "Unavailable";
 pub const FOLLOW: &str = "Follow";
 pub const MORE_TABS: &str = "More tabs";
@@ -301,12 +330,15 @@ pub const READ_ONLY: &str = "Read only";
 pub const DEFAULT_BASE: &str = "Base";
 pub const FINDING_BRANCHES: &str = "Looking for branches…";
 pub const NO_BRANCHES: &str = "No branches found";
-pub const CHOOSE_REPO: &str = "Choose repository";
-pub const CHOOSE_ISSUE: &str = "Choose the GitHub issue repository";
+pub const CHOOSE_REPO: &str = "Choose a repository";
+pub const ISSUE_REPO: &str = "Repository of the issue";
 pub const WHAT: &str = "What are you working on?";
 pub const WHO: &str = "Who runs it, and how?";
 pub const CHOOSE_AGENT: &str = "Choose an agent";
 pub const CREATE: &str = "Create session";
+pub const NO_AGENTS: &str = "No supported coding agent found";
+pub const NO_AGENTS_HINT: &str =
+    "Install Claude Code, Codex, OpenCode or Antigravity, then check again.";
 pub const NO_RUNNERS: &str = "No coding agent found. Install one and reopen New session.";
 pub const GUIDED_DETAIL: &str = "Research, plan, then implement. You can read the plan first.";
 pub const OPEN_DETAIL: &str = "No set workflow. You can switch to guided at any point.";
@@ -350,6 +382,15 @@ pub fn base_for(id: &str, branch: &str) -> String {
 }
 pub fn picked_count(n: usize) -> String {
     format!("{n} picked")
+}
+pub fn picked_names(count: &str, names: &str) -> String {
+    format!("{count}: {names}")
+}
+pub fn cloning(percent: i32) -> String {
+    format!("{CLONING}, {percent}%")
+}
+pub fn access_to(id: &str) -> String {
+    format!("Access to {id}")
 }
 pub fn role_for(id: &str, editing: bool) -> String {
     if editing {
@@ -826,7 +867,10 @@ pub(crate) mod prefs {
     pub const SHOW_CONFIG: &str = "Show config";
     pub const HIDE_CONFIG: &str = "Hide config";
     pub const INSTALL: &str = "Install";
-    pub const INSTALLED: &str = "Installed Linear integration";
+    pub const INSTALLED: &str = "Installed";
+    pub fn by_hand(path: &str) -> String {
+        format!("To install it yourself, put this in {path}, and keep any other keys.")
+    }
     pub const LINEAR_HINT: &str = "Adds qrouton under Work on issue in Linear’s desktop app.";
     pub const NAME: &str = "Name";
     pub const SHARED: &str = "Shared folder";
@@ -854,15 +898,16 @@ pub(crate) mod prefs {
     pub const READY_HINT: &str = "Searches all your thoughts folders.";
     pub const ABSENT: &str = "Ollama isn’t installed";
     pub const ABSENT_HINT: &str = "Search matches exact words until you install and open it.";
+    /// The script also works on a Mac, so it suits another machine of either kind.
     pub const fn ollama_install(here: bool) -> &'static str {
-        if !here {
-            "https://ollama.com/download"
-        } else if cfg!(target_os = "macos") {
+        if here && cfg!(target_os = "macos") {
             "brew install ollama"
         } else {
-            "https://ollama.com/download/linux"
+            "curl -fsSL https://ollama.com/install.sh | sh"
         }
     }
+    pub const OLLAMA_PAGE: &str = "ollama.com/download";
+    pub const OR_DOWNLOAD: &str = "Or download it from";
     pub const STOPPED: &str = "Ollama isn’t running";
     pub const STOPPED_HINT: &str = "Search matches exact words until you open the app or run this.";
     pub const MISSING_MODEL: &str = "Search model isn’t installed";

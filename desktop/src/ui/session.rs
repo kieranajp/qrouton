@@ -373,6 +373,28 @@ fn basename(name: &str) -> &str {
     name.rsplit('/').next().unwrap_or(name)
 }
 
+/// Repository names without their owners, except where two repositories would look the same.
+pub(crate) struct ShortNames<'a>(HashMap<&'a str, Option<&'a str>>);
+
+impl<'a> ShortNames<'a> {
+    pub fn new(repos: impl Iterator<Item = &'a str>) -> Self {
+        let mut names = HashMap::new();
+        for full in repos {
+            let first = names.entry(basename(full)).or_insert(Some(full));
+            if *first != Some(full) {
+                *first = None;
+            }
+        }
+        Self(names)
+    }
+    pub fn of(&self, full: &'a str) -> &'a str {
+        match self.0.get(basename(full)) {
+            Some(None) => full,
+            _ => basename(full),
+        }
+    }
+}
+
 pub(crate) fn age(opened: SystemTime, now: SystemTime) -> Option<SharedString> {
     let minutes = now.duration_since(opened).ok()?.as_secs() / 60;
     let (interval, suffix) = match minutes {
@@ -450,24 +472,12 @@ impl SessionContent {
         self.sticker.as_ref().map(Corner::render)
     }
     pub(crate) fn prepare(sessions: &[SessionRow], stickers: &[Sticker]) -> Vec<Self> {
-        let mut names = HashMap::new();
-        for full in sessions.iter().flat_map(editing_repos) {
-            let first = names.entry(basename(full)).or_insert(Some(full));
-            if *first != Some(full) {
-                *first = None;
-            }
-        }
+        let names = ShortNames::new(sessions.iter().flat_map(editing_repos));
         let pulse = Pulse::default();
         sessions
             .iter()
             .map(|session| {
-                let label = editing_repos(session).next().map(|full| {
-                    if names[basename(full)].is_none() {
-                        full
-                    } else {
-                        basename(full)
-                    }
-                });
+                let label = editing_repos(session).next().map(|full| names.of(full));
                 Self::build(session, stickers, label, pulse.clone())
             })
             .collect()
@@ -554,6 +564,14 @@ impl SessionContent {
         }
     }
 
+    /// What the session is doing, with how long ago an idle one was opened.
+    pub(crate) fn state(&self) -> String {
+        match &self.age {
+            Some(age) => format!("{}, {age}", self.status.0),
+            None => self.status.0.to_string(),
+        }
+    }
+
     /// No agent is running, so the row is short and dimmed, and says when it was last opened.
     fn idle(&self) -> bool {
         matches!(self.status.1, Tone::Idle)
@@ -629,9 +647,9 @@ impl SessionContent {
                     .child(detail)
             }));
             let (label, tone) = if opening {
-                (crate::strings::OPENING, Tone::Quiet)
+                (crate::strings::OPENING.to_owned(), Tone::Quiet)
             } else {
-                (self.status.0.as_str(), self.status.1)
+                (self.state(), self.status.1)
             };
             let mut status = div()
                 .min_w_0()
@@ -650,7 +668,7 @@ impl SessionContent {
                 }
                 _ => {}
             }
-            facts = facts.child(status.child(label.to_owned()));
+            facts = facts.child(status.child(label));
         }
         if self.documents > 0 {
             facts = facts.child(count(self.documents, Icon::Doc, SESSION_DOC));
@@ -808,8 +826,8 @@ fn repository_label(session: &SessionRow, label: &str) -> SharedString {
     }
 }
 
-/// The colour of a live row’s status words. Unread is butter here and nowhere else.
-fn row_ink(tone: Tone) -> u32 {
+/// The colour of a session’s status words, in the sidebar and on the Dashboard.
+pub(crate) fn row_ink(tone: Tone) -> u32 {
     match tone {
         Tone::Unread | Tone::Warning => GOLD,
         Tone::YourTurn | Tone::Working => BRIGHT,
@@ -928,10 +946,14 @@ impl Control {
                         rgb(if option.selected { BLUE } else { STANDARD.edge }).into(),
                     )])
                     .child(icon(Icon::Dashboard, ON_KEY))
-                    .child(highlighted(
-                        crate::strings::DASHBOARD.into(),
-                        &option.hit.name,
-                    ))
+                    .child(
+                        key_text(div(), false, false)
+                            .text_color(rgb(STANDARD.label))
+                            .child(highlighted(
+                                crate::strings::DASHBOARD.into(),
+                                &option.hit.name,
+                            )),
+                    )
                     .when(option.current, |el| {
                         el.aria_description("Current")
                             .child(menu_caption().child("Current"))

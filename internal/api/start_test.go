@@ -34,7 +34,7 @@ func (f *fakeLauncher) Agent(req core.AgentRequest) (core.AgentCommand, error) {
 	return core.AgentCommand{Argv: []string{"/bin/cat"}, Env: os.Environ(), RunnerID: req.RunnerID, ProfileID: req.ProfileID}, nil
 }
 func (f *fakeLauncher) Shell(string) []string { return nil }
-func (f *fakeLauncher) Document(string, string) (workbench.WindowOptions, error) {
+func (f *fakeLauncher) Document(string, string, int) (workbench.WindowOptions, error) {
 	return workbench.WindowOptions{}, core.ErrNoEditorCommand
 }
 func (f *fakeLauncher) Runners() ([]assembly.Runner, error) { return f.runners, nil }

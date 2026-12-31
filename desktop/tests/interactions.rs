@@ -2977,26 +2977,28 @@ fn audit_finding_values_render_markdown_and_keep_review_actions(cx: &mut TestApp
     click(cx, "finding-0");
     let detail = tree(cx);
     let rendered = "HTML Standard defines evenodd.";
-    for label in [rendered, "More evidence.", "Fails step 2.", "Use Path2D."] {
+    for label in [rendered, "More evidence.", "Use Path2D."] {
         accessible(&detail, "Paragraph", label);
     }
-    assert!(cx.debug_bounds("document-plan-12").is_none());
+    for hidden in ["document-plan-10", "document-plan-12"] {
+        assert!(cx.debug_bounds(hidden).is_none());
+    }
     let line = cx.debug_bounds("document-plan-8").unwrap();
     cx.simulate_click(
         point(line.left() + px(8.), line.center().y),
         Default::default(),
     );
     assert_eq!(cx.opened_url().as_deref(), Some(url));
-    click(cx, "location-0");
-    assert_eq!(
-        cx.read_from_clipboard().unwrap().text().as_deref(),
-        Some("map.js:160")
-    );
+    accessible(&detail, "Button", "Open map.js:160");
     click(cx, "why-finding");
-    accessible(&tree(cx), "Paragraph", "Canvas API");
+    let detail = tree(cx);
+    accessible(&detail, "Button", "Hide details");
+    for label in ["Fails step 2.", "Canvas API"] {
+        accessible(&detail, "Paragraph", label);
+    }
 
     for (query, expected) in [
-        ("evenodd", format!("Evidence: {rendered}")),
+        ("evenodd", rendered.to_owned()),
         ("ispointinpath", evidence),
     ] {
         cx.simulate_keystrokes(FIND);
@@ -3057,7 +3059,7 @@ fn the_audit_opens_ranked_with_every_number_and_keyboard_triage_uses_the_origina
     cx.run_until_parked();
     assert!(cx.debug_bounds("reapply").is_none());
     click(cx, "copy-draft");
-    assert_eq!(cx.read_from_clipboard().unwrap().text().unwrap(), "accept");
+    assert_eq!(cx.read_from_clipboard().unwrap().text().unwrap(), "Accept");
 }
 
 #[gpui::test]
@@ -3077,7 +3079,7 @@ fn audit_jump_skips_saved_findings_and_returns_focus_to_the_same_key_after_reran
     }
     let source = format!("{audit}### F37 — Last\nImpact: high\nTriage:\n");
     show_structured(&sender, cx, "AUDIT", &source);
-    accessible(&tree(cx), "Status", "Accepted: F9");
+    accessible(&tree(cx), "Status", "1 accepted, 1 to decide");
     cx.simulate_keystrokes("f6");
     tab_to(cx, "High impact · 1 to decide");
     press(cx, "space");
@@ -3131,7 +3133,7 @@ fn audit_sections_head_the_list_and_jump_to_their_first_undecided_finding(cx: &m
         assert_eq!(accessible(&list, "Button", row)["description"], description);
     }
     assert!(accessible(&list, "Button", "F3    First setting")["description"].is_null());
-    accessible(&list, "Status", "Accepted: F3");
+    accessible(&list, "Status", "1 accepted, 2 to decide");
     cx.simulate_keystrokes("f6");
     tab_to(cx, "Settings · 1 to decide");
     press(cx, "space");
@@ -3187,12 +3189,112 @@ fn audit_custom_fields_stay_visible_while_the_reasons_are_closed(cx: &mut TestAp
     let (_, sender, cx) = review_spec(cx, "");
     show_screens(&sender, cx);
     click(cx, "finding-0");
+    tree(cx);
+    assert!(cx.debug_bounds("why-finding").is_none());
+    let sure = SCREENS.replace("Impact: high", "Confidence: low\nImpact: high");
+    show_structured(&sender, cx, "AUDIT", &sure);
     let detail = tree(cx);
     accessible(&detail, "Paragraph", "a blue key");
     assert!(cx.debug_bounds("document-plan-8").is_none());
     click(cx, "why-finding");
     tree(cx);
     assert!(cx.debug_bounds("document-plan-8").is_some());
+    assert!(cx.debug_bounds("document-plan-9").is_none());
+}
+
+// Catches a search, a pointed line or a copy that lands on the row the line has in the file.
+#[gpui::test]
+fn a_finding_reads_evidence_first_and_find_still_lands_on_its_line(cx: &mut TestAppContext) {
+    let (_, sender, cx) = review_spec(cx, "");
+    let proof: String = (1..=40).map(|n| format!("\nProof {n}.\n")).collect();
+    let text = format!(
+        "# Review\n## Tests\n### F1 — Retry\nTell: tests\nLocations: map.js:160\n\
+         Evidence: It passes.\n{proof}Verdict: rot\n\nIt never fails.\nExpected: a failure\n\
+         Proposed fix: Use a signature.\nBehaviour risk: safe\nImpact: high\nTriage:\n"
+    );
+    let line = |start: &str| text.lines().position(|l| l.starts_with(start)).unwrap();
+    let send = |at: usize| {
+        sender.send_modify(|v| {
+            let doc = Arc::make_mut(v.documents.get_mut("plan").unwrap());
+            doc.kind = Some("AUDIT".into());
+            doc.tells = vec!["Tests".into()];
+            doc.fields = vec!["Expected".into()];
+            doc.hash = format!("audit {at}");
+            doc.text = text.clone();
+            doc.line = at as i32;
+        });
+    };
+    let row = |n: usize| &*Box::leak(format!("document-plan-{n}").into_boxed_str());
+    let shown = |cx: &mut VisualTestContext, id: &'static str| {
+        tree(cx);
+        tree(cx);
+        let top = cx.debug_bounds("finding-index").unwrap().bottom();
+        let bottom = cx.debug_bounds("review-note").unwrap().top();
+        cx.debug_bounds(id)
+            .is_some_and(|b| b.size.height > gpui::px(0.) && b.top() >= top && b.bottom() <= bottom)
+    };
+    send(0);
+    cx.run_until_parked();
+    click(cx, "finding-0");
+    assert!(shown(cx, row(line("Evidence"))));
+    assert!(!shown(cx, "location-0"));
+
+    for (query, id) in [
+        ("map.js", "location-0"),
+        ("proof 40", row(line("Proof 40"))),
+        ("a failure", row(line("Expected"))),
+        ("never fails", row(line("It never"))),
+    ] {
+        search(cx, query);
+        assert!(shown(cx, id), "{query}");
+        press(cx, "escape");
+    }
+    click(cx, "review-index");
+    let pointed = line("Expected");
+    send(pointed + 1);
+    cx.run_until_parked();
+    assert!(shown(cx, row(pointed)));
+    let above = cx.debug_bounds(row(line("Behaviour"))).unwrap();
+    assert!(above.top() < cx.debug_bounds(row(pointed)).unwrap().top());
+
+    let doc = sender.0.borrow().documents["plan"].clone();
+    let mut reader = Reader::new(doc);
+    let at = |word: &str| text.find(word).unwrap();
+    // The reader moves up from the fix to the end of the evidence, which the file keeps apart.
+    reader.at(at("a signature"), true);
+    reader.at(at("40."), false);
+    assert_eq!(
+        reader.selected(),
+        "40.\nLocations: map.js:160\nProposed fix: Use "
+    );
+    reader.select_all();
+    assert_eq!(reader.selected(), text);
+}
+
+// Catches a broken or half-written audit that looks like a good result.
+#[gpui::test]
+fn an_audit_with_problems_never_says_nothing_to_fix(cx: &mut TestAppContext) {
+    let (_, sender, cx) = review_spec(cx, "");
+    let good = "# Review\n## Summary\n\nNo weak tests.\n\nMore.\n## Tests\nNone.\n";
+    for (text, problem, clean) in [
+        (good, None, true),
+        (good, Some("No heading is called Tests."), false),
+        ("# Review\n## Summary\n\n## Tests\n", None, false),
+        ("# Review\n## Tests\nNone.\n", None, false),
+    ] {
+        sender.send_modify(|v| {
+            let doc = Arc::make_mut(v.documents.get_mut("plan").unwrap());
+            doc.problems = problem.into_iter().map(String::from).collect();
+            doc.hash = format!("{clean} {}", text.len());
+        });
+        show_structured(&sender, cx, "AUDIT", text);
+        let page = tree(cx).to_string();
+        assert_eq!(cx.debug_bounds("nothing-to-fix").is_some(), clean, "{text}");
+        if text == good {
+            assert_eq!(page.contains("More."), !clean, "{problem:?}");
+            assert!(page.contains("No weak tests."));
+        }
+    }
 }
 
 /// Catches the notice missing from a view, or taking the keyboard or the text's space.
@@ -3387,6 +3489,243 @@ fn an_unknown_pull_request_claims_no_state(cx: &mut TestAppContext) {
     );
 }
 
+/// Types into Find, which the last keys must have left closed.
+fn search(cx: &mut VisualTestContext, query: &str) {
+    cx.simulate_keystrokes(FIND);
+    cx.simulate_input(query);
+    cx.run_until_parked();
+}
+
+// Catches a found to-do losing its keys, and a tick that lands on the item that was open.
+#[gpui::test]
+fn a_todo_found_by_a_search_can_be_ticked_and_opened(cx: &mut TestAppContext) {
+    let (_root, sender, cx) = review_spec(cx, "");
+    let list = "# Tasks\n## Ship\n- [ ] First\n- [ ] Second — for Priya\n  - Run: `make check`\n- [ ] Third\n";
+    for (query, title) in [
+        ("second", "Second"),
+        ("priya", "Second"),
+        ("make", "Second"),
+    ] {
+        show_structured(&sender, cx, "TODO", list);
+        search(cx, query);
+        let found = tree(cx);
+        accessible(&found, "Button", "Ship · 3 left");
+        assert_eq!(accessible(&found, "Button", title)["selected"], true);
+        accessible(&found, "Button", "Not needed");
+        accessible(&found, "Button", "Copy");
+        assert!(cx.debug_bounds("document-plan-3").is_none(), "{query}");
+        // The heading of a group keeps its count too.
+        cx.simulate_keystrokes("escape");
+    }
+    search(cx, "third");
+    click(cx, "tick-3");
+    cx.run_until_parked();
+    let ticked = tree(cx);
+    let says = |title: &str| accessible(&ticked, "Button", title)["description"].to_string();
+    assert!(says("Second").contains("Not saved"), "{}", says("Second"));
+    assert!(!says("Third").contains("Not saved"));
+    assert!(!says("First").contains("Not saved"));
+    cx.simulate_keystrokes("escape");
+    search(cx, "ship");
+    accessible(&tree(cx), "Button", "Ship · 3 left");
+    click(cx, "review-line-2");
+    assert_eq!(accessible(&tree(cx), "Button", "First")["selected"], true);
+}
+
+// Catches a draft lost to Find, and letters typed there that answer a to-do or enter its note.
+#[gpui::test]
+fn opening_find_keeps_a_note_and_typing_there_answers_nothing(cx: &mut TestAppContext) {
+    let (root, _sender, cx) = typing(cx, "for Priya");
+    cx.simulate_keystrokes(FIND);
+    cx.simulate_input("mine x");
+    assert_eq!(note(&root, cx), "mine x");
+    cx.simulate_keystrokes("space");
+    cx.run_until_parked();
+    let page = tree(cx);
+    accessible(&page, "Status", "0 of 2 finished");
+    assert_eq!(accessible(&page, "CheckBox", "Mine")["toggled"], "False");
+    assert_eq!(accessible(&page, "CheckBox", "Theirs")["toggled"], "False");
+    cx.simulate_keystrokes("escape");
+    tree(cx);
+    click(cx, "review-note");
+    assert_eq!(note(&root, cx), "for Priya");
+    assert!(cx.debug_bounds("workbench-notice").is_none());
+}
+
+// Catches sections left open behind a search, and one closed that someone had opened.
+#[gpui::test]
+fn find_opens_one_section_at_a_time(cx: &mut TestAppContext) {
+    let (_, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    let text = "# Research\n## Summary\nAlways\n## Input\nsun\n## Output\nsecond\n## Rest\nsecond\n## Mine\nhand";
+    show_structured(&sender, cx, "RESEARCH", text);
+    click(cx, "section-4");
+    let open = |cx: &mut VisualTestContext| {
+        let page = tree(cx);
+        ["Input", "Output", "Rest", "Mine"]
+            .map(|title| accessible(&page, "Button", title)["expanded"] == true)
+    };
+    assert_eq!(open(cx), [false, false, false, true]);
+    cx.simulate_keystrokes(FIND);
+    cx.simulate_keystrokes("s");
+    assert_eq!(open(cx), [false, false, false, true]);
+    cx.simulate_keystrokes("enter enter enter");
+    assert_eq!(open(cx), [true, false, false, true]);
+    cx.simulate_keystrokes("e c");
+    assert_eq!(open(cx), [false, true, false, true]);
+    assert_eq!(
+        accessible(&tree(cx), "Button", "Rest")["description"],
+        "1 match"
+    );
+    cx.simulate_keystrokes("enter");
+    assert_eq!(open(cx), [false, false, true, true]);
+    cx.simulate_keystrokes("x");
+    assert_eq!(open(cx), [false, false, false, true]);
+    cx.simulate_keystrokes("backspace escape");
+    assert_eq!(open(cx), [false, true, false, true]);
+    // A title that matches is still the key that opens its section.
+    search(cx, "rest");
+    assert_eq!(open(cx), [false, true, true, true]);
+}
+
+// Catches the numbers scrolling away with the list, or showing over the plain document.
+#[gpui::test]
+fn finding_numbers_stay_put_while_the_audit_scrolls(cx: &mut TestAppContext) {
+    let (_, sender, cx) = review_spec(cx, "");
+    show_screens(&sender, cx);
+    let rows = "### F9 — Filler\nTriage:\n".repeat(60);
+    show_structured(&sender, cx, "AUDIT", &format!("{SCREENS}{rows}"));
+    let index = cx.debug_bounds("finding-index").unwrap();
+    let title = cx.debug_bounds("document-plan-0").unwrap();
+    cx.simulate_event(gpui::ScrollEvent {
+        position: title.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-30.))),
+        ..Default::default()
+    });
+    tree(cx);
+    assert!(cx.debug_bounds("document-plan-0").unwrap().top() < title.top());
+    assert_eq!(cx.debug_bounds("finding-index").unwrap(), index);
+    click(cx, "plain-document");
+    tree(cx);
+    assert!(cx.debug_bounds("finding-index").is_none());
+}
+
+// Catches a key meant for a finding reaching the agent, and one meant for the agent moving a finding.
+#[gpui::test]
+fn finding_keys_step_and_escape_returns_to_the_list(cx: &mut TestAppContext) {
+    let (root, sender, cx) = review_spec(cx, "");
+    show_screens(&sender, cx);
+    let at = |cx: &mut VisualTestContext, place: &str| {
+        accessible(&tree(cx), "Status", place);
+    };
+    let listed = |cx: &mut VisualTestContext| cx.debug_bounds("review-index").is_none();
+    let quiet = |cx: &mut VisualTestContext| cx.debug_bounds("workbench-notice").is_none();
+    let (first, second) = (
+        "Menus · 1 of 2 · High impact",
+        "Menus · 2 of 2 · Low impact",
+    );
+    click(cx, "finding-0");
+    at(cx, first);
+    press(cx, "left");
+    at(cx, first);
+    press(cx, "right");
+    at(cx, second);
+    // A held key goes on to the last finding and stops there.
+    for _ in 0..5 {
+        cx.simulate_event(gpui::KeyDownEvent {
+            keystroke: Keystroke::parse("right").unwrap(),
+            is_held: true,
+            prefer_character_input: false,
+        });
+    }
+    at(cx, "Settings · 2 of 2");
+    press(cx, "ctrl-left");
+    at(cx, "Settings · 2 of 2");
+    for _ in 0..3 {
+        press(cx, "left");
+    }
+    at(cx, first);
+
+    // A note takes the arrows, and Escape leaves it before the finding.
+    click(cx, "review-note");
+    cx.simulate_input("ab");
+    press(cx, "left");
+    cx.simulate_input("c");
+    assert_eq!(note(&root, cx), "acb");
+    at(cx, first);
+    press(cx, "escape");
+    at(cx, first);
+    assert!(!listed(cx));
+
+    // So does Find.
+    search(cx, "high menu");
+    press(cx, "right");
+    press(cx, "escape");
+    assert!(!listed(cx));
+    assert_eq!(note(&root, cx), "");
+
+    // A key that has the focus does not cost Escape a second press.
+    cx.simulate_keystrokes("f6");
+    tab_to(cx, "Accept");
+    press(cx, "escape");
+    tree(cx);
+    assert!(listed(cx));
+    cx.simulate_input("q");
+    assert!(quiet(cx));
+
+    click(cx, "finding-0");
+    tree(cx);
+    press(cx, "escape");
+    tree(cx);
+    assert!(listed(cx));
+    cx.simulate_input("q");
+    assert!(quiet(cx));
+    // Escape in the list leaves the document. A repeat of it goes no further.
+    cx.simulate_keystrokes("escape");
+    cx.simulate_event(gpui::KeyDownEvent {
+        keystroke: Keystroke::parse("escape").unwrap(),
+        is_held: true,
+        prefer_character_input: false,
+    });
+    assert!(quiet(cx));
+
+    // The terminal has the keyboard now, so its arrows leave the finding alone.
+    click(cx, "finding-0");
+    tree(cx);
+    click(cx, "grid-provider");
+    press(cx, "right");
+    at(cx, first);
+    assert!(!quiet(cx));
+}
+
+// Catches a kept draft that is cut short, or named by the word the file uses.
+#[gpui::test]
+fn a_kept_draft_names_its_item_and_never_an_internal_choice(cx: &mut TestAppContext) {
+    let (_root, sender, cx) = typing(cx, "ask Priya");
+    let gone = LIST.replace("Mine", "Rewritten");
+    let says = |cx: &mut VisualTestContext| {
+        let page = tree(cx);
+        let reason = "The agent changed or removed an item while you were editing it";
+        accessible(&page, "Alert", reason)["description"].clone()
+    };
+    cx.simulate_keystrokes("enter");
+    show_structured(&sender, cx, "TODO", &gone);
+    click(cx, "copy-draft");
+    let copied = |cx: &mut VisualTestContext| cx.read_from_clipboard().unwrap().text().unwrap();
+    assert_eq!(copied(cx), "ask Priya");
+    assert_eq!(says(cx), "Mine. Your note is safe: “ask Priya”");
+    click(cx, "discard-draft");
+    show_structured(&sender, cx, "TODO", LIST);
+    click(cx, "review-line-1");
+    tree(cx);
+    click(cx, "skipped");
+    cx.run_until_parked();
+    show_structured(&sender, cx, "TODO", &gone);
+    assert_eq!(says(cx), "Mine. Your choice is safe: Not needed");
+    click(cx, "copy-draft");
+    assert_eq!(copied(cx), "Not needed");
+}
+
 const LIST: &str = "# Tasks\n- [ ] Mine\n- [ ] Theirs\n";
 
 /// Opens a to-do list with a note open on its first item, beside a terminal that takes keys.
@@ -3441,7 +3780,7 @@ fn typing_a_note_continues_while_the_file_changes(cx: &mut TestAppContext) {
     click(cx, "copy-draft");
     assert_eq!(
         cx.read_from_clipboard().unwrap().text().unwrap(),
-        "open\nabc仮efgd"
+        "abc仮efgd"
     );
     assert!(cx.debug_bounds("workbench-notice").is_none());
 }
@@ -4174,7 +4513,25 @@ fn spec_round_trip_restores_question_and_settled_decisions_cannot_send(cx: &mut 
     click(cx, "next-question");
     accessible(&tree(cx), "Status", "Open");
     click(cx, "marker-3");
-    accessible(&tree(cx), "Paragraph", "Chosen: Repeat");
+    for query in ["Repeat", "chosen", "hosen: Rep", "rejected", "rejected: n"] {
+        search(cx, query);
+        let found = tree(cx);
+        let count = accessible(&found, "Status", "Find matches")["value"].clone();
+        assert_eq!(count, "1 of 1", "{query}");
+        let raw = query.contains(':');
+        let row = if query.contains("rej") {
+            "Rejected"
+        } else {
+            "Chosen"
+        };
+        assert_eq!(
+            found.to_string().contains(&format!("{row}: ")),
+            raw,
+            "{query}"
+        );
+        press(cx, "escape");
+    }
+    accessible(&tree(cx), "Paragraph", "Repeat");
     assert!(cx.debug_bounds("review-note").is_none());
     click(cx, "back-question");
     accessible(&tree(cx), "Status", "Open");
@@ -4199,7 +4556,7 @@ fn spec_round_trip_restores_question_and_settled_decisions_cannot_send(cx: &mut 
     tree(cx);
     assert!(cx.debug_bounds("send-review").is_none());
     click(cx, "chapter-0");
-    accessible(&tree(cx), "Paragraph", "Rejected: Never");
+    accessible(&tree(cx), "Paragraph", "Rejected Never");
 }
 
 #[gpui::test]
@@ -5646,6 +6003,7 @@ fn crowded_tabs_protect_the_active_caption_and_keep_moves_out_of_the_dropdown(
                         0 => "Overview".into(),
                         1 if shell => "shell".into(),
                         1 => "Qrouton desktop design and layout".into(),
+                        2 => "Release".into(),
                         _ => format!("Shared components and document tools {i}"),
                     },
                     pinned: i == 0,
@@ -5709,6 +6067,51 @@ fn crowded_tabs_protect_the_active_caption_and_keep_moves_out_of_the_dropdown(
         crowded,
         cx.debug_bounds("tab-caption-Api").unwrap().size.width
     );
+}
+
+/// Catches a short name cut to an ellipsis because a long title beside it took the room.
+#[gpui::test]
+fn a_short_tab_name_stays_whole_beside_long_titles(cx: &mut TestAppContext) {
+    use gpui::{px, size};
+    let (_, sender, cx) = setup(cx);
+    let names = |view: &mut View, long: usize| {
+        let short = ["shell", "go test"].map(|name| (name.to_owned(), "terminal"));
+        let titles = (0..long).map(|i| {
+            (
+                format!("Reuse the refund key on every retry {i}"),
+                "document",
+            )
+        });
+        view.surfaces.tabs = titles
+            .chain(short)
+            .map(|(label, kind)| Tab {
+                id: label.clone(),
+                label,
+                kind: kind.into(),
+                ..Default::default()
+            })
+            .collect();
+        view.surfaces.selected = view.surfaces.tabs[0].id.clone();
+    };
+    cx.simulate_resize(size(px(1908.), px(900.)));
+    sender.send_modify(|view| names(view, 1));
+    cx.run_until_parked();
+    let captions = ["tab-caption-shell", "tab-caption-go test"];
+    let whole = captions.map(|id| cx.debug_bounds(id).unwrap().size.width);
+    cx.simulate_resize(size(px(1440.), px(900.)));
+    for long in 1..4 {
+        sender.send_modify(|view| names(view, long));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        for (id, whole) in captions.into_iter().zip(whole) {
+            if let Some(caption) = cx.debug_bounds(id) {
+                assert_eq!(caption.size.width, whole, "{id} beside {long}");
+            }
+        }
+        if long == 1 {
+            assert!(cx.debug_bounds(captions[0]).is_some());
+        }
+    }
 }
 
 #[gpui::test]
@@ -6773,4 +7176,73 @@ fn a_diagram_that_is_not_drawn_yet_touches_its_source(cx: &mut TestAppContext) {
     };
     assert_eq!(gap(cx, "d2"), gpui::px(0.));
     assert!(gap(cx, "sh") > gpui::px(0.));
+}
+
+// Catches a new session with no title, or one that repeats its branch under each repository.
+#[gpui::test]
+fn a_session_without_a_summary_shows_its_name_and_one_branch(cx: &mut TestAppContext) {
+    let (_root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    sender.send_modify(|view| {
+        view.surfaces.tabs = vec![Tab {
+            id: "home".into(),
+            kind: "overview".into(),
+            label: "Overview".into(),
+            pinned: true,
+            ..Default::default()
+        }];
+        view.surfaces.selected = "home".into();
+        view.chrome.branch = "feat/retries".into();
+        view.chrome.sessions.push(SessionRow {
+            slug: "first".into(),
+            name: "Webhook retries".into(),
+            ..Default::default()
+        });
+    });
+    cx.run_until_parked();
+    let t = tree(cx);
+    accessible(&t, "Heading", "Webhook retries");
+    assert!(cx.debug_bounds("tier-Branch").is_none());
+    sender.send_modify(|view| {
+        view.chrome.session_summary = Some(qrouton_rpc::v1::SessionSummary {
+            text: "Retry failed webhooks.".into(),
+            ..Default::default()
+        });
+    });
+    cx.run_until_parked();
+    tree(cx);
+    assert!(cx.debug_bounds("session-title").is_none());
+    assert!(cx.debug_bounds("tier-Branch").is_some());
+}
+
+// Catches a copy that loses the end of a path, because the row shows less than the file has.
+#[gpui::test]
+fn a_path_cut_at_its_start_is_still_copied_whole(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, MouseButton::Left, point, px, size};
+    let (_root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(size(px(1000.), px(900.)));
+    let path = format!("{}é/retry.go", "packages/dashboard/src/".repeat(8));
+    let text = format!("diff --git a/{path} b/{path}\n@@ -1 +1 @@\n+x\n");
+    sender.send_modify(|view| {
+        let doc = Arc::make_mut(view.documents.get_mut("plan").unwrap());
+        (doc.format, doc.text) = ("diff".into(), text);
+    });
+    cx.run_until_parked();
+    tree(cx);
+    let row = cx.debug_bounds("document-plan-0").unwrap();
+    let facts = cx.debug_bounds("file-facts-0").unwrap();
+    assert!(row.right() <= facts.left(), "the path covers the counts");
+    let y = row.top() + px(10.);
+    let (from, to) = (point(row.left(), y), point(row.right() - px(1.), y));
+    cx.simulate_mouse_down(from, Left, Modifiers::default());
+    cx.simulate_mouse_move(to, Left, Modifiers::default());
+    cx.simulate_mouse_up(to, Left, Modifiers::default());
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-c"
+    } else {
+        "ctrl-c"
+    });
+    let copied = cx.read_from_clipboard().and_then(|item| item.text());
+    assert!(copied.is_some_and(|text| text.ends_with("é/retry.go") && path.ends_with(&text)));
 }

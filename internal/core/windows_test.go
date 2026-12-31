@@ -2,6 +2,7 @@ package core
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -1791,7 +1792,7 @@ func TestOpeningADocumentAtALineMovesTheOpenTabThere(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w.newDocument = func(*SessionState, string) (workbench.WindowOptions, error) {
+	w.newDocument = func(*SessionState, string, int) (workbench.WindowOptions, error) {
 		t.Fatal("a second tab opened on a document already up")
 		return workbench.WindowOptions{}, nil
 	}
@@ -1820,6 +1821,43 @@ func TestOpeningADocumentAtALineMovesTheOpenTabThere(t *testing.T) {
 	}
 }
 
+// Catches a second line of a file landing in the editor tab that is still at the first, or a
+// repeated press opening another copy.
+func TestEachLineOfAFileGetsOneEditorTab(t *testing.T) {
+	t.Parallel()
+	w, _ := testWindows(t)
+	w.newDocument = func(_ *SessionState, name string, line int) (workbench.WindowOptions, error) {
+		return workbench.WindowOptions{
+			Kind: workbench.KindTerminal, Label: "Editor", Command: []string{"/bin/cat"},
+			Source: fmt.Sprintf("src/api/%s:%d", name, line),
+		}, nil
+	}
+	if _, err := w.openWindow(w.shown(), workbench.WindowOptions{
+		Kind: workbench.KindTerminal, Label: "Editor", Source: "send.go", Command: []string{"/bin/cat"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	open := func(line int) string {
+		t.Helper()
+		id, err := w.OpenDocumentAt(w.shown().Slug(), "send.go", line)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	first, second := open(41), open(327)
+	// Nothing drives a tab that takes no keyboard, so an editor must run by itself.
+	if err := w.Write(first, []byte("x")); err != nil {
+		t.Fatalf("the editor did not start: %v", err)
+	}
+	if first == second || open(41) != first || len(w.list()) != 3 {
+		t.Fatalf("line 41 opened %q, line 327 %q, windows %v", first, second, w.list())
+	}
+	if selected := w.Surfaces(w.shown().Slug()).Selected; selected != first {
+		t.Fatalf("selected %q, want %q", selected, first)
+	}
+}
+
 // Catches a new tab announced before its line is set, so the page's first read
 // of it has no item to mark.
 func TestADocumentOpenedAtALineCarriesItInItsFirstContent(t *testing.T) {
@@ -1845,7 +1883,7 @@ func TestADocumentOpenedAtALineCarriesItInItsFirstContent(t *testing.T) {
 		}
 	}), testRegistry(t, t.TempDir()))
 	t.Cleanup(w.stopAll)
-	w.newDocument = func(*SessionState, string) (workbench.WindowOptions, error) {
+	w.newDocument = func(*SessionState, string, int) (workbench.WindowOptions, error) {
 		return workbench.WindowOptions{Kind: workbench.KindDocument, Label: "Rollout", Source: doc, Content: "- [ ] Merge\n"}, nil
 	}
 
@@ -1916,7 +1954,7 @@ func TestOpeningADocumentAtALineOpensItInTheNamedSession(t *testing.T) {
 	w := newWindows(emitFunc(newFakeClient().Emit), reg)
 	t.Cleanup(w.stopAll)
 	var openedIn *SessionState
-	w.newDocument = func(owner *SessionState, name string) (workbench.WindowOptions, error) {
+	w.newDocument = func(owner *SessionState, name string, _ int) (workbench.WindowOptions, error) {
 		openedIn = owner
 		return workbench.WindowOptions{Kind: workbench.KindDocument, Label: "Rollout", Source: name}, nil
 	}

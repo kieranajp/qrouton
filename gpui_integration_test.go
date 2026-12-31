@@ -342,6 +342,12 @@ func gpuiWorkbench(t *testing.T, demo bool) string {
 		write(filepath.Join(harbour, name), pngData.String())
 	}
 	write(filepath.Join(harbour, "broken.png"), "unreadable image")
+	// Stands in for an editor: it notes what it was asked to open, then waits like one.
+	editor := filepath.Join(cfg.Root, "editor")
+	if err := os.WriteFile(editor, []byte("#!/bin/sh\necho \"$*\" >>\"$0.log\"\nexec cat\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Editor = []string{editor, "+{line}", "{path}"}
 	video := filepath.Join(harbour, "printing.mp4")
 	write(video, "video fixture")
 	if demo {
@@ -605,7 +611,7 @@ printf '%s' "$QROUTON_GPUI_REPLACE.next.grpc"
 		}
 		tests.Env = append(tests.Env, "QROUTON_GPUI_"+name+"="+endpoint)
 	}
-	for _, name := range []string{"TREE", "TABS", "DOCUMENT", "BACKGROUND", "ANSWERS", "DRAW", "GALLERY", "DECK", "COMMAND", "REPORT"} {
+	for _, name := range []string{"TREE", "TABS", "DOCUMENT", "BACKGROUND", "ANSWERS", "DRAW", "GALLERY", "DECK", "COMMAND", "REPORT", "LOCATION"} {
 		endpoint := gpuiWorkbench(t, false)
 		if name == "BACKGROUND" {
 			pid := sessionpaths.AgentPID(filepath.Join(filepath.Dir(endpoint), "orchard"))
@@ -637,6 +643,7 @@ printf '%s' "$QROUTON_GPUI_REPLACE.next.grpc"
 		settings,
 		"vanished_tab_keeps_provider_writable",
 		"a_clicked_command_takes_the_keyboard_and_overview_gives_it_back",
+		"a_location_opens_the_editor_at_its_line",
 		"a_queued_bug_report_can_be_read_and_cancelled",
 		"zoom_is_private_and_keeps_the_same_provider_grant",
 		"nested_agent_activity_and_repository_roles_survive_a_snapshot",

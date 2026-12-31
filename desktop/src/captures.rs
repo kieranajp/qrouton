@@ -402,8 +402,9 @@ fn review(this: &mut Workbench, op: Op, window: &mut Window, cx: &mut Context<Wo
 }
 
 const NOTE: &str = "# Retry rules\n\nA retry is **safe** when the provider sees the same `Idempotency-Key`.\n\n\
-## Backoff\n\n- Wait 1 s, then double it\n- Give up after 24 hours\n\n\
-| Attempt | Wait |\n|---|---|\n| 1 | 1 s |\n| 2 | 2 s |\n\n\
+## Backoff\n\n- Wait 1 s, then double it, whatever [the provider](https://example.com/retries) says about how long to leave it\n- Give up after 24 hours\n  - Tell the merchant\n\n\
+| Attempt | Wait | Seconds | Rounded once |\n|---|---|---|---|\n| First | One second | 1 | 1.075163 |\n| Second | Two | 2 | 2.15 |\n\n\
+### Checked so far\n\n1. March, all currencies\n2. November\n\n- [x] Refunds\n- [ ] Fees\n\n\
 ```go\nfunc Backoff(n int) time.Duration {\n\treturn time.Second << n\n}\n```\n";
 
 const PLAN: &str = "# One workbench, several clients\n\n\
@@ -420,7 +421,10 @@ You leave a build running on the laptop in one session, check another on the pho
 ## Open questions\n\n\
 ### Q1 — Who can type into a terminal?\n\n- A. Everyone at once\n- B. One driver for each terminal (recommended: you can take over when you need to)\n\nAnswer: B\n\n\
 ### Q2 — Whose viewport should the agent hear about?\n\n- A. The client that is driving\n- B. The last client that moved (recommended: it is the one you are looking at)\n\nAnswer:\n\n\
-## Decisions\n\n### What the clients share\n\nA session owns its tabs. A client chooses what to look at.\n\nWatching costs only the output you ask for.\n";
+## Decisions\n\n### What the clients share\n\nA session owns its tabs. A client chooses what to look at.\n\nWatching costs only the output you ask for.\n\n\
+### Q3 — Who can copy from a terminal?\n\nChosen: B. Copy goes to the client that asked, through `terminal.Copy`. Every other client keeps its own clipboard, so nothing changes under your hands.\n\n\
+Rejected: A. Copy to every client. It would [overwrite a clipboard](https://example.com/clipboard) nobody was looking at.\n\n\
+Rejected: C. Ask each time.\n";
 
 const RESEARCH: &str = "# How do retries work today?\n\n## Summary\n\nThe provider deduplicates requests with the same key.\n\n\
 ## Where are retries sent?\n\nIn `webhooks/send.go`.\n\n## What happens after a restart?\n\nThe queue is read again.\n\n## Open questions\n\n- Does the sandbox deduplicate?\n";
@@ -447,14 +451,19 @@ fn audit() -> String {
         "An unused flag hides the queue",
         "The signing test can’t fail",
     ];
-    let mut text = String::from("# Webhook retries\n\n## Tests\n\n");
+    let mut text = String::from(
+        "# Webhook retries\n\n## Summary\n\nStart with F37. Until it’s fixed, nothing tests the signature.\n\n\
+         Four tools ran.\n\n## Tests\n\n",
+    );
     for n in 1..=38 {
         let impact = ["high", "medium", "low"][n % 3];
         let triage = ["", "accept", "", "defer", "", "reject"][n % 6];
         text.push_str(&format!(
             "### F{n} — {}\nImpact: {impact}\nLocations: `sign/sign_test.go:22`\n\
              Evidence: It compares the signature with itself, so it passes whatever the code does.\n\
+             Verdict: Both sides come from the same call, so they can’t differ.\n\
              Proposed fix: Compare it with a signature from the provider’s docs.\n\
+             Behaviour risk: Safe. Only the test changes.\nConfidence: high\nTell: tests\n\
              Source: The test file\nTriage: {triage}\n\n",
             titles[n % 4]
         ));
@@ -500,6 +509,95 @@ fn spec_question() {
         || reading("SPEC", "S4", SPEC_PATH, SPEC),
         |this, window, cx| review(this, Op::At(1), window, cx),
     );
+    let sizes = [SIZES[1], SIZES[4]];
+    let spec = || reading("SPEC", "S4", SPEC_PATH, SPEC);
+    draw("spec-decision", &sizes, None, spec, |this, window, cx| {
+        review(this, Op::At(3), window, cx)
+    });
+    draw("spec-lost", &sizes, None, spec, |this, window, cx| {
+        review(this, Op::At(1), window, cx);
+        write_note(this, "On each client, not on the daemon", window, cx);
+        review(this, Op::Pick("A".into()), window, cx);
+        rewrite(this, "Whose viewport should", "Which viewport does", cx);
+    });
+}
+
+/// A patch of every repository, with a path too long for its row.
+#[test]
+#[ignore]
+fn diffs() {
+    let text = format!(
+        "\n=== src/merchant-web/ ===\n{}\n=== src/payments-api/ ===\n{DIFF}",
+        DIFF.replace(
+            "refunds/",
+            "packages/dashboard/src/components/refunds/history/"
+        )
+    );
+    let sizes = [SIZES[1], SIZES[4]];
+    let view = |label: &'static str, text: String| {
+        move || {
+            let mut view = reading("DIFF", "", "", &text);
+            view.surfaces.tabs[1].label = label.into();
+            view
+        }
+    };
+    let one = view("diff:payments-api", DIFF.into());
+    draw("diff-repository", &sizes, None, one, |_, _, _| ());
+    let all = || view("diff", text.clone());
+    draw("diff-repositories", &sizes, None, all(), |_, _, _| ());
+    draw("diff-raw", &sizes[..1], None, all(), |this, window, cx| {
+        let raw = Intent::Patch(
+            "page".into(),
+            "saved".into(),
+            crate::document::Patch::Raw(true),
+        );
+        this.run(raw, window, cx);
+    });
+}
+
+/// A session whose agent has not said what it is doing, at the usual width and tiled.
+#[test]
+#[ignore]
+fn new_session_overview() {
+    let sizes = [SIZES[1], (1036., 874., 100), SIZES[4]];
+    let view = || {
+        let mut view = overview_view();
+        view.chrome.session_summary = None;
+        view.chrome.session_brief = None;
+        view
+    };
+    draw("overview-new", &sizes, None, view, |_, _, _| ());
+}
+
+/// A line the agent points at, and a file that is not Markdown.
+#[test]
+#[ignore]
+fn pointed_note() {
+    let sizes = [SIZES[1], SIZES[4]];
+    let note = |line: i32, to: i32| {
+        move || {
+            let mut view = reading("", "", "docs/retries.md", NOTE);
+            let doc = Arc::make_mut(view.documents.get_mut("page").unwrap());
+            (doc.line, doc.to) = (line, to);
+            view
+        }
+    };
+    draw("document-pointed", &sizes, None, note(3, 3), |_, _, _| ());
+    draw(
+        "document-pointed-list",
+        &sizes,
+        None,
+        note(7, 8),
+        |_, _, _| (),
+    );
+    let file = || {
+        let text = "# Limits for the settlement job\n\nsettlement:\n  runs_at: \"02:00\"\n";
+        let mut view = reading("", "", "src/ledger/config/settlement.yaml", text);
+        Arc::make_mut(view.documents.get_mut("page").unwrap()).format = String::new();
+        view.surfaces.tabs[1].format = String::new();
+        view
+    };
+    draw("document-file", &sizes, None, file, |_, _, _| ());
 }
 
 /// Code in a page, in a spec's decision and in an open research section.
@@ -595,6 +693,23 @@ fn audit_finding() {
         || reading("AUDIT", "A1", AUDIT_PATH, &audit()),
         |this, window, cx| review(this, Op::At(3), window, cx),
     );
+    let sizes = [SIZES[1], SIZES[4]];
+    let page = |text: String| move || reading("AUDIT", "A1", AUDIT_PATH, &text);
+    let details = |this: &mut Workbench, window: &mut Window, cx: &mut Context<Workbench>| {
+        review(this, Op::At(3), window, cx);
+        review(this, Op::Reasons, window, cx);
+    };
+    draw("audit-details", &sizes, None, page(audit()), details);
+    let long = audit().replace(
+        "whatever the code does.\n",
+        "whatever the code does.\n\nThe helper signs the body, and the test then calls the same helper.\n",
+    );
+    draw("audit-long-details", &sizes, None, page(long), details);
+    let decided = audit().replace("Triage: \n", "Triage: accept\n");
+    draw("audit-decided", &sizes, None, page(decided), |_, _, _| ());
+    let none = "# Webhook retries\n\n## Summary\n\nThe agent checked for duplicate code, dead code, \
+                hand-written library code and weak tests.\n\n## Tests\n\nNone.\n";
+    draw("audit-none", &sizes, None, page(none.into()), |_, _, _| ());
 }
 
 #[test]
@@ -692,6 +807,17 @@ fn unsaved_decisions() {
         write_note(this, typed, window, cx);
         rewrite(this, "Vault, production", "Vault, live", cx);
     });
+    draw(
+        "todo-kept",
+        &[SIZES[1], SIZES[4]],
+        None,
+        todo,
+        |this, window, cx| {
+            write_note(this, typed, window, cx);
+            review(this, Op::Pick("skipped".into()), window, cx);
+            rewrite(this, "Vault, production", "Vault, live", cx);
+        },
+    );
     window("audit-failed", audit, |this, window, cx| {
         review(this, Op::At(3), window, cx);
         write_note(this, "Only the signer", window, cx);
@@ -733,6 +859,53 @@ fn find() {
             this.run(Intent::Find("page".into()), window, cx);
             this.paste_text(&this.address(), "retries", cx);
         },
+    );
+    let sizes = [SIZES[1], SIZES[4]];
+    for (name, kind, path, text, query) in [
+        (
+            "find-title",
+            "RESEARCH",
+            "retries.md",
+            RESEARCH.to_owned(),
+            "restart",
+        ),
+        (
+            "find-todo",
+            "TODO",
+            TODO_PATH,
+            TODO.to_owned(),
+            "production",
+        ),
+        ("find-audit", "AUDIT", AUDIT_PATH, audit(), "can’t"),
+        (
+            "find-audit-location",
+            "AUDIT",
+            AUDIT_PATH,
+            audit(),
+            "sign_test",
+        ),
+    ] {
+        let view = || reading(kind, "", path, &text);
+        draw(name, &sizes, None, view, |this, window, cx| {
+            this.run(Intent::Find("page".into()), window, cx);
+            this.paste_text(&this.address(), query, cx);
+        });
+    }
+    let below = Pointer {
+        x: 1100.,
+        y: 500.,
+        pressed: false,
+        carried: None,
+        wheel: -400.,
+        rest: Duration::ZERO,
+    };
+    let list = || reading("AUDIT", "A1", AUDIT_PATH, &audit());
+    draw(
+        "audit-scrolled",
+        &sizes[..1],
+        Some(below),
+        list,
+        |_, _, _| (),
     );
 }
 
@@ -818,6 +991,84 @@ fn dashboard() {
     window("dashboard", dashboard_view, |_, _, _| ());
     window("dashboard-states", dashboard_states, |_, _, _| ());
     window("dashboard-progress", dashboard_progress, |_, _, _| ());
+}
+
+/// What the Dashboard says about GitHub, and an empty page once nothing is known.
+#[test]
+#[ignore]
+fn dashboard_github() {
+    let sizes = [(1440., 874., 100), (640., 874., 100)];
+    let first = || {
+        let mut view = dashboard_view();
+        view.mode = Mode::Normal;
+        view
+    };
+    let unknown = |d: &mut v1::DashboardStatus, state: &str| {
+        d.checked_at = None;
+        for session in d.sessions.values_mut() {
+            session.pull_requests.clear();
+            session.pull_state = state.into();
+        }
+    };
+    let later = |minutes: u64| {
+        Some((std::time::SystemTime::now() + Duration::from_secs(minutes * 60)).into())
+    };
+    draw("dashboard-ready", &sizes, None, first, |_, _, _| ());
+    let cases: [(&str, &dyn Fn(&mut v1::DashboardStatus)); 4] = [
+        ("first", &|d| {
+            unknown(d, "pending");
+            d.refreshing = true;
+        }),
+        ("signed-out", &|d| {
+            unknown(d, "pending");
+            d.signed_out = true;
+        }),
+        ("limited", &|d| d.paused_until = later(40)),
+        ("failed", &|d| {
+            d.failed = true;
+            d.checked_at = ago(42);
+        }),
+    ];
+    for (name, change) in cases {
+        let view = || {
+            let mut view = first();
+            change(Arc::make_mut(&mut view.dashboard));
+            view
+        };
+        draw(
+            &format!("dashboard-{name}"),
+            &sizes,
+            None,
+            view,
+            |_, _, _| (),
+        );
+    }
+}
+
+/// Short tab names beside long titles, with the rest under More tabs.
+#[test]
+#[ignore]
+fn full_tab_strip() {
+    let view = || {
+        let mut view = overview_view();
+        for (label, kind) in [
+            ("shell", "terminal"),
+            ("Reuse the refund key on every retry", "document"),
+            ("go test", "terminal"),
+            ("Back off between webhook retries", "document"),
+            ("Sign every retry with a new timestamp", "document"),
+        ] {
+            view.surfaces.tabs.push(v1::Tab {
+                id: label.into(),
+                label: label.into(),
+                kind: kind.into(),
+                ..Default::default()
+            });
+        }
+        view.surfaces.selected = "Reuse the refund key on every retry".into();
+        view
+    };
+    window("tab-strip", view, |_, _, _| ());
 }
 
 /// Sessions whose pull requests are all merged, live, mixed, all closed, or missing.
@@ -1520,12 +1771,61 @@ fn forms() {
         this.add_repos(cx);
         this.sample_picker(repositories(), session(), cx);
     });
+    let two = [SIZES[1], SIZES[4]];
+    for (name, github, menu) in [
+        ("new-session-linear", false, false),
+        ("new-session-github", true, false),
+        ("new-session-github-menu", true, true),
+    ] {
+        draw(name, &two, None, view, |this, _, cx| {
+            draft(this, false, cx);
+            this.sample_ticket(github, menu, cx);
+        });
+    }
+    draw("new-session-search", &two, None, view, |this, _, cx| {
+        draft(this, false, cx);
+        this.sample_query("e", cx);
+    });
+    let news = |name: &str, step: &str, status: &str, percent| v1::AssemblyProgress {
+        repo: format!("harbour/{name}"),
+        step: step.into(),
+        status: status.into(),
+        phase: "Receiving objects".into(),
+        percent,
+        ..Default::default()
+    };
+    draw("new-session-creating", &two, None, view, |this, _, cx| {
+        draft(this, true, cx);
+        let ready = news("payments-api", "worktree", "completed", 0);
+        let cloning = news("webhooks", "mirror", "advanced", 74);
+        this.sample_progress(&[ready, cloning], false, cx);
+    });
+    draw("new-session-failed", &two, None, view, |this, _, cx| {
+        draft(this, true, cx);
+        let mut failed = news("webhooks", "mirror", "failed", 0);
+        failed.error = "Couldn’t clone: Permission denied (publickey)".into();
+        this.sample_progress(&[failed], true, cx);
+    });
+    draw(
+        "add-repositories-picked",
+        &two,
+        None,
+        view,
+        |this, _, cx| {
+            this.add_repos(cx);
+            this.sample_picker(repositories(), session(), cx);
+            this.sample_pick("harbour/ledger", cx);
+        },
+    );
     window("switch-to-guided", view, |this, _, cx| {
         this.switch_guided(cx);
         this.sample_picker(repositories(), session(), cx);
     });
     window("move-documents", view, |this, _, cx| {
-        this.setup = Some(cx.new(|cx| Setup::sample_move(rpc.clone(), cx)));
+        this.setup = Some(cx.new(|cx| Setup::sample_move(rpc.clone(), false, cx)));
+    });
+    window("move-documents-left", view, |this, _, cx| {
+        this.setup = Some(cx.new(|cx| Setup::sample_move(rpc.clone(), true, cx)));
     });
 }
 
@@ -1625,6 +1925,7 @@ fn settings() {
                 runners: vec![v1::RunnerLegend {
                     id: "claude".into(),
                     label: "Claude Code".into(),
+                    default_command: "claude --dangerously-skip-permissions".into(),
                 }],
                 ..Default::default()
             };
@@ -1649,6 +1950,84 @@ fn settings() {
     }
 }
 
+/// An agent's start command, and Linear before and after it is installed.
+#[test]
+#[ignore]
+fn settings_details() {
+    let (_runtime, rpc) = offline();
+    for (page, name, open) in [
+        (1, "agents-open", true),
+        (2, "linear", false),
+        (2, "linear-installed", true),
+    ] {
+        for (width, scale) in [(920., 100), (640., 100), (920., 150)] {
+            let view = v1::SettingsView {
+                orgs: vec!["harbour".into()],
+                linear: Some(v1::LinearView {
+                    path: "~/.linear/coding-tools.json".into(),
+                    snippet: "{\n  \"openIssue\": {\n    \"path\": \"/usr/bin/qrouton\"\n  }\n}"
+                        .into(),
+                    ..Default::default()
+                }),
+                runners: vec![v1::RunnerLegend {
+                    id: "claude".into(),
+                    label: "Claude Code".into(),
+                    default_command: "claude --dangerously-skip-permissions".into(),
+                }],
+                ..Default::default()
+            };
+            capture(
+                &format!("settings-{name}"),
+                (width, 690., scale),
+                |window, cx| {
+                    Settings::sample(
+                        gpui::WeakEntity::new_invalid(),
+                        rpc.clone(),
+                        page,
+                        scale as f32 / 100.,
+                        view,
+                        window,
+                        cx,
+                    )
+                },
+                |settings, _, _| {
+                    if open {
+                        settings.sample_open()
+                    }
+                },
+                None,
+            );
+        }
+    }
+}
+
+/// Folders with Ollama missing and documents to move, and a search that finds none of them.
+#[test]
+#[ignore]
+fn settings_folders_to_fix() {
+    let (_runtime, rpc) = offline();
+    for (name, search) in [("folders-fix", ""), ("folders-none", "zebra")] {
+        for (width, scale) in [(920., 100), (640., 100), (920., 150)] {
+            let root = "~/work/a/rather/long/path/to/every/session/that/qrouton/makes";
+            let view = v1::SettingsView {
+                root: if search.is_empty() { "~/qrouton" } else { root }.into(),
+                ..Default::default()
+            };
+            capture(
+                &format!("settings-{name}"),
+                (width, 1100., scale),
+                |window, cx| {
+                    let scale = scale as f32 / 100.;
+                    let owner = gpui::WeakEntity::new_invalid();
+                    Settings::sample(owner, rpc.clone(), 3, scale, view, window, cx)
+                },
+                |settings, _, cx| settings.sample_folders(search, cx),
+                None,
+            );
+        }
+    }
+}
+
 #[test]
 #[ignore]
 fn settings_over_a_draft() {
@@ -1662,6 +2041,7 @@ fn settings_over_a_draft() {
                     runners: vec![v1::RunnerLegend {
                         id: "claude".into(),
                         label: "Claude Code".into(),
+                        default_command: "claude --dangerously-skip-permissions".into(),
                     }],
                     ..Default::default()
                 };
@@ -1697,6 +2077,16 @@ fn first_run() {
             },
         );
     }
+    window(
+        "first-run-no-agent",
+        || View {
+            rpc: Some(rpc.clone()),
+            ..base()
+        },
+        |this, _, cx| {
+            this.setup = Some(cx.new(|cx| Setup::sample_without_agents(rpc.clone(), cx)));
+        },
+    );
 }
 
 fn away(machine: &Machine, view: View) -> View {

@@ -164,19 +164,29 @@ impl Settings {
             },
             Button::Primary,
         );
+        let installed = matches!(self.linear_result, Some(Ok(())));
         let actions = row()
             .gap(units(14.))
             .flex_none()
             .when(self.stacked, |d| d.flex_wrap())
+            .when(installed, |d| {
+                d.child(
+                    row()
+                        .child(icon(Icon::Done, GREEN))
+                        .child(secondary().child(INSTALLED)),
+                )
+            })
             .child(show)
-            .child(if self.installing {
-                install.busy()
-            } else if !self.writable() || !linear.error.is_empty() {
-                install.disabled()
-            } else {
-                install
-                    .on_activate(cx.listener(|this, _, _, cx| this.install_linear(cx)))
-                    .reveal(self.scroll())
+            .when(!installed, |d| {
+                d.child(if self.installing {
+                    install.busy()
+                } else if !self.writable() || !linear.error.is_empty() {
+                    install.disabled()
+                } else {
+                    install
+                        .on_activate(cx.listener(|this, _, _, cx| this.install_linear(cx)))
+                        .reveal(self.scroll())
+                })
             });
         let mut block = group(LINEAR).child(
             self.setting(strings::START_FROM_ISSUE, LINEAR_HINT)
@@ -185,21 +195,37 @@ impl Settings {
         if !linear.error.is_empty() {
             block = block.child(warning(linear.error.clone()))
         }
-        if let Some(result) = &self.linear_result {
-            block = block.child(match result {
-                Ok(()) => secondary().child(INSTALLED),
-                Err(error) => warning(error.clone()),
-            })
+        if let Some(Err(error)) = &self.linear_result {
+            block = block.child(warning(error.clone()))
         }
         if f.config {
             block = block.child(
                 detail()
-                    .child(code(linear.path.clone()))
+                    .child(install_by_hand(&linear.path))
                     .child(self.snippet("copy-linear", &linear.snippet, cx)),
             )
         }
         body.child(block)
     }
+}
+
+fn install_by_hand(path: &str) -> Div {
+    let text = by_hand(path);
+    let ranges: Vec<_> = text
+        .find(path)
+        .map(|at| at..at + path.len())
+        .into_iter()
+        .collect();
+    // The font only changes for a whole run, so the path needs a run of its own.
+    let runs = ranges
+        .clone()
+        .into_iter()
+        .map(|at| (at, Default::default()));
+    small().child(
+        gpui::StyledText::new(text)
+            .with_highlights(runs)
+            .with_font_family_overrides(ranges.into_iter().map(|at| (at, mono_font().family))),
+    )
 }
 
 #[gpui::test]

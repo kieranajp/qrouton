@@ -162,6 +162,60 @@ func TestASilentGitIsKilledAfterTheStallWindow(t *testing.T) {
 	}
 }
 
+// Catches a failed clone filling the dialog with git's command and output, or hiding the reason.
+func TestAFailedMirrorSaysWhyInOneLine(t *testing.T) {
+	const general = "fatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.\n"
+	busy := strings.Repeat("Receiving objects:  47% (1234/2626)\r", progressTailLimit/20)
+	for name, tc := range map[string]struct{ stderr, want string }{
+		"a refused key":        {"git@github.com: Permission denied (publickey).\r\n" + general, "Permission denied (publickey)"},
+		"a missing repository": {"ERROR: Repository not found.\n" + general, "Repository not found"},
+		"a long refusal":       {"ERROR: The 'acme' organization has enforced SAML SSO.\nTo access it, open a link.\n" + general, "The 'acme' organization has enforced SAML SSO"},
+		"no network":           {"ssh: Could not resolve hostname github.com: Name or service not known\r\n" + general, "Could not resolve hostname github.com: Name or service not known"},
+		"a dropped connection": {busy + "\nfetch-pack: unexpected disconnect while reading sideband packet\nfatal: early EOF\nfatal: fetch-pack: invalid index-pack output\n", "fetch-pack: unexpected disconnect while reading sideband packet"},
+		"only a general line":  {general, "Could not read from remote repository"},
+		"nothing":              {"", "exit status 128"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("FAKE_GIT_SAYS", "Cloning into bare repository 'svc.git'...\n"+tc.stderr)
+			fakeGit(t, "case \"$*\" in clone*|*fetch*) printf %s \"$FAKE_GIT_SAYS\" >&2; exit 128;; esac\n")
+			root := t.TempDir()
+			for _, verb := range []string{"clone", "fetch"} {
+				err := ensureMirror(t.Context(), root, "org", "svc", "git@example.invalid:org/svc.git", "main", nil)
+				if want := "Couldn’t " + verb + ": " + tc.want; err == nil || err.Error() != want {
+					t.Errorf("%s = %q, want %q", verb, err, want)
+				}
+				if detail := GitDetail(err); !strings.Contains(detail, verb) || !strings.Contains(detail, "exit status 128") {
+					t.Errorf("the log lost git's command and status: %q", detail)
+				}
+				if err := os.MkdirAll(mirrorPath(root, "org", "svc"), dirMode); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+// Catches a stopped clone blaming the last thing git printed.
+func TestAStoppedCloneGivesItsOwnReason(t *testing.T) {
+	fakeGit(t, "echo 'git@github.com: hello' >&2\nexec sleep 30\n")
+	shortenStalls(t, time.Hour, 200*time.Millisecond)
+	clone := func(ctx context.Context) error {
+		return ensureMirror(ctx, t.TempDir(), "org", "svc", "git@example.invalid:org/svc.git", "main", nil)
+	}
+	err := clone(t.Context())
+	if want := "Couldn’t clone: git stalled and was stopped: it reported no progress for 200ms"; !errors.Is(err, ErrGitStalled) || err.Error() != want {
+		t.Errorf("a stall = %q, want %q", err, want)
+	}
+	ctx, cancel := context.WithCancelCause(t.Context())
+	cause := errors.New("adding was stopped")
+	cancel(cause)
+	mp := filepath.Join(t.TempDir(), "svc.git")
+	err = mirrorFailed(cloneFailedFormat, cloneMirror(ctx, "git@example.invalid:org/svc.git", mp, nil))
+	if want := "Couldn’t clone: adding was stopped"; !errors.Is(err, cause) || err.Error() != want {
+		t.Errorf("a cancel = %q, want %q", err, want)
+	}
+}
+
 func TestAReportingGitOutlivesTheStallWindow(t *testing.T) {
 	fakeGit(t, `i=0
 while [ $i -lt 40 ]; do printf 'Receiving objects: %d%%\r' $((i * 2)) >&2; sleep 0.05; i=$((i + 1)); done
@@ -331,5 +385,59 @@ exit $status
 	list, err := gitOutput(t.Context(), dirFlag, mirrorPath(cfg.Root, "org", "svc"), worktreeCmd, "list")
 	if err != nil || strings.Contains(list, checkout) {
 		t.Fatalf("the mirror still lists the checkout: %q, %v", list, err)
+	}
+}
+
+// Catches a token in a clone address reaching the daemon's log or the dialog.
+func TestAFailedCloneNeverShowsASecretInItsAddress(t *testing.T) {
+	for _, address := range []string{
+		"https://user:SECRET@example.invalid/org/svc.git",
+		"https://user:SEC/SECRET@example.invalid/org/svc.git",
+		"https://SECRET@example.invalid/org/svc.git",
+		"https://example.invalid/org/svc.git?token=SECRET",
+		"https://example.invalid/org/svc.git?contact=me@example.invalid&token=SECRET",
+		"https://user:SEC?SECRET@example.invalid/org/svc.git",
+		"https://user:SEC#SECRET@example.invalid/org/svc.git",
+	} {
+		t.Setenv("FAKE_GIT_SAYS", "fatal: unable to access '"+address+"/': refused\n")
+		fakeGit(t, "printf %s \"$FAKE_GIT_SAYS\" >&2; exit 128\n")
+		err := ensureMirror(t.Context(), t.TempDir(), "org", "svc", address, "main", nil)
+		if err == nil {
+			t.Fatal("the clone passed")
+		}
+		detail := GitDetail(err)
+		if strings.Contains(detail, "SEC") || strings.Contains(err.Error(), "SEC") {
+			t.Errorf("%s leaked: %q, %q", address, err, detail)
+		}
+		if !strings.Contains(detail, "https://example.invalid/org/svc.git") && !strings.Contains(detail, addressHidden) {
+			t.Errorf("the log lost the address: %q", detail)
+		}
+	}
+	if got, want := withoutSecrets("git@example.invalid:org/svc.git"), "git@example.invalid:org/svc.git"; got != want {
+		t.Errorf("an SSH address = %q", got)
+	}
+}
+
+// Catches the cap on git's output starting inside a login, where nothing marks it as an address.
+func TestCappedGitOutputNeverStartsInsideAnAddress(t *testing.T) {
+	const reason = "fatal: Authentication failed"
+	secret := strings.Repeat("SECRET", 100)
+	for name, filler := range map[string]int{
+		"the login is cut":        progressTailLimit - len(reason) - len(secret)/2,
+		"one line fills the tail": progressTailLimit * 2,
+	} {
+		t.Setenv("FAKE_GIT_SAYS", "fatal: https://user:"+secret+"@example.invalid/"+strings.Repeat("x", filler)+"\n"+reason+"\n")
+		fakeGit(t, "printf %s \"$FAKE_GIT_SAYS\" >&2; exit 128\n")
+		err := ensureMirror(t.Context(), t.TempDir(), "org", "svc", "https://example.invalid/org/svc.git", "main", nil)
+		if err == nil {
+			t.Fatal("the clone passed")
+		}
+		detail := GitDetail(err)
+		if strings.Contains(detail, "SECRET") || strings.Contains(err.Error(), "SECRET") {
+			t.Errorf("%s: a login leaked: %q, %q", name, err, detail)
+		}
+		if !strings.Contains(detail, reason) {
+			t.Errorf("%s: the log lost git's reason: %q", name, detail)
+		}
 	}
 }

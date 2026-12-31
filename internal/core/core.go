@@ -344,11 +344,11 @@ func (c *Core) wire(events Events) {
 	})
 
 	windows.newShell = shell.another
-	windows.newDocument = func(owner *SessionState, name string) (workbench.WindowOptions, error) {
+	windows.newDocument = func(owner *SessionState, name string, line int) (workbench.WindowOptions, error) {
 		if owner == nil || launcher == nil {
 			return workbench.WindowOptions{}, ErrNoEditorCommand
 		}
-		return launcher.Document(owner.Root(), name)
+		return launcher.Document(owner.Root(), name, line)
 	}
 }
 

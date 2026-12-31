@@ -52,6 +52,27 @@ func TestRunnersDetectBuiltinsAndApplyConfiguredArguments(t *testing.T) {
 	}
 }
 
+// Catches Settings naming a command that a launch would not run.
+func TestALaunchWithoutAnOverrideStartsWithTheDefaultCommand(t *testing.T) {
+	old := findExecutable
+	t.Cleanup(func() { findExecutable = old })
+	findExecutable = func(name string) (string, error) { return "/bin/" + name, nil }
+	runners, err := Runners(&config.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, runner := range runners {
+		want := DefaultCommand(runner.ID)
+		argv, _, err := runnerLaunch(runner, "/bin/qrouton", t.TempDir(), EditorCommand{}, testHandle(), 1, false, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(want) == 0 || len(argv) < len(want) || !slices.Equal(argv[:len(want)], want) {
+			t.Errorf("%s starts with %v, want %v", runner.ID, argv, want)
+		}
+	}
+}
+
 // MCP and hook injection is per-runner, so an override naming a runner qrouton
 // cannot wire up is refused by name rather than replaced by the built-in.
 func TestRunnersRejectUnsupportedOverride(t *testing.T) {

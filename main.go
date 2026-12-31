@@ -447,9 +447,9 @@ func (p workbenchPorts) Shell(sessionRoot string) []string {
 
 func (p workbenchPorts) childBin() string { return cmp.Or(p.child, p.bin) }
 
-// Document reaches the same decision the agent's file tool does.
-func (p workbenchPorts) Document(sessionRoot, name string) (workbench.WindowOptions, error) {
-	return launch.DocumentWindow(sessionRoot, name, editorFor(p.cfg.Snapshot()), workbench.LineSpan{})
+// Document opens what the agent's file tool does, and files named from a repository's root.
+func (p workbenchPorts) Document(sessionRoot, name string, line int) (workbench.WindowOptions, error) {
+	return launch.LocationWindow(sessionRoot, name, editorFor(p.cfg.Snapshot()), line)
 }
 
 // Runners lists each runner's default account, then its named profiles in
@@ -462,7 +462,7 @@ func (p workbenchPorts) Runners() ([]assembly.Runner, error) {
 	}
 	out := make([]assembly.Runner, 0, len(runners))
 	for _, r := range runners {
-		out = append(out, assembly.Runner{ID: r.ID, Label: r.Label, Installed: r.Path != ""})
+		out = append(out, assembly.Runner{ID: r.ID, Label: r.Label, Installed: r.Path != "", DefaultCommand: launch.DefaultCommand(r.ID)})
 	}
 	return assembly.WithProfiles(out, cfg.Profiles), nil
 }

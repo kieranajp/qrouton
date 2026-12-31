@@ -53,6 +53,7 @@ const (
 	// git stats; dashboardShownInterval paces pull requests alone while a session is shown.
 	dashboardInterval      = 5 * time.Minute
 	dashboardShownInterval = 60 * time.Second
+	mirrorFailedLogFormat  = "session %s: %s"
 	dashboardLogFormat     = "pull requests: %v"
 	ticketShowLogFormat    = "a ticket's session, %s, could not be shown: %v"
 

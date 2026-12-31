@@ -6,10 +6,11 @@ use crate::{
     ui::{
         Button, Control, Status, Tone,
         pulls::{PullState, pull_label, pull_page, pull_row},
+        row_ink,
     },
     window::Workbench,
 };
-use gpui::{Context, Div, ScrollHandle, Window, div, prelude::*, rgb};
+use gpui::{Context, Div, FontWeight, ScrollHandle, Task, Window, div, prelude::*, rgb};
 use qrouton_rpc::v1::GitHubPullRequest as Pull;
 use qrouton_rpc::v1::{self, dashboard_service_client::DashboardServiceClient};
 use std::{
@@ -18,32 +19,68 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+/// The reader's local time, for a moment on or after 1970.
+fn local(seconds: i64) -> Option<libc::tm> {
+    let mut out = std::mem::MaybeUninit::uninit();
+    // SAFETY: both pointers are valid for the call, which fills `out` unless it returns null.
+    unsafe { (!libc::localtime_r(&seconds, out.as_mut_ptr()).is_null()).then(|| out.assume_init()) }
+}
+
+/// “12:58” for a time today, and “28 Dec, 12:58” for one on another day.
+fn clock(seconds: i64, now: i64) -> Option<String> {
+    let (at, today) = (local(seconds)?, local(now)?);
+    let time = format!("{:02}:{:02}", at.tm_hour, at.tm_min);
+    if (at.tm_year, at.tm_yday) == (today.tm_year, today.tm_yday) {
+        return Some(time);
+    }
+    let month = strings::MONTHS.get(at.tm_mon as usize)?;
+    Some(format!("{} {month}, {time}", at.tm_mday))
+}
+
+/// When GitHub’s rate limit ends, while it lasts.
+fn limited(d: &v1::DashboardStatus, now: i64) -> Option<i64> {
+    d.paused_until
+        .map(|until| until.seconds)
+        .filter(|until| *until > now)
+}
+
 fn freshness(d: &v1::DashboardStatus, now: i64) -> String {
     if d.signed_out {
         return "Signed out of GitHub".into();
     }
-    if let Some(until) = d.paused_until
-        && until.seconds > now
-    {
-        return format!(
-            "GitHub paused · retry in {} min",
-            (until.seconds - now + 59) / 60
-        );
+    if let Some(until) = limited(d, now) {
+        return match clock(until, now) {
+            Some(time) => format!("GitHub rate limit, trying again at {time}"),
+            None => "GitHub rate limit".into(),
+        };
     }
     if d.refreshing {
         return strings::CHECKING_GITHUB.into();
     }
-    let age = d.checked_at.map(|t| (now - t.seconds).max(0) / 60);
-    let checked = match age {
+    if d.failed {
+        return match d.checked_at.and_then(|at| clock(at.seconds, now)) {
+            Some(time) => format!("Couldn’t reach GitHub, showing {time}"),
+            None => "Couldn’t reach GitHub".into(),
+        };
+    }
+    match d.checked_at.map(|at| (now - at.seconds).max(0) / 60) {
         None => "Not checked yet".into(),
         Some(0) => "Checked just now".into(),
         Some(n) => format!("Checked {n} min ago"),
-    };
-    if d.failed {
-        format!("Couldn’t refresh · {checked}")
-    } else {
-        checked
     }
+}
+
+/// What a session without a pull request says about that. The header alone speaks for a
+/// check that is still going and for a sign-in that is missing.
+fn note(d: &v1::DashboardStatus, state: &str, repos: bool) -> Option<&'static str> {
+    Some(match state {
+        _ if d.signed_out => return None,
+        "pending" => return None,
+        "unavailable" => "Pull requests unavailable",
+        "none" => "No repositories",
+        _ if !repos => "No repositories",
+        _ => "No pull requests",
+    })
 }
 
 #[derive(Clone, Default)]
@@ -105,6 +142,9 @@ const MERGED_WAIT: f32 = 1.6;
 const CLOSE: f32 = 0.24;
 const OPEN: f32 = 0.26;
 
+/// How long after a press the daemon has to say that it is checking.
+const CHECK_STARTS: Duration = Duration::from_secs(1);
+
 /// A gap opening for a row, and the row fading in once there is room.
 fn opening(t: f32) -> (f32, f32) {
     (
@@ -130,13 +170,26 @@ pub(crate) struct Motion {
     held: Option<(Instant, Vec<Group>)>,
     transitions: HashMap<String, Transition>,
     scroll: ScrollHandle,
+    /// When Refresh was pressed, until GitHub answers it.
+    asked: Option<Instant>,
+    /// Draws the page again when a rate limit ends.
+    wake: Option<(i64, Task<()>)>,
 }
 
 impl Motion {
     pub(crate) fn receive(&mut self, previous: &View, next: &View) {
+        if previous.epoch != next.epoch
+            || !matches!(next.status, State::Connected)
+            || previous.dashboard.refreshing && !next.dashboard.refreshing
+        {
+            self.asked = None;
+        }
         if !next.chrome.slug.is_empty() || !matches!(next.status, State::Connected) {
             if self.opened.is_some() {
-                *self = Self::default();
+                *self = Self {
+                    asked: self.asked,
+                    ..Self::default()
+                };
             }
             return;
         }
@@ -323,8 +376,27 @@ impl Motion {
     }
 }
 
-fn open_count(pulls: usize) -> String {
-    format!("{pulls} open")
+/// How many are open, once anything is known.
+fn open_count(motion: &Motion, d: &v1::DashboardStatus) -> String {
+    if d.checked_at.is_none() && motion.groups.iter().all(|g| g.pulls.is_empty()) {
+        return String::new();
+    }
+    format!("{} open", motion.counts().0)
+}
+fn todo_label(name: &str, n: i32) -> String {
+    format!("{name}, {n} to-do{}", if n == 1 { "" } else { "s" })
+}
+fn nothing(text: &'static str) -> Div {
+    secondary().flex_none().child(text)
+}
+/// A waiting block’s colour, with the light of a change over it.
+fn waiting_fill(tone: Tone, light: f32) -> gpui::Rgba {
+    let face = if matches!(tone, Tone::Warning) {
+        POINTED
+    } else {
+        RAISED
+    };
+    rgb(face).blend(rgb(BRIGHT).opacity(light))
 }
 fn section(name: &'static str, count: impl ToString) -> Div {
     row()
@@ -374,10 +446,12 @@ fn landing(t: f32) -> f32 {
 }
 
 impl Workbench {
-    pub(crate) fn refresh_dashboard(&self, cx: &mut Context<Self>) {
+    pub(crate) fn refresh_dashboard(&mut self, cx: &mut Context<Self>) {
         let Some(rpc) = self.view.rpc.clone() else {
             return;
         };
+        let pressed = Instant::now();
+        self.dash.asked = Some(pressed);
         rpc.dispatch(
             cx,
             |rpc| async move {
@@ -385,18 +459,69 @@ impl Workbench {
                     .refresh(rpc.identity.request(v1::DashboardServiceRefreshRequest {}))
                     .await
             },
-            |this, result, _| {
+            move |this, result, cx| {
                 if let Err(err) = result {
                     this.warning = Some(err.message().into());
+                    this.dash.asked = None;
+                    return;
                 }
+                // The check starts just after this answer, or never without repositories.
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(CHECK_STARTS).await;
+                    _ = this.update(cx, |this, cx| {
+                        if this.dash.asked == Some(pressed) && !this.view.dashboard.refreshing {
+                            this.dash.asked = None;
+                            cx.notify();
+                        }
+                    });
+                })
+                .detach();
             },
         );
     }
 
+    /// Draws again when the limit ends. Waiting a minute at most keeps up with a clock that jumps.
+    fn wake_after(&mut self, limit: Option<i64>, now: i64, cx: &mut Context<Self>) {
+        let Some(until) = limit else {
+            self.dash.wake = None;
+            return;
+        };
+        if self.dash.wake.as_ref().is_some_and(|(at, _)| *at == until) {
+            return;
+        }
+        let wait = Duration::from_secs((until - now).clamp(1, 60) as u64);
+        let task = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            _ = this.update(cx, |this, cx| {
+                this.dash.wake = None;
+                cx.notify();
+            });
+        });
+        self.dash.wake = Some((until, task));
+    }
+
+    /// Whether the empty strip over the Dashboard holds window buttons, ours or the system’s.
+    pub(crate) fn dashboard_strip(&self) -> bool {
+        self.frame.right_width() > 0.
+            || cfg!(target_os = "macos")
+                && self.rail_width() < self.frame.left_width(self.view.scale())
+    }
+
     pub(crate) fn dashboard(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let clock = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs() as i64;
+        let limit = limited(&self.view.dashboard, clock);
+        self.wake_after(limit, clock, cx);
         let d = &self.view.dashboard;
         let rows = &self.view.chrome.sessions;
-        let mut panel = crate::ui::raised_panel().flex_1().mx_2().mb_3();
+        let bare = !self.separate_frame() && !self.dashboard_strip();
+        let mut panel = crate::ui::raised_panel()
+            .flex_1()
+            .mr_2()
+            .mb_3()
+            .when(bare, |d| d.mt_2());
         let mut head = row()
             .px(units(28.))
             .py(units(22.))
@@ -404,34 +529,35 @@ impl Workbench {
             .flex_none()
             .child(heading(READER_TITLE).flex_1().child(strings::DASHBOARD));
         if self.view.mode == Mode::Normal {
-            let now = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_secs() as i64;
+            let refresh = Control::refresh(self.dash.asked.is_some());
             head = head
                 .child(
                     secondary()
-                        .when(
-                            d.signed_out
-                                || d.failed
-                                || d.paused_until.is_some_and(|at| at.seconds > now),
-                            |d| d.text_color(rgb(GOLD)),
-                        )
-                        .child(freshness(d, now)),
+                        .when(d.signed_out || d.failed || limit.is_some(), |d| {
+                            d.text_color(rgb(GOLD))
+                        })
+                        .child(freshness(d, clock)),
                 )
                 .when(d.signed_out, |head| {
                     head.child(self.bind(
-                        Control::button("github-settings", strings::SETTINGS, Button::Neutral),
-                        Intent::Desktop(crate::commands::Shortcut::Settings),
+                        Control::button(
+                            "github-settings",
+                            strings::GITHUB_SETTINGS,
+                            Button::Neutral,
+                        ),
+                        Intent::GitHubSettings,
                         cx,
                     ))
                 })
                 .children(self.host_menu(false, cx))
-                .child(self.bind(
-                    Control::button("refresh-dashboard", strings::REFRESH, Button::Neutral),
-                    Intent::Refresh,
-                    cx,
-                ));
+                .child(if d.refreshing || limit.is_some() {
+                    refresh.resting()
+                } else {
+                    self.bind(refresh, Intent::Refresh, cx)
+                });
+        }
+        if bare {
+            head = crate::frame::header(head);
         }
         panel = panel.child(head);
         if self.dash.layout().is_empty() {
@@ -461,7 +587,7 @@ impl Workbench {
         let room = self.width - self.rail_width();
         let wide = room > 820.;
         let left = room - if wide { 408. } else { 56. };
-        let (pulls, attention, tasks) = self.dash.counts();
+        let (_, attention, tasks) = self.dash.counts();
         let bind = |control, intent, cx: &mut Context<Self>| {
             self.bind(control, intent, cx).reveal(&self.dash.scroll)
         };
@@ -487,15 +613,11 @@ impl Workbench {
             let name = content.name.to_string();
             let choose = Intent::Choose(slug.clone());
             let status = Status::summary(s.summary.as_ref());
-            let state = d.sessions.get(slug).map_or("", |s| s.pull_state.as_str());
-            let note = match state {
-                "none" => "No repositories",
-                "unavailable" => "Pull requests unavailable",
-                _ if d.signed_out || d.failed => "Pull requests unavailable",
-                "pending" => strings::CHECKING_GITHUB,
-                _ if s.repos.is_empty() => "No repositories",
-                _ => "No pull requests",
-            };
+            let state = d
+                .sessions
+                .get(slug)
+                .map_or("pending", |s| s.pull_state.as_str());
+            let note = note(d, state, !s.repos.is_empty());
             let tile = || {
                 content
                     .dashboard_tile()
@@ -513,16 +635,21 @@ impl Workbench {
                 .child(tile())
                 .child(heading(ROW_NAME).min_w_0().truncate().child(name.clone()))
                 .child(
-                    small()
+                    LABEL
+                        .apply(mono(div()))
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .text_color(rgb(status.1.color()))
-                        .child(status.0.clone()),
+                        .text_color(rgb(row_ink(status.1)))
+                        .when(matches!(status.1, Tone::Warning), |d| {
+                            d.font_weight(FontWeight::MEDIUM)
+                        })
+                        .child(content.state()),
                 )
-                .when(current.pulls.is_empty(), |d| {
-                    d.child(small().min_w_0().truncate().child(note))
-                })
+                .children(
+                    note.filter(|_| current.pulls.is_empty())
+                        .map(|note| small().min_w_0().truncate().child(note)),
+                )
                 .children(content.dashboard_sticker());
             let entry = if reduced {
                 1.
@@ -583,6 +710,10 @@ impl Workbench {
                     1.
                 };
                 let title = asking(s.summary.as_ref(), &status);
+                let ink = match status.1 {
+                    Tone::Unread => row_ink(Tone::Unread),
+                    _ => BRIGHT,
+                };
                 let face = row()
                     .h(units(52.))
                     .px(units(11.))
@@ -594,7 +725,8 @@ impl Workbench {
                             .child(
                                 div()
                                     .truncate()
-                                    .text_color(rgb(BRIGHT))
+                                    .text_color(rgb(ink))
+                                    .font_weight(FontWeight::MEDIUM)
                                     .child(title.clone()),
                             )
                             .child(
@@ -604,15 +736,17 @@ impl Workbench {
                                     .child(name.clone()),
                             ),
                     );
-                let (mut fill, hover, edge) = if matches!(status.1, Tone::Warning) {
-                    (rgb(POINTED), WAITING_HOVER, GOLD)
+                let (hover, edge) = if matches!(status.1, Tone::Warning) {
+                    (WAITING_HOVER, GOLD)
                 } else {
-                    (rgb(RAISED), BLOCK_HOVER, SHELL)
+                    (BLOCK_HOVER, SHELL)
                 };
-                if change == Some(Change::Update) {
-                    let light = 0.13 * (1. - t / 1.4).max(0.);
-                    fill = rgb(RAISED).blend(rgb(BRIGHT).opacity(light));
-                }
+                let light = if change == Some(Change::Update) {
+                    0.13 * (1. - t / 1.4).max(0.)
+                } else {
+                    0.
+                };
+                let fill = waiting_fill(status.1, light);
                 let button = Control::raised(
                     key,
                     format!("{title} · {name}"),
@@ -640,18 +774,30 @@ impl Workbench {
                     .size_full()
                     .border_t_1()
                     .border_color(gpui::white().opacity(0.06))
-                    .px(units(10.))
+                    .pl(units(10.))
+                    .pr(units(13.))
                     .gap(units(9.))
                     .child(tile())
-                    .child(div().min_w_0().flex_1().truncate().child(name.clone()))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .truncate()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(STANDARD.label))
+                            .child(name.clone()),
+                    )
                     .child(icon(Icon::Todo, DIM))
-                    .child(n.to_string());
-                let button = Control::dashboard(
-                    format!("todo-{slug}"),
-                    format!("{name}, {n} to-dos"),
-                    body,
-                    42.,
-                );
+                    .child(
+                        LABEL
+                            .apply(mono(div()))
+                            .flex_none()
+                            .min_w(units(17.))
+                            .text_right()
+                            .child(n.to_string()),
+                    );
+                let button =
+                    Control::dashboard(format!("todo-{slug}"), todo_label(&name, n), body, 42.);
                 todos = todos.child(if n > 0 {
                     bind(button, Intent::Todos(slug.clone()), cx)
                 } else {
@@ -659,6 +805,7 @@ impl Workbench {
                 });
             }
         }
+        let shown = self.dash.layout();
         let body = div()
             .flex()
             .flex_1()
@@ -678,7 +825,7 @@ impl Workbench {
             .child(
                 column()
                     .when_else(wide, |d| d.flex_1(), |d| d.flex_none())
-                    .child(section("Pull requests", open_count(pulls)))
+                    .child(section("Pull requests", open_count(&self.dash, d)))
                     .child(prs),
             )
             .child(
@@ -686,10 +833,16 @@ impl Workbench {
                     .flex_none()
                     .when(wide, |d| d.w(units(320.)))
                     .child(section("Waiting for you", attention))
-                    .child(waiting)
+                    .child(if shown.iter().any(|g| g.waiting) {
+                        waiting
+                    } else {
+                        nothing("Nothing is waiting for you")
+                    })
                     .child(section("To-dos", tasks).mt(units(18.)))
-                    .when(self.dash.layout().iter().any(|g| g.todos > 0), |d| {
-                        d.child(todos)
+                    .child(if shown.iter().any(|g| g.todos > 0) {
+                        todos
+                    } else {
+                        nothing("No to-dos")
                     }),
             );
         panel.child(body)
@@ -698,24 +851,186 @@ impl Workbench {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::assembly::tests::Bench;
+    /// Midday on 28 December 2026, wherever the test runs, moved by some minutes.
+    fn midday(minutes: i32) -> i64 {
+        // SAFETY: every field of `tm` may be zero, and mktime only reads and writes it.
+        unsafe {
+            let mut at: libc::tm = std::mem::zeroed();
+            (at.tm_year, at.tm_mon, at.tm_mday) = (126, 11, 28);
+            (at.tm_hour, at.tm_min, at.tm_isdst) = (12, minutes, -1);
+            libc::mktime(&mut at)
+        }
+    }
+
+    fn known(change: impl FnOnce(&mut v1::DashboardStatus)) -> v1::DashboardStatus {
+        let mut d = v1::DashboardStatus::default();
+        change(&mut d);
+        d
+    }
+
+    fn at(seconds: i64) -> Option<prost_types::Timestamp> {
+        Some(prost_types::Timestamp { seconds, nanos: 0 })
+    }
+
+    /// Catches a state of GitHub that is hidden, given the wrong time, or repeated on every row.
     #[test]
-    fn failed_refresh_keeps_the_age_and_rate_limits_expire() {
-        let mut d = v1::DashboardStatus {
-            failed: true,
-            checked_at: Some(prost_types::Timestamp {
-                seconds: 60,
-                nanos: 0,
-            }),
-            ..Default::default()
+    fn each_github_state_says_what_is_known() {
+        let now = midday(100);
+        let checked = at(midday(58));
+        let none = Motion::default();
+        let says = |d: &v1::DashboardStatus, state: &str| {
+            (
+                freshness(d, now),
+                note(d, state, true),
+                open_count(&none, d),
+                limited(d, now).is_some(),
+            )
         };
-        d.paused_until = Some(prost_types::Timestamp {
-            seconds: 181,
-            nanos: 0,
-        });
-        assert!(freshness(&d, 180).contains("paused"));
-        assert!(freshness(&d, 181).contains("2 min ago"));
-        d.signed_out = true;
-        assert!(freshness(&d, 181).contains("Signed out"));
+        let first = known(|d| d.refreshing = true);
+        let blank = String::new;
+        assert_eq!(
+            says(&first, "pending"),
+            ("Checking GitHub…".into(), None, blank(), false)
+        );
+        let checking = known(|d| (d.refreshing, d.checked_at) = (true, checked));
+        assert_eq!(
+            says(&checking, "answered"),
+            (
+                "Checking GitHub…".into(),
+                Some("No pull requests"),
+                "0 open".into(),
+                false
+            )
+        );
+        let out = known(|d| d.signed_out = true);
+        for state in ["pending", "none", "unavailable"] {
+            assert_eq!(
+                says(&out, state),
+                ("Signed out of GitHub".into(), None, blank(), false)
+            );
+        }
+        let failed = known(|d| d.failed = true);
+        assert_eq!(
+            says(&failed, "pending"),
+            ("Couldn’t reach GitHub".into(), None, blank(), false)
+        );
+        let stale = known(|d| (d.failed, d.checked_at) = (true, checked));
+        assert_eq!(
+            says(&stale, "answered"),
+            (
+                "Couldn’t reach GitHub, showing 12:58".into(),
+                Some("No pull requests"),
+                "0 open".into(),
+                false
+            )
+        );
+        assert_eq!(
+            note(&stale, "unavailable", true),
+            Some("Pull requests unavailable")
+        );
+        assert_eq!(
+            freshness(&stale, now + 2 * 86400),
+            "Couldn’t reach GitHub, showing 28 Dec, 12:58"
+        );
+        let paused = known(|d| (d.paused_until, d.checked_at) = (at(midday(140)), checked));
+        assert_eq!(
+            says(&paused, "answered"),
+            (
+                "GitHub rate limit, trying again at 14:20".into(),
+                Some("No pull requests"),
+                "0 open".into(),
+                true
+            )
+        );
+        assert_eq!(limited(&paused, midday(140)), None);
+        assert_eq!(freshness(&paused, midday(140)), "Checked 82 min ago");
+    }
+
+    /// Catches a count hidden while an earlier answer is still on the page.
+    #[test]
+    fn pull_requests_on_the_page_are_counted_before_a_check() {
+        let mut motion = Motion::default();
+        let view = dashboard(&[(1, "A", "open")], 0);
+        motion.receive(&View::default(), &view);
+        assert_eq!(open_count(&motion, &view.dashboard), "1 open");
+    }
+
+    /// Catches an icon that turns with nobody waiting, or that turns on after a check ends.
+    #[test]
+    fn a_timed_refresh_never_turns_the_icon() {
+        let mut motion = Motion::default();
+        let still = dashboard(&[], 0);
+        let mut checking = still.clone();
+        std::sync::Arc::make_mut(&mut checking.dashboard).refreshing = true;
+        motion.receive(&still, &checking);
+        assert!(motion.asked.is_none());
+        motion.receive(&checking, &still);
+
+        motion.asked = Some(Instant::now());
+        motion.receive(&still, &checking);
+        assert!(motion.asked.is_some());
+        let mut elsewhere = checking.clone();
+        elsewhere.chrome.slug = "repo".into();
+        motion.receive(&checking, &elsewhere);
+        assert!(motion.asked.is_some());
+        motion.receive(&elsewhere, &still);
+        assert!(motion.asked.is_none());
+
+        motion.asked = Some(Instant::now());
+        let mut again = still.clone();
+        again.epoch += 1;
+        motion.receive(&still, &again);
+        assert!(motion.asked.is_none());
+    }
+
+    /// Catches the most urgent colour lost at the busiest moment.
+    #[test]
+    fn a_burst_keeps_a_waiting_block_butter() {
+        assert_eq!(waiting_fill(Tone::Warning, 0.), rgb(POINTED));
+        let lit = waiting_fill(Tone::Warning, 0.13);
+        assert_eq!(lit, rgb(POINTED).blend(rgb(BRIGHT).opacity(0.13)));
+        assert_eq!(waiting_fill(Tone::Unread, 0.), rgb(RAISED));
+    }
+
+    #[test]
+    fn one_to_do_is_not_called_several() {
+        assert_eq!(todo_label("Refunds", 1), "Refunds, 1 to-do");
+        assert_eq!(todo_label("Refunds", 2), "Refunds, 2 to-dos");
+    }
+
+    fn page(cx: &mut gpui::TestAppContext) -> (Bench, &mut gpui::VisualTestContext) {
+        let (bench, cx) = Bench::open(cx);
+        bench.change(cx, |view| view.chrome.slug.clear());
+        (bench, cx)
+    }
+
+    /// Catches a Refresh that stays off after the limit, or that asks while the daemon ignores it.
+    #[gpui::test]
+    fn refresh_works_again_when_the_limit_ends(cx: &mut gpui::TestAppContext) {
+        let (bench, cx) = page(cx);
+        let press = |bench: &Bench, cx: &mut gpui::VisualTestContext| {
+            let key = cx.debug_bounds("refresh-dashboard").unwrap().center();
+            cx.simulate_click(key, Default::default());
+            bench.root.update(cx, |w, _| w.dash.asked.take().is_some())
+        };
+        let status = |bench: &Bench, cx: &mut gpui::VisualTestContext, d| {
+            bench.change(cx, |view| view.dashboard = std::sync::Arc::new(d));
+        };
+        status(&bench, cx, known(|d| d.signed_out = true));
+        assert!(press(&bench, cx), "signed out");
+        status(&bench, cx, known(|d| d.refreshing = true));
+        assert!(!press(&bench, cx), "checking");
+        let clock = || SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+        let until = clock().as_secs() as i64 + 2;
+        status(&bench, cx, known(|d| d.paused_until = at(until)));
+        assert!(!press(&bench, cx), "limited");
+        while clock().as_secs() as i64 <= until {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        cx.executor().advance_clock(Duration::from_secs(3));
+        bench.draw(cx);
+        assert!(press(&bench, cx), "the limit has ended");
     }
 
     #[test]
@@ -852,7 +1167,10 @@ mod tests {
         let states = ["open", "merged", "draft", "closed"];
         let pulls: Vec<_> = (1..).zip(states).map(|(n, state)| (n, "", state)).collect();
         motion.receive(&View::default(), &dashboard(&pulls, 0));
-        assert_eq!(open_count(motion.counts().0), "2 open");
+        assert_eq!(
+            open_count(&motion, &v1::DashboardStatus::default()),
+            "2 open"
+        );
     }
 
     /// Catches a merged row vanishing, or jumping to its new place before it is seen to merge.

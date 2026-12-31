@@ -11,7 +11,10 @@ pub(super) struct Reading {
     automatic: bool,
     pub advance: Option<String>,
     pub index: usize,
+    /// The sections opened by hand, or by the agent pointing at them.
     pub expanded: std::collections::HashSet<usize>,
+    /// The section that holds the current match, open until Find moves on.
+    pub found: Option<usize>,
     pub position: Option<ListOffset>,
     pub returning: Option<(String, String)>,
     pub follow: bool,
@@ -33,6 +36,9 @@ impl Reading {
                 || a.kind == Some(Kind::Todo) && next.is_none(),
             ..Default::default()
         }
+    }
+    pub fn opened(&self, section: usize) -> bool {
+        self.found == Some(section) || self.expanded.contains(&section)
     }
     pub fn reveal(&mut self, a: &Artifact, line: usize) {
         self.advance = None;
@@ -56,15 +62,11 @@ impl Reading {
                 self.plain = true;
                 self.automatic = true;
             }
-        } else if a.kind == Some(Kind::Research) {
-            if let Some(n) = a.sections.iter().position(|s| s.lines.contains(&line)) {
-                self.expanded.insert(n);
-            }
         } else if let Some(i) = a.items.iter().rposition(|item| item.lines.contains(&line)) {
             self.index = i;
             self.list = false;
             self.collapsed = false;
-        } else if a.kind.is_some() && a.kind != Some(Kind::Todo) {
+        } else if a.kind == Some(Kind::Audit) {
             self.plain = true;
             self.automatic = true;
         }
@@ -87,6 +89,8 @@ pub(crate) enum Op {
     Save,
     CopyDraft(String),
     CopyTask(usize, String),
+    /// Opens a path from a finding, in the editor.
+    Locate(String),
     Discard(String),
     Reapply(String),
     CopyLost(Finding),
@@ -148,7 +152,10 @@ impl Reader {
         self.review.reasons = false;
         self.review.follow = false;
         if a.kind == Some(Kind::Research) {
-            if !self.review.expanded.remove(&index) {
+            let open = self.review.opened(index);
+            self.review.found.take_if(|found| *found == index);
+            self.review.expanded.remove(&index);
+            if !open {
                 self.review.expanded.insert(index);
             }
             self.scroll.remeasure();
@@ -351,6 +358,7 @@ impl Reader {
             Op::Reasons => self.review.reasons = !self.review.reasons,
             Op::All(open) => {
                 self.review.expanded.clear();
+                self.review.found = None;
                 if open {
                     self.review
                         .expanded
@@ -413,6 +421,24 @@ impl Workspace {
                 .readers
                 .get(id)
                 .is_some_and(|r| r.review_enabled(scope, hash, op))
+    }
+    /// What Left, Right or Escape does in document `id` when it shows one finding. Nothing is
+    /// before the first finding or after the last.
+    pub fn finding_step(&self, id: &str, key: &str) -> Option<Intent> {
+        let r = self.readers.get(id)?;
+        if r.structured() != Some(Kind::Audit) || r.drawings.full.is_some() {
+            return None;
+        }
+        r.on_screen()?;
+        let op = match key {
+            "left" => Op::At(r.review.index.checked_sub(1)?),
+            "right" => {
+                Op::At(Some(r.review.index + 1).filter(|n| *n < r.source.artifact.items.len())?)
+            }
+            "escape" => Op::List,
+            _ => return None,
+        };
+        Some(Intent::Review(id.into(), r.source.doc.hash.clone(), op))
     }
     pub fn source(&self, id: &str) -> Option<Rc<Source>> {
         Some(self.readers.get(id)?.source.clone())

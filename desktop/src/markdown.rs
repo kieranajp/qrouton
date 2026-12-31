@@ -10,6 +10,9 @@ use std::{collections::HashMap, ops::Range};
 
 pub(crate) use render::{Marks, Page, Sheet, WELL_ABOVE, page_row};
 
+/// Stands for the square before an item in a list without numbers.
+const BULLET: &str = "▪";
+
 #[derive(Default)]
 pub(crate) struct Block {
     pub level: u8,
@@ -148,6 +151,46 @@ impl Block {
         }
     }
 
+    /// Colours part of a row's first cell.
+    pub fn colour(&mut self, range: Range<usize>, colour: u32) {
+        let style = HighlightStyle {
+            color: Some(gpui::rgb(colour).into()),
+            ..Default::default()
+        };
+        if let Some(cell) = self.cells.first_mut() {
+            Rc::make_mut(cell).emphasis.push((range, style));
+        }
+    }
+
+    /// The row without the colon after its first word, which gets a style of its own.
+    pub fn lead(&self, start: usize, word: &str, style: HighlightStyle) -> Option<Self> {
+        let rest = self.cells.first()?.suffix(start + word.len() + 1)?;
+        let mut cell = Cell::default();
+        let lead = cell.push(word, start..start + word.len());
+        let shift = |range: Range<usize>| range.start + lead.end..range.end + lead.end;
+        cell.text.push_str(&rest.text);
+        cell.map.extend(rest.map.into_iter().map(|s| Segment {
+            source: s.source,
+            visible: shift(s.visible),
+        }));
+        cell.code = rest.code.into_iter().map(shift).collect();
+        cell.links = rest
+            .links
+            .into_iter()
+            .map(|(r, url)| (shift(r), url))
+            .collect();
+        cell.emphasis = rest
+            .emphasis
+            .into_iter()
+            .map(|(r, s)| (shift(r), s))
+            .collect();
+        cell.emphasis.insert(0, (lead, style));
+        Some(Self {
+            cells: vec![Rc::new(cell)],
+            ..Default::default()
+        })
+    }
+
     pub fn strong_start(&self) -> Option<&str> {
         let c = self.cells.first()?;
         let (r, style) = c.emphasis.first()?;
@@ -178,6 +221,15 @@ impl Block {
                 ..Default::default()
             },
         ))
+    }
+    /// Whether the row is part of a paragraph outside any list, table or quote.
+    pub fn prose(&self) -> bool {
+        !self.empty()
+            && self.level == 0
+            && self.depth == 0
+            && !self.quote
+            && !self.well
+            && self.table.is_none()
     }
     pub fn empty(&self) -> bool {
         !self.well && self.marker.is_none() && self.cells.iter().all(|c| c.text.is_empty())
@@ -344,7 +396,7 @@ pub(crate) fn parse(text: &str, brief: bool) -> Vec<Block> {
                     *n = n.saturating_add(1);
                     marker
                 } else {
-                    "▪".into()
+                    BULLET.into()
                 });
             }
             Event::TaskListMarker(done) => rows[i].task = Some(done),
@@ -490,11 +542,14 @@ pub(crate) fn parse(text: &str, brief: bool) -> Vec<Block> {
             row.gap = match previous {
                 _ if row.table_head => 18.,
                 _ if row.level == 2 => 34.,
-                Some(2) => 8.,
-                Some(level) if blank || level > 0 || row.level > 0 => 13.,
+                Some((2, _)) => 8.,
+                Some(_) if row.level == 3 => 22.,
+                Some((3, _)) => 6.,
+                Some((_, true)) if row.marker.is_some() => 7.,
+                Some((level, _)) if blank || level > 0 || row.level > 0 => 13.,
                 _ => 0.,
             };
-            previous = Some(row.level);
+            previous = Some((row.level, row.depth > 0));
             blank = false;
         }
     }

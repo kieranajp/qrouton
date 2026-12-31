@@ -262,3 +262,75 @@ func TestDocumentWindowNeedsNoEditorForAPane(t *testing.T) {
 		t.Fatalf("a source file with no editor configured = %v, want %v", err, ErrNoEditor)
 	}
 }
+
+// Catches a location that opens a file outside the session, guesses between two repositories,
+// or starts the editor at the top.
+func TestLocationWindowOpensOnlyTheOneFileItNames(t *testing.T) {
+	outside := documentRoot(t, map[string]string{"secret.go": "package secret\n"})
+	root := documentRoot(t, map[string]string{
+		"qrouton.json": `{"repos":[
+			{"org":"o","name":"api","worktreePath":"src/api"},
+			{"org":"o","name":"web","worktreePath":"src/web"}]}`,
+		"src/api/pay/send.go": "package pay\n",
+		"src/api/shared.go":   "package api\n",
+		"src/web/shared.go":   "package web\n",
+		"src/web/notes.md":    "# Notes\n",
+		"src/loose.go":        "package loose\n",
+	})
+	for link, target := range map[string]string{
+		"src/api/escape.go": filepath.Join(outside, "secret.go"),
+		"src/api/escape":    outside,
+		"escape.go":         filepath.Join(outside, "secret.go"),
+	} {
+		if err := os.Symlink(target, filepath.Join(root, link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	up, err := filepath.Rel(root, filepath.Join(outside, "secret.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	real, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for name, rel := range map[string]string{
+		"pay/send.go":         "src/api/pay/send.go",
+		"src/api/pay/send.go": "src/api/pay/send.go",
+		"src/web/shared.go":   "src/web/shared.go",
+	} {
+		opts, err := LocationWindow(root, name, testDocumentEditor, 327)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got := strings.Join(opts.Command, " "); got != "vi +327 "+filepath.Join(real, rel) || opts.Source != rel+":327" {
+			t.Errorf("%s opened %q as %q", name, got, opts.Source)
+		}
+	}
+	pane, err := LocationWindow(root, "notes.md", testDocumentEditor, 1)
+	if err != nil || pane.Kind != workbench.KindDocument || pane.Source != "src/web/notes.md" {
+		t.Errorf("notes.md opened %+v, %v", pane, err)
+	}
+
+	for name, want := range map[string]error{
+		"pay/gone.go":                       ErrLocationMissing,
+		"pay":                               ErrLocationMissing,
+		"":                                  ErrLocationMissing,
+		"../loose.go":                       ErrLocationMissing,
+		"shared.go":                         ErrLocationAmbiguous,
+		"escape.go":                         ErrOutsideSession,
+		"escape/secret.go":                  ErrOutsideSession,
+		"src/api/escape/secret.go":          ErrOutsideSession,
+		up:                                  ErrOutsideSession,
+		"src/api/../../" + up:               ErrOutsideSession,
+		filepath.Join(outside, "secret.go"): ErrOutsideSession,
+	} {
+		if opts, err := LocationWindow(root, name, testDocumentEditor, 1); !errors.Is(err, want) {
+			t.Errorf("%q = %+v, %v; want %v", name, opts.Command, err, want)
+		}
+	}
+	if _, err := LocationWindow(root, "pay/gone.go", testDocumentEditor, 1); err.Error() != "Couldn’t find pay/gone.go" {
+		t.Errorf("a missing file reads %q", err)
+	}
+}

@@ -56,6 +56,7 @@ pub const CODE_TYPE: u32 = CRUMB_INKS[3];
 pub const DIM: u32 = 0xa1a8c5;
 pub const QUIET: u32 = 0x8d93af;
 pub const MARK: u32 = 0x7b819b;
+pub const LIST_SQUARE: u32 = 0x60657e;
 pub const SOFT: u32 = 0xafb5d4;
 pub const BLUE: u32 = 0x8aadf4;
 pub const ACCENT_TEXT: u32 = 0xa9c3f7;
@@ -68,6 +69,7 @@ pub const SELECTION: u32 = 0x3a4460;
 pub const RED: u32 = 0xe08995;
 pub const DANGER_ON_KEY: u32 = 0xf2b0b8;
 pub const GREEN: u32 = 0xa0c795;
+pub const READING: u32 = 0x8fc4d6;
 pub const TEAL: u32 = 0x8fc4bc;
 pub const GOLD: u32 = 0xeed49f;
 pub const LAVENDER: u32 = 0xb7bdf8;
@@ -346,6 +348,13 @@ pub const SELECTED: KeyStyle = KeyStyle {
     depth: STANDARD.depth,
     ..PRIMARY
 };
+pub const CURRENT: KeyStyle = KeyStyle {
+    face: STANDARD.hover,
+    hover: STRONG.hover,
+    edge: BLUE,
+    depth: STRONG_DEPTH,
+    ..STANDARD
+};
 pub const DANGER: KeyStyle = KeyStyle {
     label: DANGER_ON_KEY,
     ..STANDARD
@@ -419,6 +428,7 @@ impl Metrics {
 pub const BODY: Metrics = Metrics(13., 18.);
 pub const CAPTION: Metrics = Metrics(12., 17.);
 pub const SESSION: Metrics = Metrics(16., 20.);
+pub const TASK_GROUP: Metrics = Metrics(17., 22.);
 pub const TITLE: Metrics = Metrics(27., 32.);
 pub const SUMMARY: Metrics = Metrics(21., 28.);
 pub const BRIEF: Metrics = PROSE;
@@ -430,6 +440,7 @@ pub const READER_SUBHEADING: Metrics = Metrics(15., 23.);
 pub const READER_NUMBER: Metrics = Metrics(11., PROSE.1);
 pub const PROSE: Metrics = Metrics(15., 23.);
 pub const CODE: Metrics = Metrics(12., 18.);
+pub const DIFF: Metrics = Metrics(12., 23.);
 pub const CODE_BLOCK: Metrics = Metrics(12., 20.);
 pub const SOURCE: Metrics = Metrics(13., 22.);
 pub const TERMINAL: Metrics = Metrics(13., 18.);

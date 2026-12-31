@@ -1128,6 +1128,25 @@ impl Settings {
         this
     }
 
+    /// The first agent open, and Linear just installed with its config on show.
+    pub(crate) fn sample_open(&mut self) {
+        self.linear_result = Some(Ok(()));
+        if let Some(f) = &mut self.form {
+            f.expanded = Some(0);
+            f.config = true;
+        }
+    }
+
+    /// Ollama missing, and documents to move, searched for `search`.
+    pub(crate) fn sample_folders(&mut self, search: &str, cx: &mut Context<Self>) {
+        self.search = Some(v1::OllamaStatus {
+            state: "unreachable".into(),
+            ..Default::default()
+        });
+        self.placement
+            .update(cx, |placement, cx| placement.sample_search(search, cx));
+    }
+
     /// Accounts and a folder change, while the main window has a new session half made.
     pub(crate) fn sample_draft(&mut self) {
         let profile = |id: &str, label: &str| v1::ProfileRow {
@@ -1253,6 +1272,27 @@ mod tests {
         let mut draft = base.clone();
         draft.editor = "code {path}".into();
         assert!(merge(fresh, base, draft).is_err());
+    }
+
+    // Catches the Dashboard's key landing on whichever page Settings opens at, or was left on.
+    #[gpui::test]
+    fn github_settings_opens_on_connections(cx: &mut gpui::TestAppContext) {
+        let (bench, main) = crate::assembly::tests::Bench::open(cx);
+        bench.change(main, |view| {
+            view.chrome.slug.clear();
+            std::sync::Arc::make_mut(&mut view.dashboard).signed_out = true;
+        });
+        for _ in 0..2 {
+            let key = main.debug_bounds("github-settings").unwrap().center();
+            main.simulate_click(key, Default::default());
+            main.run_until_parked();
+            let settings = bench.root.read_with(main, |w, _| w.settings.unwrap());
+            let settings = settings.root(main).unwrap();
+            settings.update(main, |s, _| {
+                assert!(s.page == Page::Connections);
+                s.page = Page::General;
+            });
+        }
     }
 
     // Catches a Settings window that opens, picks or installs something on this

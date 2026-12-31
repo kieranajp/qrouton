@@ -1258,6 +1258,62 @@ async fn background_failure_and_review_keep_provider_focus_but_never_redirect_sh
     client.shutdown().await;
 }
 
+/// Catches a location that opens at the wrong line, reuses a tab at another line, leaves the
+/// session, or is refused in a way that drops the connection.
+#[tokio::test]
+async fn a_location_opens_the_editor_at_its_line() {
+    const SOCKET: &str = "QROUTON_GPUI_LOCATION";
+    let folder = PathBuf::from(env::var_os(SOCKET).unwrap());
+    let folder = std::fs::canonicalize(folder.parent().unwrap()).unwrap();
+    let mut client = Desktop::open(SOCKET, "harbour").await;
+    let locate = |client: &Desktop, at: &str| client.send(Action::OpenLocation(at.into()));
+    let editors = |v: &View| {
+        let tabs = v.surfaces.tabs.iter();
+        tabs.filter(|t| t.label == "Editor").count()
+    };
+    let mut opened = Vec::new();
+    for (n, at) in ["refund.go:3", "refund.go:7-9", "refund.go:3"]
+        .into_iter()
+        .enumerate()
+    {
+        locate(&client, at);
+        let view = client
+            .wait(|v| {
+                editors(v) == (n + 1).min(2)
+                    && v.selected_tab() != opened.last().map(String::as_str)
+                    && v.panes
+                        .iter()
+                        .any(|p| Some(p.target.id.as_str()) == v.selected_tab())
+            })
+            .await;
+        opened.push(view.selected_tab().unwrap().to_owned());
+    }
+    assert_eq!(opened[0], opened[2]);
+    let log = folder.join("editor.log");
+    let file = folder.join("harbour/src/billing/refund.go");
+    let expected = [3, 7].map(|line| format!("+{line} {}\n", file.display()));
+    timeout(Duration::from_secs(5), async {
+        while std::fs::read_to_string(&log).unwrap_or_default() != expected.concat() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("{:?}", std::fs::read_to_string(&log)));
+
+    let epoch = client.views.borrow().epoch;
+    for (at, reason) in [
+        ("gone.go:1", "Couldn’t find gone.go"),
+        ("../orchard/qrouton.json:1", "outside the qrouton session"),
+    ] {
+        locate(&client, at);
+        let refused = client
+            .wait(|v| v.notice.as_ref().is_some_and(|n| n.contains(reason)))
+            .await;
+        assert_eq!((editors(&refused), refused.epoch), (2, epoch));
+    }
+    client.shutdown().await;
+}
+
 /// Catches keys for a command reaching the agent, or the agent losing the keyboard for good.
 #[tokio::test]
 async fn a_clicked_command_takes_the_keyboard_and_overview_gives_it_back() {
@@ -2039,7 +2095,7 @@ async fn first_run_ticket_ownership_empty_draft_refusal_clone_retry_roles_and_cl
             .await
             .unwrap_err();
         assert_eq!(refused.code(), Code::InvalidArgument);
-        assert!(refused.message().contains("At least one editing repo"));
+        assert!(refused.message().contains("Pick a repository"));
     }
     assembly
         .create(id.request(v1::AssemblyServiceCreateRequest {
@@ -2572,7 +2628,7 @@ fn picker_enter_replaces_query_and_retains_role_after_resize(cx: &mut gpui::Test
             window.draw(cx).clear(cx);
             window.debug_a11y_tree_json().unwrap()
         });
-        if tree.contains("At least one editing repo is needed.") {
+        if tree.contains("Pick a repository") {
             break tree;
         }
         assert!(

@@ -1,11 +1,14 @@
 package launch
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/kieranajp/qrouton/internal/markdown"
+	"github.com/kieranajp/qrouton/internal/session"
 	"github.com/kieranajp/qrouton/internal/sessionpaths"
 	"github.com/kieranajp/qrouton/internal/status"
 	"github.com/kieranajp/qrouton/internal/workbench"
@@ -39,6 +42,57 @@ func DocumentWindow(root, name string, editor EditorCommand, span workbench.Line
 		Command:     editor.Args(path, line),
 		CloseOnExit: true,
 	}, nil
+}
+
+// LocationWindow opens a file named from the session's folder or from the root of one of its
+// repositories. The editor's window is known by its line too, since it cannot move to another.
+func LocationWindow(root, name string, editor EditorCommand, line int) (workbench.WindowOptions, error) {
+	path, err := findLocation(root, name)
+	if err != nil {
+		return workbench.WindowOptions{}, err
+	}
+	opts, err := DocumentWindow(root, path, editor, workbench.LineSpan{Line: line})
+	if err == nil && line >= firstLine && opts.Kind == workbench.KindTerminal {
+		opts.Source = fmt.Sprintf(locationSourceFormat, opts.Source, line)
+	}
+	return opts, err
+}
+
+// findLocation returns the real path of the one file in the session that name can mean.
+func findLocation(root, name string) (string, error) {
+	path, err := ResolveSessionFile(root, name)
+	if err == nil || errors.Is(err, ErrOutsideSession) {
+		return path, err
+	}
+	missing := fmt.Errorf(locationErrorFormat, ErrLocationMissing, name)
+	// A path that climbs could leave one repository for another.
+	if !filepath.IsLocal(name) {
+		return "", missing
+	}
+	manifest, err := session.Load(root)
+	if err != nil {
+		return "", missing
+	}
+	found, refused := "", missing
+	for _, repo := range manifest.Repos {
+		if repo.WorktreePath == "" {
+			continue
+		}
+		path, err := ResolveSessionFile(root, filepath.Join(repo.WorktreePath, name))
+		switch {
+		case errors.Is(err, ErrOutsideSession):
+			refused = err
+		case err != nil || path == found:
+		case found != "":
+			return "", fmt.Errorf(locationErrorFormat, ErrLocationAmbiguous, name)
+		default:
+			found = path
+		}
+	}
+	if found == "" {
+		return "", refused
+	}
+	return found, nil
 }
 
 func documentPane(path, rel string, format workbench.DocumentFormat, span workbench.LineSpan) (workbench.WindowOptions, bool) {

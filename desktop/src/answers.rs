@@ -1,5 +1,6 @@
 use crate::{
     artifacts::{Answer, Artifact, Item, Kind},
+    document::choice_name,
     field::Editor,
     session::{Review, State},
     window::Workbench,
@@ -37,6 +38,17 @@ impl Draft {
     pub(crate) fn chosen(&self) -> Option<&str> {
         (self.answer.choice != self.saved.choice).then_some(&self.answer.choice)
     }
+    /// Says that what someone typed or chose is still here.
+    pub(crate) fn safe(&self) -> String {
+        let note = &self.answer.note;
+        match (self.chosen().map(choice_name), note.is_empty()) {
+            (Some(""), true) => "You cleared the decision".into(),
+            (Some("") | None, false) => format!("Your note is safe: “{note}”"),
+            (Some(choice), true) => format!("Your choice is safe: {choice}"),
+            (Some(choice), false) => format!("Your choice is safe: {choice}, “{note}”"),
+            (None, true) => "You cleared the note".into(),
+        }
+    }
     pub(crate) fn elsewhere(&self, instance: &str) -> bool {
         self.instance != instance
     }
@@ -50,7 +62,12 @@ impl Draft {
             && self.option.as_deref() == item.option(choice)
     }
     pub fn copy(&self) -> String {
-        [self.answer.choice.as_str(), self.answer.note.as_str()]
+        // An open to-do has made no choice yet, unless this draft reopens it.
+        let choice = (self.answer.choice != "open")
+            .then_some(self.answer.choice.as_str())
+            .or(self.chosen())
+            .map_or("", choice_name);
+        [choice, self.answer.note.as_str()]
             .into_iter()
             .filter(|s| !s.is_empty())
             .collect::<Vec<_>>()
@@ -253,6 +270,16 @@ impl Answers {
         self.drafts
             .iter()
             .find(|(key, _)| self.conflicted(instance, doc, artifact, key))
+    }
+
+    /// How many answers have no question left to go with.
+    pub(crate) fn orphans(&self, instance: &str, doc: &Document, artifact: &Artifact) -> usize {
+        let gone = |key: &str, draft: &Draft| {
+            !self.saving(key)
+                && self.conflicted(instance, doc, artifact, key)
+                && artifact.item(key).is_none_or(|i| i.title != draft.title)
+        };
+        self.drafts.iter().filter(|(k, d)| gone(k, d)).count()
     }
 
     /// The conflict to settle first: one of `keys` if it is in conflict, or else any.

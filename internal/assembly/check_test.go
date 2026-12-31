@@ -39,6 +39,23 @@ func TestCheckRequiresAnEditingRepository(t *testing.T) {
 	}
 }
 
+// Catches one message covering two problems, which leaves the reader guessing which to fix.
+func TestEachMissingThingHasItsOwnPrompt(t *testing.T) {
+	reference := []session.RepoSelection{{Repo: repoNamed("api"), Role: session.RepoRoleReference}}
+	for _, tc := range []struct {
+		draft Draft
+		want  string
+	}{
+		{Draft{Repos: reference}, "Add a name"},
+		{Draft{Name: "Research"}, "Pick a repository"},
+		{Draft{Name: "Research", Repos: reference}, "Set one to Edit"},
+	} {
+		if problems := Check(tc.draft); len(problems) == 0 || problems[0].Message != tc.want {
+			t.Errorf("Check(%+v) = %+v, want %q first", tc.draft, problems, tc.want)
+		}
+	}
+}
+
 // The rows a picker opens holding are the session's, not the visit's: an
 // escalation over a session already being worked in adds reference repositories
 // alone, or confirms adding nothing at all.

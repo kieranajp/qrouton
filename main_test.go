@@ -634,6 +634,21 @@ func TestRunnersPortListsDefaultThenNamedProfiles(t *testing.T) {
 	}
 }
 
+// Catches Settings showing a user's own command as the default it replaces.
+func TestRunnersPortKeepsTheDefaultCommandBesideAnOverride(t *testing.T) {
+	cfg := &config.Config{Launch: map[string][]string{"claude": {"/bin/echo", "mine"}}}
+	rows, err := testPorts(cfg, "", launch.EditorCommand{}).Runners()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range rows {
+		want := launch.DefaultCommand(row.ID)
+		if len(want) == 0 || want[0] != row.ID || !slices.Equal(row.DefaultCommand, want) {
+			t.Errorf("%s default command = %q, want %q", row.ID, row.DefaultCommand, want)
+		}
+	}
+}
+
 func TestLaunchStorageAdviceKeepsPathAndCause(t *testing.T) {
 	for _, tc := range []struct {
 		cause  error

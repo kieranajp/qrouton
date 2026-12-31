@@ -122,6 +122,7 @@ struct Shown {
     connected: bool,
     mode: Mode,
     slug: String,
+    name: String,
     summary: Option<SessionSummary>,
     /// When the brief was written.
     brief_at: String,
@@ -147,6 +148,14 @@ impl Shown {
             connected: matches!(view.status, State::Connected),
             mode: view.mode,
             slug: chrome.slug.clone(),
+            name: chrome
+                .sessions
+                .iter()
+                .find(|row| row.slug == chrome.slug)
+                .map(|row| &row.name)
+                .filter(|name| !name.is_empty())
+                .unwrap_or(&chrome.slug)
+                .clone(),
             summary: chrome.session_summary.clone(),
             brief_at: brief.map(|b| b.at.clone()).unwrap_or_default(),
             tree: view.tree.clone(),
@@ -328,7 +337,26 @@ impl Panel {
             .px(units(if compact { 20. } else { 40. }))
             .pt(units(26.))
             .pb(units(24.));
-        if let Some(summary) = shown.summary.as_ref().filter(|s| !s.text.is_empty()) {
+        let summary = shown.summary.as_ref().filter(|s| !s.text.is_empty());
+        let titled = summary.is_none() && !shown.name.is_empty();
+        let branch = Some(&shown.branch).filter(|b| !b.is_empty());
+        let branch_line = |branch: &String| CODE.apply(mono(small())).child(branch.clone());
+        if titled {
+            body = body
+                .child(
+                    heading(READER_TITLE)
+                        .id("session-title")
+                        .debug_selector(|| "session-title".into())
+                        .role(Role::Heading)
+                        .aria_label(shown.name.clone())
+                        .flex_none()
+                        .child(shown.name.clone()),
+                )
+                .children(branch.map(|b| branch_line(b).flex_none().mt(units(GAP))))
+                .child(div().h(units(18.)).flex_none());
+        }
+        let branch = branch.filter(|_| !titled);
+        if let Some(summary) = summary {
             body = body.child(
                 heading(SUMMARY)
                     .id("summary")
@@ -407,8 +435,8 @@ impl Panel {
                         );
                 }
                 repos = repos.child(line);
-                if editable && !shown.branch.is_empty() {
-                    repos = repos.child(CODE.apply(mono(small())).child(shown.branch.clone()));
+                if editable {
+                    repos = repos.children(branch.map(branch_line));
                 }
             }
             if shown.repos.is_empty() {
@@ -484,15 +512,11 @@ impl Panel {
         }
         body = self.activity(body, compact);
 
-        if !shown.branch.is_empty() && !shown.repos.iter().any(|r| r.role == "editing") {
-            body = body.child(
-                tier(
-                    "Branch",
-                    column().child(CODE.apply(mono(small())).child(shown.branch.clone())),
-                    compact,
-                )
-                .flex_none(),
-            );
+        if let Some(branch) = branch
+            && !shown.repos.iter().any(|r| r.role == "editing")
+        {
+            let line = column().child(branch_line(branch));
+            body = body.child(tier("Branch", line, compact).flex_none());
         }
         for detail in [&shown.tree.coverage, &shown.tree.profile_label]
             .into_iter()
@@ -515,7 +539,7 @@ impl Panel {
                     Intent::Open(path),
                 ));
             }
-            body = body.child(tier("Todos", todos, compact).flex_none());
+            body = body.child(tier("To-dos", todos, compact).flex_none());
         }
         if !shown.activity.is_empty() {
             let nodes = &shown.tree.nodes;
@@ -956,8 +980,9 @@ mod tests {
 
     #[gpui::test]
     fn each_part_of_a_snapshot_overview_shows_redraws_it(cx: &mut TestAppContext) {
-        let changes: [(&str, fn(&mut View)); 17] = [
-            ("nothing", |v| v.chrome.sessions[0].name = "renamed".into()),
+        let changes: [(&str, fn(&mut View)); 18] = [
+            ("nothing", |v| v.chrome.sessions[0].docs = 3),
+            ("name", |v| v.chrome.sessions[0].name = "renamed".into()),
             ("mode", |v| v.mode = Mode::Fixture),
             ("summary", |v| {
                 v.chrome.session_summary.get_or_insert_default().text = "Done".into()

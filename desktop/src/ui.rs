@@ -9,16 +9,17 @@ pub use crate::switcher::search::{SessionMatch, session_matches};
 pub use crate::theme::install_fonts;
 use crate::theme::*;
 use gpui::{
-    AnimationExt, App, ClickEvent, Div, ElementId, FocusHandle, FontWeight, MouseButton, Role,
-    ScrollHandle, Stateful, Window, canvas, div, prelude::*, px, rgb,
+    AnimationExt, App, ClickEvent, Div, ElementId, FocusHandle, FontWeight, HighlightStyle,
+    MouseButton, Role, ScrollHandle, Stateful, Window, canvas, div, prelude::*, px, rgb,
 };
 pub(crate) use session::RowState;
 pub(crate) use session::{COLOURS, SYMBOLS, glyph, ink};
 pub use session::{OptionRow, SessionContent};
-pub(crate) use session::{SelectionEdges, age, crumb_cells, small_crumb};
+pub(crate) use session::{SelectionEdges, ShortNames, age, crumb_cells, row_ink, small_crumb};
 use std::{cell::RefCell, rc::Rc};
 
 pub const FEEDBACK_DURATION: std::time::Duration = std::time::Duration::from_millis(1400);
+const TURN: std::time::Duration = std::time::Duration::from_millis(900);
 
 #[derive(Clone, Copy)]
 pub enum Button {
@@ -28,6 +29,8 @@ pub enum Button {
     Primary,
     Neutral,
     Selected,
+    /// The place the user is in, among keys that go elsewhere.
+    Current,
     Danger,
     Strong,
     /// A strong key on a raised block, which would hide the usual crust.
@@ -43,6 +46,7 @@ impl Button {
                 ..STRONG
             },
             Button::Selected => SELECTED,
+            Button::Current => CURRENT,
             Button::Editing => KeyStyle {
                 face: 0x202b26,
                 hover: 0x26332d,
@@ -63,7 +67,7 @@ impl Button {
                 face: 0x2e3145,
                 hover: MENU,
                 edge: 0x212436,
-                label: ON_KEY,
+                label: 0x979dba,
                 ..STANDARD
             },
             Button::Danger => DANGER,
@@ -93,6 +97,54 @@ impl Tone {
             Self::Working => TEXT,
             Self::Success => GREEN,
         }
+    }
+}
+
+pub(crate) fn match_style(current: bool) -> HighlightStyle {
+    let (ink, bg) = if current {
+        (ON_BLUE, BLUE)
+    } else {
+        (BRIGHT, MATCH)
+    };
+    HighlightStyle {
+        color: Some(rgb(ink).into()),
+        background_color: Some(rgb(bg).into()),
+        ..Default::default()
+    }
+}
+
+/// Text on a control, with what a search found in it.
+#[derive(Clone, Default)]
+pub struct Found {
+    pub(crate) text: gpui::SharedString,
+    pub(crate) matches: Vec<(std::ops::Range<usize>, HighlightStyle)>,
+}
+impl Found {
+    pub(crate) fn after(mut self, prefix: &str) -> Self {
+        self.text = format!("{prefix}{}", self.text).into();
+        for (range, _) in &mut self.matches {
+            *range = range.start + prefix.len()..range.end + prefix.len();
+        }
+        self
+    }
+}
+impl From<String> for Found {
+    fn from(text: String) -> Self {
+        Self {
+            text: text.into(),
+            matches: Vec::new(),
+        }
+    }
+}
+impl From<&str> for Found {
+    fn from(text: &str) -> Self {
+        text.to_owned().into()
+    }
+}
+impl IntoElement for Found {
+    type Element = gpui::StyledText;
+    fn into_element(self) -> gpui::StyledText {
+        gpui::StyledText::new(self.text).with_highlights(self.matches)
     }
 }
 
@@ -152,6 +204,40 @@ pub struct Tab {
     pub icon: TabIcon,
 }
 
+/// How far a part of a document has got.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Stage {
+    /// Nothing to do in it.
+    Other,
+    Open,
+    /// The phase the agent is on.
+    Agent,
+    Met,
+    Answered,
+}
+
+impl Stage {
+    pub fn ink(self) -> Option<u32> {
+        match self {
+            Self::Other => None,
+            Self::Open => Some(MARK),
+            Self::Agent => Some(WORKING),
+            Self::Met => Some(GREEN),
+            Self::Answered => Some(BLUE),
+        }
+    }
+}
+
+/// The square beside a phase, hollow until it is reached.
+pub fn stage_square(stage: Stage) -> Div {
+    let ink = stage.ink().filter(|_| stage != Stage::Open);
+    div()
+        .flex_none()
+        .size(units(8.))
+        .when_some(ink, |d, ink| d.bg(rgb(ink)))
+        .when(ink.is_none(), |d| d.border_1().border_color(rgb(QUIET)))
+}
+
 #[derive(Clone, Copy)]
 pub enum TaskState {
     Open,
@@ -180,38 +266,74 @@ pub fn checkbox(state: TaskState) -> Div {
         })
 }
 
+/// Two views of one thing.
 pub fn segmented(
     first: &'static str,
     second: &'static str,
     second_active: bool,
+    bind: impl FnMut(Control, bool) -> Action,
+) -> Stateful<Div> {
+    let side = |id: &'static str, label: &'static str| Side {
+        id: id.into(),
+        label,
+        name: label.into(),
+        ink: BRIGHT,
+    };
+    let sides = [
+        side("structured-document", first),
+        side("plain-document", second),
+    ];
+    switch(
+        "view-switch",
+        "View",
+        (Role::TabList, Role::Tab),
+        sides,
+        second_active,
+        bind,
+    )
+}
+
+/// One half of a switch. `ink` colours its label while it is chosen.
+pub(crate) struct Side {
+    pub id: ElementId,
+    pub label: &'static str,
+    pub name: gpui::SharedString,
+    pub ink: u32,
+}
+
+pub(crate) fn switch(
+    id: impl Into<ElementId>,
+    name: impl Into<gpui::SharedString>,
+    (group, part): (Role, Role),
+    sides: [Side; 2],
+    second_active: bool,
     mut bind: impl FnMut(Control, bool) -> Action,
 ) -> Stateful<Div> {
     let mut group = row()
-        .id("view-switch")
-        .role(Role::TabList)
-        .aria_label("View")
+        .id(id)
+        .role(group)
+        .aria_label(name)
         .flex_none()
         .gap(units(2.))
         .p(units(2.))
         .bg(rgb(SWITCH_WELL))
         .rounded(units(RADIUS));
-    for (second_tab, label) in [(false, first), (true, second)] {
+    for (second_tab, side) in [false, true].into_iter().zip(sides) {
         let active = second_tab == second_active;
-        let id = if second_tab {
-            "plain-document"
-        } else {
-            "structured-document"
-        };
-        let mut tab = Control::new(id, label, Role::Tab);
+        let mut tab = Control::new(side.id, side.name, part);
         if active {
             tab.hover = None;
         }
         tab = tab.content(|el| {
-            el.aria_selected(active)
-                .h(units(26.))
+            let el = if part == Role::Tab {
+                el.aria_selected(active)
+            } else {
+                el.aria_toggled(active.into())
+            };
+            el.h(units(26.))
                 .px(units(10.))
-                .child(label)
-                .text_color(rgb(if active { BRIGHT } else { SOFT }))
+                .child(side.label)
+                .text_color(rgb(if active { side.ink } else { SOFT }))
                 .border_b(units(3.))
                 .when(active, |el| el.bg(rgb(SWITCH_FACE)).border_color(rgb(BLUE)))
                 .on_key_down(move |event, window, cx| {
@@ -1009,6 +1131,12 @@ impl Control {
         })
         .inert()
     }
+    /// Looks disabled but keeps the keyboard, for a key that will soon work again.
+    pub(crate) fn resting(self) -> Action {
+        let mut action = self.disabled();
+        action.availability = Availability::Busy;
+        action
+    }
     pub(crate) fn inert(self) -> Action {
         Action {
             control: self,
@@ -1054,32 +1182,38 @@ impl Control {
     }
     pub fn section_toggle(
         id: impl Into<ElementId>,
-        label: String,
+        label: Found,
         detail: String,
+        ink: u32,
         open: bool,
     ) -> Self {
-        Self::disclosure(id, label.clone(), "", open).content(|d| {
-            d.aria_description(detail.clone())
+        let arrow = if open { Icon::Down } else { Icon::Right };
+        Self::new(id, label.text.clone(), Role::Button).content(|d| {
+            d.aria_expanded(open)
+                .aria_description(detail.clone())
+                .justify_start()
+                .gap(units(9.))
                 .h_auto()
                 .w_full()
                 .min_h(units(44.))
                 .px_0()
                 .py(units(8.))
                 .whitespace_normal()
+                .child(icon(arrow, DIM).size(units(13.)))
                 .child(
                     crate::theme::heading(READER_SUBHEADING)
                         .flex_1()
                         .min_w_0()
                         .child(label),
                 )
-                .child(secondary().child(detail))
+                .child(secondary().text_color(rgb(ink)).child(detail))
         })
     }
     pub fn marker(
         id: impl Into<ElementId>,
         name: String,
         selected: bool,
-        color: Option<u32>,
+        stage: Stage,
         dense: bool,
     ) -> Self {
         let width = if dense { 16. } else { 19. };
@@ -1095,8 +1229,10 @@ impl Control {
                     div()
                         .w(units(width - 4.))
                         .h(units(7.))
-                        .when_some(color, |d, c| d.bg(rgb(c)))
-                        .when(color.is_none(), |d| d.border_1().border_color(rgb(QUIET))),
+                        .when_some(stage.ink(), |d, c| d.bg(rgb(c)))
+                        .when(stage == Stage::Other, |d| {
+                            d.border_1().border_color(rgb(QUIET))
+                        }),
                 )
                 .child(
                     div()
@@ -1182,8 +1318,9 @@ impl Control {
     pub fn follow(selected: bool) -> Self {
         Self::checkbox_row("follow", strings::FOLLOW, selected).content(|d| d.px(units(4.)))
     }
-    pub(crate) fn location(id: impl Into<ElementId>, path: String) -> Self {
-        Self::new(id, format!("Copy {path}"), Role::Button)
+    pub(crate) fn location(id: impl Into<ElementId>, path: Found) -> Self {
+        Self::new(id, format!("Open {}", path.text), Role::Button)
+            .content(|el| el.tip(strings::OPEN_IN_EDITOR))
             .key(
                 Button::Neutral,
                 mono(row()).child(div().truncate().child(path)),
@@ -1321,6 +1458,29 @@ impl Control {
             })
         })
     }
+    /// Marks the key for the place the user is in.
+    pub(crate) fn current(mut self, current: bool) -> Self {
+        if current && let Some(key) = &mut self.key {
+            key.strength = Button::Current;
+        }
+        self.content(|d| d.aria_selected(current))
+    }
+    pub(crate) fn refresh(turning: bool) -> Self {
+        let glyph = icon(Icon::Refresh, STANDARD.label).size(units(14.));
+        let turn = gpui::TimedTransformation::rotation(TURN, Default::default());
+        Self::new("refresh-dashboard", strings::REFRESH, Role::Button).key(
+            Button::Neutral,
+            row()
+                .justify_center()
+                .child(if turning {
+                    glyph.with_timed_transformation(turn)
+                } else {
+                    glyph
+                })
+                .child(strings::REFRESH),
+            false,
+        )
+    }
     pub fn shortcut(self, key: &'static str) -> Self {
         self.content(|el| el.aria_keyshortcuts(key))
     }
@@ -1395,7 +1555,7 @@ impl Control {
                     Copy(_) => 13.,
                     Find | CloseFind => 14.,
                     NewShell if caption.is_some() => 14.,
-                    Add => ICON_SIZE,
+                    Add | Dashboard => ICON_SIZE,
                     _ if caption.is_some() => 15.,
                     _ => ICON_SIZE,
                 })))
@@ -1846,6 +2006,32 @@ pub fn search_frame(
 ) -> impl IntoElement {
     field_frame(FieldKind::Search, id, label, value, editor, matches, true)
 }
+/// The shadow along the top of a field.
+fn shade() -> Div {
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
+        .h(units(2.))
+        .bg(rgb(STRIP))
+}
+
+/// Holds a `FieldKind::Ticket` field and the controls beside it, drawn as one field.
+pub(crate) fn field_group(focused: bool) -> Div {
+    row()
+        .w_full()
+        .flex_none()
+        .h(units(FieldKind::Ticket.height()))
+        .rounded(units(2.))
+        .bg(rgb(WELL))
+        .pl(units(14.))
+        .pr(units(10.))
+        .gap(units(10.))
+        .child(shade())
+        .when(focused, |el| el.child(ring()))
+}
+
 pub(crate) fn field_frame(
     kind: FieldKind,
     id: impl Into<ElementId>,
@@ -1861,10 +2047,13 @@ pub(crate) fn field_frame(
     let search = kind == FieldKind::Search || menu_search;
     let metrics = kind.metrics();
     let wide = matches!(kind, FieldKind::Name | FieldKind::Description);
+    let bare = kind == FieldKind::Ticket;
     let secret = kind == FieldKind::Secret;
     metrics
         .apply(row())
-        .when(kind == FieldKind::Name, |el| tight(heading_text(el)))
+        .when(matches!(kind, FieldKind::Name | FieldKind::Ticket), |el| {
+            tight(heading_text(el))
+        })
         .debug_selector(|| id.to_string())
         .id(id)
         .role(if kind.multiline() {
@@ -1876,11 +2065,13 @@ pub(crate) fn field_frame(
         } else {
             Role::TextInput
         })
-        .bg(rgb(if search && !menu_search {
-            WELL_DEEP
-        } else {
-            WELL
-        }))
+        .when(!bare, |el| {
+            el.bg(rgb(if search && !menu_search {
+                WELL_DEEP
+            } else {
+                WELL
+            }))
+        })
         .aria_label(label)
         .when(!secret, |d| d.aria_placeholder(label).aria_value(value))
         .flex_1()
@@ -1889,20 +2080,13 @@ pub(crate) fn field_frame(
         .rounded(units(2.))
         .pl(units(if wide { 14. } else { 11. }))
         .pr(units(if wide { 14. } else { 10. }))
-        .when(wide, |d| d.pt(units(2.)))
+        .when(bare, |d| d.px_0())
+        .when(wide || bare, |d| d.pt(units(2.)))
         .gap(units(MAIN_GAP))
-        .child(
-            div()
-                .absolute()
-                .top_0()
-                .left_0()
-                .right_0()
-                .h(units(2.))
-                .bg(rgb(STRIP)),
-        )
+        .when(!bare, |d| d.child(shade()))
         .when(search, |d| d.child(icon(Icon::Find, DIM).flex_none()))
         .when(menu_search, |d| d.pl(units(10.)).gap(units(7.)))
-        .when(focused && !menu_search, |el| el.child(ring()))
+        .when(focused && !menu_search && !bare, |el| el.child(ring()))
         .cursor(gpui::CursorStyle::IBeam)
         .child(
             div()
@@ -2031,9 +2215,10 @@ pub fn tab_group(id: impl Into<ElementId>, label: Action, close: Option<Action>)
     row()
         .id(id)
         .when(label.control.fixed_tab, |d| d.flex_none())
+        // Only the selected tab may shrink. The strip has measured the others at full width.
         .when(!label.control.fixed_tab, |d| {
             d.min_w_0()
-                .when(label.control.tab_surface.is_none(), |d| d.flex_shrink(10.))
+                .when(label.control.tab_surface.is_none(), |d| d.flex_none())
         })
         .h(units(TAB_HEIGHT))
         .gap_0()

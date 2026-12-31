@@ -2,10 +2,12 @@ mod diff;
 use crate::markdown::{Block, Inks, Marks, Page, Sheet, Snippet, WELL_ABOVE, page_row};
 pub(crate) use diff::Patch;
 mod controls;
+pub(crate) use controls::choice_name;
 pub use controls::{answer_option, finding_row, task_row};
 pub use screens::chapter;
 mod diagrams;
 mod footer;
+mod found;
 mod review;
 mod screens;
 mod viewport;
@@ -25,12 +27,12 @@ use crate::{
     },
 };
 use gpui::{
-    Context, Div, EventEmitter, FontWeight, ListAlignment, ListOffset, ListState, MouseButton,
-    Role, div, list, prelude::*, px, rgb,
+    Context, Div, EventEmitter, FontWeight, HighlightStyle, ListAlignment, ListOffset, ListState,
+    MouseButton, Role, div, list, prelude::*, px, rgb,
 };
 use qrouton_rpc::v1::Document;
 pub(crate) use review::{Op, Scope};
-use std::{cell::Cell, collections::HashMap, ops::Range, rc::Rc, sync::Arc};
+use std::{borrow::Cow, cell::Cell, collections::HashMap, ops::Range, rc::Rc, sync::Arc};
 
 #[derive(Clone, Copy, PartialEq)]
 enum Style {
@@ -46,6 +48,17 @@ enum Style {
 
 const PROBLEMS_HEIGHT: f32 = 132.;
 
+impl Style {
+    /// The colour of a changed line's plus or minus.
+    fn sign(&self) -> Option<u32> {
+        match self {
+            Self::Added => Some(GREEN),
+            Self::Removed => Some(RED),
+            _ => None,
+        }
+    }
+}
+
 struct Line {
     span: Range<usize>,
     style: Style,
@@ -58,9 +71,13 @@ pub(crate) struct Source {
     blocks: Vec<Block>,
     decision_details: Vec<String>,
     decision_count: usize,
+    /// The first paragraph of the summary.
+    summary: Range<usize>,
     /// Whether its code has been coloured, or is waiting to be.
     coloured: Cell<bool>,
     files: Vec<diff::File>,
+    /// The repositories in a patch of every one.
+    covered: Option<String>,
     additions: usize,
     deletions: usize,
 }
@@ -140,9 +157,7 @@ impl Source {
             .map(|d| {
                 if let Some(i) = d.chosen {
                     decision_count += 1;
-                    return blocks[i].cells.first().map_or_else(String::new, |cell| {
-                        cell.text.trim_start_matches("Chosen:").trim().to_owned()
-                    });
+                    return short_answer(&blocks[i..]);
                 }
                 if !d.key.is_empty() {
                     decision_count += 1;
@@ -158,11 +173,21 @@ impl Source {
                 statements.join("\n")
             })
             .collect();
+        let summary = artifact
+            .sections
+            .iter()
+            .find(|s| s.summary())
+            .map_or(0..0, |s| paragraph(&blocks, s.lines.start + 1..s.lines.end));
         let files = diff::files(&doc.text, &lines);
+        let covered = (doc.format == "diff")
+            .then(|| diff::covered(&doc.text))
+            .flatten();
         Self {
+            covered,
             blocks,
             decision_details,
             decision_count,
+            summary,
             coloured: Default::default(),
             doc,
             lines,
@@ -172,6 +197,96 @@ impl Source {
             deletions,
         }
     }
+}
+
+/// The first sentence of the paragraph that these rows start with, as a list shows it.
+fn short_answer(rows: &[Block]) -> String {
+    let (mut text, mut code) = (String::new(), Vec::new());
+    for row in rows.iter().take_while(|row| row.prose()) {
+        let cell = &row.cells[0];
+        if cell.text.starts_with(REJECTED) {
+            break;
+        }
+        if !text.is_empty() {
+            text.push(' ');
+        }
+        let start = text.len();
+        code.extend(cell.code.iter().map(|r| r.start + start..r.end + start));
+        text.push_str(&cell.text);
+    }
+    let end = text.match_indices(['.', '!', '?']).find_map(|(at, stop)| {
+        let word = text[..at].rsplit(char::is_whitespace).next()?;
+        // An option's letter ends in a stop too, as does “e.g.”.
+        let short = word.chars().count() < 2 || matches!(word, "e.g" | "i.e" | "vs");
+        let next = &text[at + stop.len()..];
+        let ends = next.is_empty() || next.starts_with(char::is_whitespace);
+        let goes_on = next.trim_start().starts_with(char::is_lowercase);
+        let ends = ends && !short && !goes_on && !code.iter().any(|r| r.contains(&at));
+        ends.then_some(at + usize::from(stop != "."))
+    });
+    let text = &text[..end.unwrap_or(text.len())];
+    text.trim_start_matches(CHOSEN).trim().to_owned()
+}
+
+// Catches a decision cut short inside a file name, or one that fills the list.
+#[test]
+fn a_short_answer_is_the_first_sentence() {
+    for (text, expected) in [
+        ("Chosen: B, one driver. Others watch.", "B, one driver"),
+        ("Chosen: B. One driver. Others watch.", "B. One driver"),
+        (
+            "Chosen: Edit main.go first. Then stop.",
+            "Edit main.go first",
+        ),
+        ("Chosen: Edit main.go. Then stop.", "Edit main.go"),
+        ("Chosen: Use `a. B` here. Then stop.", "Use a. B here"),
+        ("Chosen: Keep it, e.g. Redis. Fine.", "Keep it, e.g. Redis"),
+        ("Chosen: Why not? It works.", "Why not?"),
+        (
+            "Chosen: One driver\nfor each. Others watch.",
+            "One driver for each",
+        ),
+        ("Chosen: Repeat\nRejected: Never. Ever.", "Repeat"),
+    ] {
+        assert_eq!(short_answer(&crate::markdown::parse(text, false)), expected);
+    }
+}
+
+/// A row of a decision with its label drawn apart from the words after it. Nothing if that
+/// would leave out a match.
+fn decision_row(reader: &Reader, i: usize) -> Option<(Option<ui::Found>, Block)> {
+    let source = &reader.source;
+    let span = &source.lines[i].span;
+    let text = &source.doc.text;
+    let hits = reader.hits(i);
+    let shows = |hits: &[Range<usize>], block: &Block| hits.iter().all(|h| block.shows(h, text));
+    if let Some(value) = text[span.clone()].strip_prefix(CHOSEN) {
+        let start = span.end - value.trim_start().len();
+        let (label, rest) = hits.split_at(hits.partition_point(|hit| hit.start < start));
+        let label = reader.colour(label, &["Chosen"])?.swap_remove(0);
+        let block = source.blocks[i].prose_from(start);
+        return shows(rest, &block).then_some((Some(label), block));
+    }
+    let style = HighlightStyle {
+        color: Some(rgb(ON_KEY).into()),
+        font_weight: Some(FontWeight::SEMIBOLD),
+        ..Default::default()
+    };
+    let word = REJECTED.trim_end_matches(':');
+    let block = source.blocks[i].lead(span.start, word, style)?;
+    shows(hits, &block).then_some((None, block))
+}
+
+const CHOSEN: &str = "Chosen:";
+const REJECTED: &str = "Rejected:";
+
+/// The first paragraph among these lines.
+fn paragraph(blocks: &[Block], mut lines: Range<usize>) -> Range<usize> {
+    let Some(start) = lines.find(|&i| blocks[i].prose()) else {
+        return 0..0;
+    };
+    let end = lines.find(|&i| !blocks[i].prose()).unwrap_or(lines.end);
+    start..end
 }
 
 fn overlapping<'a>(ranges: &'a [Range<usize>], span: &Range<usize>) -> &'a [Range<usize>] {
@@ -189,11 +304,14 @@ pub struct Reader {
     anchor: Range<usize>,
     end: Range<usize>,
     query: String,
+    pattern: Option<regex::Regex>,
     matches: Rc<Vec<Range<usize>>>,
     reveal_hit: Rc<Cell<Option<usize>>>,
     hit: usize,
     raw: bool,
     collapsed: std::collections::HashSet<usize>,
+    /// Kept beside the selected document, where every line shows in the file's order.
+    beside: bool,
 }
 
 impl Reader {
@@ -206,9 +324,30 @@ impl Reader {
             a.screens
                 .get(n)
                 .map_or_else(|| a.items[n].lines.start, |&page| a.range(page).start)
+        } else if let Some(item) = self.open_finding()
+            && item.lines.contains(&slot)
+        {
+            item.order[slot - item.lines.start]
         } else {
             slot
         }
+    }
+    /// The row that draws a line, while one finding is open.
+    fn slot(&self, line: usize) -> usize {
+        self.open_finding()
+            .and_then(|item| {
+                let at = item.order.iter().position(|&l| l == line)?;
+                Some(item.lines.start + at)
+            })
+            .unwrap_or(line)
+    }
+    /// The finding whose fields show in reading order.
+    fn open_finding(&self) -> Option<&crate::artifacts::Item> {
+        (!self.beside
+            && !self.review.list
+            && self.structured() == Some(crate::artifacts::Kind::Audit))
+        .then(|| self.item())
+        .flatten()
     }
     pub fn new(doc: Arc<Document>) -> Self {
         let source = Rc::new(Source::new(doc));
@@ -222,11 +361,13 @@ impl Reader {
             anchor: 0..0,
             end: 0..0,
             query: String::new(),
+            pattern: None,
             matches: Default::default(),
             reveal_hit: Default::default(),
             hit: 0,
             raw: false,
             collapsed: Default::default(),
+            beside: false,
         };
         reader.locate();
         reader
@@ -241,8 +382,10 @@ impl Reader {
         if Arc::ptr_eq(old, &doc) {
             return;
         }
+        let beside = self.beside;
         if doc.source != old.source || doc.kind != old.kind {
             *self = Self::new(doc);
+            self.beside = beside;
             return;
         }
         let jump = doc.focus != old.focus || doc.line != old.line || doc.to != old.to;
@@ -265,6 +408,7 @@ impl Reader {
         let mut review = std::mem::take(&mut self.review);
         let drawings = (doc.hash == old.hash).then(|| std::mem::take(&mut self.drawings));
         *self = Self::new(doc);
+        self.beside = beside;
         if let Some(drawings) = drawings {
             self.drawings = drawings;
         }
@@ -336,6 +480,7 @@ impl Reader {
         self.raw = raw;
         self.set_query(&query);
         self.hit = hit.min(self.matches.len().saturating_sub(1));
+        self.open_found_section();
         if jump {
             self.locate()
         } else if let Some(hit) = self.matches.get(self.hit) {
@@ -365,6 +510,12 @@ impl Reader {
     fn locate(&mut self) {
         let line = self.source.doc.line;
         if line > 0 {
+            let at = (line - 1) as usize;
+            let a = &self.source.artifact;
+            if a.kind == Some(crate::artifacts::Kind::Research) {
+                let pointed = a.sections.iter().position(|s| s.lines.contains(&at));
+                self.review.expanded.extend(pointed);
+            }
             self.review
                 .reveal(&self.source.artifact, (line - 1) as usize);
             self.reveal((line - 1) as usize)
@@ -372,7 +523,7 @@ impl Reader {
     }
     fn reveal(&self, line: usize) {
         self.scroll.scroll_to(ListOffset {
-            item_ix: line.min(self.source.lines.len() - 1),
+            item_ix: self.slot(line).min(self.source.lines.len() - 1),
             offset_in_item: px(0.),
         });
     }
@@ -393,11 +544,15 @@ impl Reader {
         }
         let matches = Rc::make_mut(&mut self.matches);
         matches.clear();
-        if !query.is_empty()
-            && let Ok(pattern) = regex::RegexBuilder::new(&regex::escape(query))
-                .case_insensitive(true)
-                .build()
-        {
+        self.pattern = (!query.is_empty())
+            .then(|| {
+                regex::RegexBuilder::new(&regex::escape(query))
+                    .case_insensitive(true)
+                    .build()
+                    .ok()
+            })
+            .flatten();
+        if let Some(pattern) = &self.pattern {
             matches.extend(pattern.find_iter(&self.source.doc.text).map(|m| m.range()));
         }
     }
@@ -411,6 +566,7 @@ impl Reader {
         }
         if !self.matches.is_empty() {
             self.hit = (self.hit as isize + step).rem_euclid(self.matches.len() as isize) as usize;
+            self.open_found_section();
             let start = self.matches[self.hit].start;
             let line = self.source.lines.partition_point(|l| l.span.end <= start);
             self.show_file(line);
@@ -419,12 +575,14 @@ impl Reader {
             let viewport = self.scroll.viewport_bounds();
             if self
                 .scroll
-                .bounds_for_item(line)
+                .bounds_for_item(self.slot(line))
                 .is_none_or(|b| b.top() >= viewport.bottom() || b.bottom() <= viewport.top())
             {
                 self.reveal(line);
             }
             self.reveal_hit.set(Some(start));
+        } else {
+            self.open_found_section();
         }
         if changed && matches!(self.source.doc.format.as_str(), "diff" | "markdown") {
             self.scroll.remeasure_items(0..self.source.lines.len());
@@ -436,8 +594,49 @@ impl Reader {
             self.matches.len(),
         )
     }
-    pub fn selected(&self) -> &str {
-        &self.source.doc.text[self.selection()]
+    pub fn selected(&self) -> Cow<'_, str> {
+        let text = &self.source.doc.text;
+        let Some((first, last)) = self.selected_rows() else {
+            return text[self.selection()].into();
+        };
+        let rows: Vec<_> = (first.0..=last.0)
+            .map(|slot| &text[self.selection_on(self.source_line(slot))])
+            .collect();
+        rows.join("\n").into()
+    }
+    /// The first and last row of a selection inside the open finding, each with its offset.
+    /// Its rows are not in the file's order, so no one range of the file holds it.
+    fn selected_rows(&self) -> Option<((usize, usize), (usize, usize))> {
+        let item = self.open_finding()?;
+        let line = |edge: &Range<usize>| {
+            let lines = &self.source.lines;
+            lines.partition_point(|l| l.span.end < edge.end)
+        };
+        let (a, b) = (line(&self.anchor), line(&self.end));
+        let all = self.selection().len() == self.source.doc.text.len();
+        if all || !item.lines.contains(&a) || !item.lines.contains(&b) {
+            return None;
+        }
+        let (a, b) = (self.slot(a), self.slot(b));
+        Some(if (a, self.anchor.end) <= (b, self.end.end) {
+            ((a, self.anchor.end), (b, self.end.start))
+        } else {
+            ((b, self.end.end), (a, self.anchor.start))
+        })
+    }
+    /// The part of the selection that is on a line.
+    fn selection_on(&self, line: usize) -> Range<usize> {
+        let Some((first, last)) = self.selected_rows() else {
+            return self.selection();
+        };
+        let slot = self.slot(line);
+        if !(first.0..=last.0).contains(&slot) {
+            return 0..0;
+        }
+        let span = &self.source.lines[line].span;
+        let start = if slot == first.0 { first.1 } else { span.start };
+        let end = if slot == last.0 { last.1 } else { span.end };
+        start..end.max(start)
     }
     fn selection(&self) -> Range<usize> {
         let (left, right) = if self.anchor.end <= self.end.end {
@@ -786,7 +985,8 @@ impl Workspace {
         let shown = |id: &str| view.selected_tab() == Some(id) || companion == Some(id);
         #[cfg(test)]
         crate::session::burst::count(|c| c.reconciliations += 1);
-        self.readers.retain(|id, _| {
+        self.readers.retain(|id, reader| {
+            reader.beside = view.selected_tab() != Some(id);
             let keep = view.document_tab(id) && view.documents.contains_key(id);
             changed |= !keep && shown(id);
             self.closed |= !keep;
@@ -798,7 +998,9 @@ impl Workspace {
                 reader.refresh(doc.clone());
             } else if view.document_tab(id) && shown(id) {
                 changed = true;
-                self.readers.insert(id.clone(), Reader::new(doc.clone()));
+                let mut reader = Reader::new(doc.clone());
+                reader.beside = view.selected_tab() != Some(id);
+                self.readers.insert(id.clone(), reader);
             }
         }
         changed
@@ -837,7 +1039,12 @@ impl Workspace {
             reader.find(query, step);
         }
     }
-    pub fn selection(&self, id: &str) -> Option<&str> {
+    pub fn end_find(&mut self, id: &str) {
+        if let Some(reader) = self.readers.get_mut(id) {
+            reader.end_find();
+        }
+    }
+    pub fn selection(&self, id: &str) -> Option<Cow<'_, str>> {
         let text = self.readers.get(id)?.selected();
         (!text.is_empty()).then_some(text)
     }
@@ -922,7 +1129,16 @@ impl DocumentPane {
                 },
             ));
         } else {
-            bar = bar.child(title.icon.render(false));
+            // Anything the reader doesn't know draws as plain text, such as a config file.
+            let file = !path.is_empty() && !matches!(doc.format.as_str(), "markdown" | "diff");
+            bar = bar.child(if file {
+                CODE.apply(mono(div()))
+                    .flex_none()
+                    .text_color(rgb(TEXT))
+                    .child("File")
+            } else {
+                title.icon.render(false)
+            });
             let copied_path =
                 matches!(&self.inputs.copied,Some(Copied::Path(target)) if target==id);
             let copied = matches!(&self.inputs.copied,Some(Copied::Document(target)) if target==id);
@@ -1035,10 +1251,11 @@ impl DocumentPane {
                     ),
             );
         }
+        body = body.children(self.finding_index(id, compact));
         let patch = doc.format == "diff";
 
         if patch && !source.files.is_empty() {
-            body = body.child(diff::overview(reader, compact));
+            body = body.child(diff::overview(reader, &title.label, compact));
         }
         if held && !self.inputs.comparing {
             body = body.child(
@@ -1115,9 +1332,7 @@ impl DocumentPane {
                 .sections
                 .iter()
                 .enumerate()
-                .any(|(n, s)| {
-                    !s.summary() && s.lines.end == i + 1 && reader.review.expanded.contains(&n)
-                })
+                .any(|(n, s)| !s.summary() && s.lines.end == i + 1 && reader.review.opened(n))
     }
 
     fn source_row(
@@ -1162,7 +1377,10 @@ impl DocumentPane {
         let full = &doc.text[span.clone()];
         let hits = overlapping(&reader.matches, span);
         let mut text = full;
-        let mut row = div().w_full().min_h(units(CODE.1));
+        let mut row = div()
+            .w_full()
+            .min_h(units(if patch { DIFF.1 } else { CODE.1 }));
+        let mut header = None;
         if patch
             && !raw
             && let Some(file) = source.file(i)
@@ -1170,7 +1388,7 @@ impl DocumentPane {
             let collapsed = reader.collapsed.contains(&file.start);
             if i == file.start {
                 if collapsed || hits.is_empty() {
-                    row = self.file_header(row, id, file);
+                    header = Some(file);
                     text = &file.path;
                 }
             } else if collapsed || hits.is_empty() && line.style == Style::Metadata {
@@ -1204,8 +1422,22 @@ impl DocumentPane {
                 literal.top = parsed.top || opens;
                 literal.bottom = parsed.bottom || parsed.fence && !opens;
             }
+            if patch && let Some(colour) = line.style.sign() {
+                literal.colour(0..1, colour);
+            }
             &literal
         };
+        let deciding = match reader
+            .screen()
+            .filter(|_| selected && !marked && reader.structured().is_some())
+        {
+            Some(Screen::Decision(n)) => Some(source.artifact.decisions[n].chosen == Some(i)),
+            _ => None,
+        };
+        let relabelled = deciding
+            .filter(|&chosen| chosen || full.starts_with(REJECTED))
+            .and_then(|_| decision_row(reader, i));
+        let block = relabelled.as_ref().map_or(block, |(_, block)| block);
         let shown = |i: usize| {
             parsed.is_some_and(|b| b.well)
                 && source.blocks.get(i).is_some_and(|b| b.fence)
@@ -1221,17 +1453,24 @@ impl DocumentPane {
                 .text_color(rgb(ON_KEY))
                 .when(selected, |d| d.child(measure()))
         } else if patch {
-            CODE.apply(mono(row))
+            DIFF.apply(mono(row))
         } else {
             SOURCE.apply(mono(row))
         };
-        if patch {
-            row = row.px(units(if compact { 8. } else { 14. }));
+        if header.is_some() {
+            row = row
+                .flex_1()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis_start()
+                .text_color(rgb(BRIGHT));
+        } else if patch {
+            row = row.px(units(diff::patch_pad(compact)));
             if !raw {
                 row = row.bg(rgb(WELL));
                 if let Some((old, new)) = line.numbers {
                     let gutter = |num: Option<usize>| {
-                        LABEL
+                        Metrics(LABEL.0, DIFF.1)
                             .apply(mono(div()))
                             .flex_none()
                             .min_w(units(if compact { 21. } else { 30. }))
@@ -1268,17 +1507,22 @@ impl DocumentPane {
                     row = row.pl(units(margin + 22.));
                 }
             }
-            if let Some(Screen::Decision(n)) = reader.screen() {
-                if source.artifact.decisions[n].chosen == Some(i) {
-                    row = row
-                        .px(units(margin.min(14.)))
-                        .rounded(units(RADIUS))
-                        .py(units(12.))
-                        .bg(rgb(SELECTION))
-                        .text_color(rgb(BRIGHT));
-                } else if full.starts_with("Rejected:") {
-                    row = row.text_color(rgb(DIM));
+            if deciding == Some(true) {
+                row = row.px_0().text_color(rgb(BRIGHT));
+            } else if deciding.is_some() && full.starts_with(REJECTED) {
+                row = row.text_color(rgb(DIM));
+            }
+        } else if selected
+            && !marked
+            && let Some(item) = reader.open_finding()
+        {
+            row = row.px(units(margin)).text_color(rgb(TEXT));
+            match item.fields.iter().find(|f| f.lines.contains(&i)) {
+                Some(field) if field.detail() => {
+                    row = BODY.apply(row.pl(units(margin + controls::DETAIL_NAME)));
                 }
+                Some(field) if field.name == "Behaviour risk" => row = row.text_color(rgb(DIM)),
+                _ => (),
             }
         } else {
             let width = if compact { 24. } else { 30. };
@@ -1289,7 +1533,22 @@ impl DocumentPane {
             } else {
                 SIDEBAR
             };
-            row = row.pr(units(margin)).child(
+            row = row.pr(units(margin));
+            if marked {
+                // Behind the number, over the whole height of the row.
+                row = row.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .left_0()
+                        .w(units(width))
+                        .bg(rgb(GOLD))
+                        .when(first, |d| d.rounded_tl(units(2.)))
+                        .when(last, |d| d.rounded_bl(units(2.))),
+                );
+            }
+            row = row.child(
                 number
                     .apply(mono(div()))
                     .flex_none()
@@ -1302,7 +1561,6 @@ impl DocumentPane {
                             .text_color(rgb(ON_TAG))
                             .font_weight(FontWeight::BOLD)
                             .pr(units(4.))
-                            .h_full()
                     })
                     .when(block.level == 1, |d| d.pt(units(6.)))
                     .when(block.well && block.top && !joined.0, |d| {
@@ -1311,24 +1569,39 @@ impl DocumentPane {
                     .child(n.to_string()),
             );
         }
+        let tint = |colour| rgb(if raw { PANEL } else { WELL }).blend(rgb(colour).opacity(0.10));
         row = match line.style {
-            Style::File => row
-                .bg(rgb(SHELL))
-                .py(units(8.))
-                .border_b_1()
-                .border_color(rgb(LINE)),
-            Style::Added => row.bg(rgb(GREEN).opacity(0.10)),
-            Style::Removed => row.bg(rgb(RED).opacity(0.10)),
+            _ if header.is_some() => row,
+            Style::File => row.bg(rgb(WELL)).py(units(8.)),
+            Style::Added => row.bg(tint(GREEN)),
+            Style::Removed => row.bg(tint(RED)),
+            Style::Code if patch => row.text_color(rgb(DIM)),
             Style::Hunk => row.bg(rgb(WELL)).text_color(rgb(ACCENT_TEXT)).py(units(4.)),
             Style::Metadata => row.text_color(rgb(DIM)),
             _ => row,
         };
+        // What stands in for a diagram touches the first line of its source.
+        let under_status = source
+            .artifact
+            .diagrams
+            .iter()
+            .any(|d| d.start + 1 == i && !d.clone().any(|line| reader.exposed(line)));
+        let above = match parsed {
+            Some(parsed) if !joined.0 && !under_status => {
+                let row = if opens { &source.blocks[i + 1] } else { parsed };
+                row.gap
+            }
+            _ => 0.,
+        };
+        // The space between two pointed lines belongs to the block they make.
+        let inside = marked && !first && parsed.is_some_and(|b| b.level != 2);
         if marked {
             row = row
                 .bg(rgb(POINTED))
                 .text_color(rgb(BRIGHT))
+                .when(inside, |d| d.pt(units(above)))
                 .when(first, |d| {
-                    d.mt(units(16.)).pt(units(12.)).child(
+                    d.mt(units(16.)).pt(units(12.)).rounded_t(units(2.)).child(
                         CAPTION
                             .apply(div())
                             .absolute()
@@ -1345,6 +1618,7 @@ impl DocumentPane {
                 })
                 .when(last, |d| {
                     d.pb(units(10.))
+                        .rounded_b(units(2.))
                         .border_b(units(STRONG_DEPTH))
                         .border_color(rgb(GOLD))
                         .mb(units(12.))
@@ -1360,7 +1634,7 @@ impl DocumentPane {
             Marks {
                 hits,
                 active: reader.matches.get(reader.hit),
-                selected: reader.selection(),
+                selected: reader.selection_on(i),
                 pointed: marked,
                 plan: structured == Some(crate::artifacts::Kind::Plan),
                 tight: false,
@@ -1368,6 +1642,9 @@ impl DocumentPane {
             },
             cx,
         );
+        if let Some(file) = header {
+            return self.file_header(content, id, file, compact);
+        }
         // A list measures a row without its margins.
         let content = if marked {
             column().w_full().child(content).into_any_element()
@@ -1375,19 +1652,6 @@ impl DocumentPane {
             content
         };
         let Some(parsed) = parsed else { return content };
-        // What stands in for a diagram touches the first line of its source.
-        let under_status = source
-            .artifact
-            .diagrams
-            .iter()
-            .any(|d| d.start + 1 == i && !d.clone().any(|line| reader.exposed(line)));
-        let above = if joined.0 || under_status {
-            0.
-        } else if opens {
-            source.blocks[i + 1].gap
-        } else {
-            parsed.gap
-        };
         if selected
             && reader.structured() == Some(crate::artifacts::Kind::Research)
             && let Some(n) = source
@@ -1396,7 +1660,7 @@ impl DocumentPane {
                 .iter()
                 .position(|s| !s.summary() && s.lines.start == i)
         {
-            let open = reader.review.expanded.contains(&n);
+            let open = reader.review.opened(n);
             let name = if open {
                 "Collapse section"
             } else {
@@ -1475,14 +1739,24 @@ impl DocumentPane {
                     )
                     .into_any_element();
             }
-            if let Some(Screen::Decision(n)) = reader.screen()
-                && source.artifact.decisions[n].chosen == Some(i)
-            {
+            if deciding == Some(true) {
+                let label = relabelled.and_then(|(label, _)| label);
+                let block =
+                    column()
+                        .w_full()
+                        .px(units(margin.min(14.)))
+                        .py(units(12.))
+                        .rounded(units(RADIUS))
+                        .bg(rgb(SELECTION))
+                        .children(label.map(|label| {
+                            BODY.apply(div()).text_color(rgb(ACCENT_TEXT)).child(label)
+                        }))
+                        .child(content);
                 return column()
                     .w_full()
                     .px(units((margin - 14.).max(0.)))
                     .pt(units(16.))
-                    .child(content)
+                    .child(block)
                     .into_any_element();
             }
         }
@@ -1507,7 +1781,7 @@ impl DocumentPane {
         } else {
             above
         };
-        if gap == 0. {
+        if gap == 0. || inside {
             return content;
         }
         column()

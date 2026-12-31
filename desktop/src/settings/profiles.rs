@@ -768,7 +768,7 @@ impl Settings {
         }
         let key = Key::new(&r.id, "");
         let add = self.origin_key(
-            Control::button("add-profile", ADD_PROFILE, Button::Primary).named(profile_action(
+            Control::add_item("add-profile", ADD_PROFILE).named(profile_action(
                 ADD_PROFILE,
                 &r.label,
                 DEFAULT,

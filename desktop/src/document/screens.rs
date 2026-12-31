@@ -1,5 +1,8 @@
 use super::*;
-use crate::artifacts::{Kind, Section};
+use crate::{
+    artifacts::{Kind, Section},
+    ui::Stage,
+};
 
 impl Section {
     pub(super) fn summary(&self) -> bool {
@@ -21,8 +24,9 @@ impl Reader {
             .then(|| self.source.artifact.screens.get(self.review.index).copied())
             .flatten()
     }
-    pub(super) fn chapter(&self, page: Screen) -> (String, String, String, Option<u32>) {
+    pub(super) fn chapter(&self, page: Screen) -> (String, String, String, Stage) {
         let a = &self.source.artifact;
+        let agent = self.progress().map(|n| a.screens[n]);
         match page {
             Screen::Section(i) => {
                 let s = &a.sections[i];
@@ -31,10 +35,16 @@ impl Reader {
                         label.clone(),
                         s.caption(),
                         strings::checks(s.met, s.total),
-                        (s.total > 0 && s.total == s.met).then_some(GREEN),
+                        if agent == Some(page) {
+                            Stage::Agent
+                        } else if s.total > 0 && s.total == s.met {
+                            Stage::Met
+                        } else {
+                            Stage::Open
+                        },
                     )
                 } else {
-                    (String::new(), s.title.clone(), String::new(), Some(EDGE))
+                    (String::new(), s.title.clone(), String::new(), Stage::Other)
                 }
             }
             Screen::Question(i) => {
@@ -47,7 +57,11 @@ impl Reader {
                     } else {
                         "Open".into()
                     },
-                    q.answered().then_some(BLUE),
+                    if q.answered() {
+                        Stage::Answered
+                    } else {
+                        Stage::Open
+                    },
                 )
             }
             Screen::Decision(i) => {
@@ -56,15 +70,15 @@ impl Reader {
                     d.key.clone(),
                     d.title.clone(),
                     strings::DECIDED.into(),
-                    Some(GREEN),
+                    Stage::Met,
                 )
             }
         }
     }
 }
 
-fn section(label: impl Into<String>) -> Div {
-    heading(READER_SUBHEADING).child(label.into())
+fn section(label: impl IntoElement) -> Div {
+    heading(READER_SUBHEADING).child(label)
 }
 /// Notices drawn at once. Discarding one makes room for the next.
 const LOST_SHOWN: usize = 3;
@@ -152,6 +166,7 @@ impl DocumentPane {
         {
             return None;
         }
+        let (heading, detail) = strings::lost_answers(edits.orphans(&self.shown.instance, d, a));
         let mut actions = row();
         for (name, label, op) in [
             ("copy-draft", strings::COPY, Op::CopyDraft(key.clone())),
@@ -165,10 +180,13 @@ impl DocumentPane {
         }
         Some(
             ui::notice("review-conflict")
+                .aria_label(heading.clone())
+                .aria_description(detail.clone())
                 .my(units(14.))
                 .gap(units(8.))
                 .p(units(14.))
-                .child(section(strings::ORPHAN_ANSWER).text_color(rgb(GOLD)))
+                .child(section(heading).text_color(rgb(GOLD)))
+                .child(PROSE.apply(div()).text_color(rgb(TEXT)).child(detail))
                 .child(
                     secondary()
                         .text_color(rgb(BRIGHT))
@@ -236,7 +254,7 @@ impl DocumentPane {
         let r = &self.workspace.readers[id];
         let a = &r.source.artifact;
         let page = a.screens[n];
-        let (key, title, status, color) = r.chapter(page);
+        let (key, title, status, stage) = r.chapter(page);
         let mut frame = column().w_full().px(units((margin - 14.).max(0.)));
         let head = |d: Div| d.mx(units(14.)).mt(units(26.)).mb(units(8.));
         if n == 0 {
@@ -291,7 +309,7 @@ impl DocumentPane {
                 if s.total > 0 {
                     caption = format!("{}/{}", s.met, s.total);
                 }
-                progress = Some(color.is_some());
+                progress = Some(stage);
             }
             Screen::Decision(j) => {
                 if j == 0 {
@@ -320,12 +338,14 @@ impl DocumentPane {
             caption,
             progress,
         );
+        // The agent's phase is raised, so no rule touches it.
+        let raised = r.progress().is_some_and(|at| n == at || n == at + 1);
         frame
             .child(
                 div()
                     .mx(units(14.))
                     .h(units(1.))
-                    .bg(rgb(0xffffff).opacity(0.07)),
+                    .when(!raised, |d| d.bg(rgb(0xffffff).opacity(0.07))),
             )
             .child(
                 div()
@@ -342,13 +362,14 @@ impl DocumentPane {
         id: &str,
         i: usize,
         margin: f32,
-        expose: bool,
+        mark: bool,
         cx: &mut Context<Self>,
     ) -> Option<gpui::AnyElement> {
         let r = &self.workspace.readers[id];
         let a = &r.source.artifact;
         let hidden = || Some(div().h_0().into_any_element());
         let block = &r.source.blocks[i];
+        let hit = !r.hits(i).is_empty();
         let mut body = column().w_full().px(units(margin));
         if a.kind == Some(Kind::Research) {
             let (n, s) = a
@@ -356,7 +377,8 @@ impl DocumentPane {
                 .iter()
                 .enumerate()
                 .find(|(_, s)| s.lines.contains(&i))?;
-            if s.summary() && !expose && i == s.lines.start {
+            if s.summary() && !mark && i == s.lines.start {
+                let title = r.found(i, &[&s.title])?.swap_remove(0);
                 return Some(
                     column()
                         .w_full()
@@ -368,32 +390,29 @@ impl DocumentPane {
                                 .pt(units(14.))
                                 .pb(units(3.))
                                 .bg(rgb(SHELL))
-                                .child(s.title.clone()),
+                                .child(title),
                         )
                         .into_any_element(),
                 );
             }
             if !s.summary() {
-                let open = r.review.expanded.contains(&n);
+                let open = r.review.opened(n);
                 if i == s.lines.start {
-                    if expose {
+                    if mark {
                         return None;
                     }
+                    let title = r.found(i, &[&s.title])?.swap_remove(0);
                     let end = r.source.lines[s.lines.end - 1].span.end;
                     let hits = overlapping(&r.matches, &(r.source.lines[i].span.start..end)).len();
-                    let detail = if hits > 0 && !open {
-                        format!("{hits} found")
+                    let (detail, ink) = if hits > 0 && !open {
+                        (strings::matches(hits), ACCENT_TEXT)
                     } else if s.title.eq_ignore_ascii_case("Open questions") {
-                        s.total.to_string()
+                        (s.total.to_string(), DIM)
                     } else {
-                        String::new()
+                        (String::new(), DIM)
                     };
-                    let key = Control::section_toggle(
-                        format!("section-{n}"),
-                        s.title.clone(),
-                        detail,
-                        open,
-                    );
+                    let key =
+                        Control::section_toggle(format!("section-{n}"), title, detail, ink, open);
                     return Some(
                         body.child(
                             div()
@@ -415,7 +434,8 @@ impl DocumentPane {
                 return Some(self.chapter_row(id, n, margin).into_any_element());
             }
             if let Some(s) = a.sections.iter().find(|s| s.lines.contains(&i)) {
-                if a.introduction.as_ref() == Some(&s.lines) && (expose || i != s.lines.start) {
+                if a.introduction.as_ref() == Some(&s.lines) && (mark || hit || i != s.lines.start)
+                {
                     return None;
                 }
                 return hidden();
@@ -427,22 +447,23 @@ impl DocumentPane {
         if !range.contains(&i) {
             return hidden();
         }
-        if expose {
+        if mark {
             return None;
         }
         if i == range.start && !matches!(page, Screen::Question(_)) {
-            let (key, title, status, color) = r.chapter(page);
+            let (key, title, status, stage) = r.chapter(page);
             let phase = matches!(page, Screen::Section(_)) && !key.is_empty();
+            let name = if phase {
+                format!(
+                    "Phase {key} of {}",
+                    a.sections.iter().filter(|s| s.phase.is_some()).count()
+                )
+            } else {
+                key
+            };
+            let [place, title] = r.found(i, &[&name, &title])?.try_into().ok()?;
             if !status.is_empty() {
-                let name = if phase {
-                    format!(
-                        "Phase {key} of {}",
-                        a.sections.iter().filter(|s| s.phase.is_some()).count()
-                    )
-                } else {
-                    key
-                };
-                let status = if phase && color.is_some() {
+                let status = if phase && stage == Stage::Met {
                     "Met".into()
                 } else {
                     status
@@ -452,19 +473,10 @@ impl DocumentPane {
                         .child(
                             secondary()
                                 .when(phase, |d| d.text_color(rgb(PLAN)))
-                                .child(name),
+                                .child(place),
                         )
                         .child(div().flex_1())
-                        .when(phase, |d| {
-                            d.child(
-                                div()
-                                    .size(units(8.))
-                                    .when_some(color, |d, c| d.bg(rgb(c)))
-                                    .when(color.is_none(), |d| {
-                                        d.border_1().border_color(rgb(QUIET))
-                                    }),
-                            )
-                        })
+                        .when(phase, |d| d.child(ui::stage_square(stage)))
                         .child(secondary().child(status)),
                 );
             }
@@ -477,18 +489,19 @@ impl DocumentPane {
         if let Screen::Section(n) = page {
             let s = &a.sections[n];
             if s.verify == Some(i) {
+                let verify = r.found(i, &["Verify"])?.swap_remove(0);
                 return Some(
                     body.mt(units(SUBSECTION_BEFORE))
                         .child(
                             row()
-                                .child(section("Verify").text_color(rgb(PLAN)))
+                                .child(section(verify).text_color(rgb(PLAN)))
                                 .child(secondary().child(strings::checks(s.met, s.total))),
                         )
                         .into_any_element(),
                 );
             }
             if let Some(range) = s.files.iter().find(|t| t.contains(&i)) {
-                if range.start == i {
+                if range.start == i && !hit {
                     return Some(
                         body.mt(units(SUBSECTION_BEFORE))
                             .mb(units(SUBSECTION_AFTER))
@@ -503,7 +516,10 @@ impl DocumentPane {
                             .into_any_element(),
                     );
                 }
-                if let Some((path, description)) = block.file_parts() {
+                if range.start < i
+                    && r.renders_hits(i)
+                    && let Some((path, description)) = block.file_parts()
+                {
                     let render = |block: &Block, line| {
                         self.page_row(
                             id,
@@ -511,7 +527,9 @@ impl DocumentPane {
                             block,
                             line,
                             Marks {
-                                selected: r.selection(),
+                                hits: r.hits(i),
+                                active: r.matches.get(r.hit),
+                                selected: r.selection_on(i),
                                 plan: true,
                                 ..Default::default()
                             },
@@ -558,8 +576,9 @@ pub fn chapter(
     caption: String,
     detail: String,
     status: String,
-    progress: Option<bool>,
+    progress: Option<Stage>,
 ) -> Control {
+    let agent = progress == Some(Stage::Agent);
     Control::feature(id, name).content(|d| {
         d.w_full()
             .h_auto()
@@ -569,27 +588,49 @@ pub fn chapter(
             .whitespace_normal()
             .gap(units(12.))
             .justify_start()
+            .when(agent, |d| d.bg(rgb(RAISED)).rounded(units(RADIUS)))
             .when(!label.is_empty(), |d| {
                 d.child(mono(secondary()).min_w(units(24.)).child(label))
             })
             .child(
                 column()
                     .flex_1()
-                    .child(PROSE.apply(div()).child(caption))
+                    .child(PROSE.apply(div()).child(caption).when(agent, |d| {
+                        d.font_weight(FontWeight::SEMIBOLD).text_color(rgb(BRIGHT))
+                    }))
                     .when(!detail.is_empty(), |d| {
                         d.child(secondary().line_height(units(19.)).child(detail))
                     }),
             )
-            .children(progress.map(|met| {
-                div()
-                    .size(units(8.))
-                    .flex_none()
-                    .when(met, |d| d.bg(rgb(GREEN)))
-                    .when(!met, |d| d.border_1().border_color(rgb(QUIET)))
-            }))
+            .children(progress.map(ui::stage_square))
             .when(!status.is_empty(), |d| {
                 d.child(secondary().flex_none().child(status))
             })
             .child(icon(Icon::Right, QUIET))
     })
+}
+
+/// Catches an unstarted phase, an open question or a plain section that looks finished.
+#[test]
+fn an_unstarted_phase_is_not_drawn_as_met() {
+    let plan = "# P\n## Phase 1 — A\n### Verify\n- [x] a\n## Phase 2 — B\n### Verify\n- [ ] b\n\
+                ## Phase 3 — C\n### Verify\n- [ ] c\n## Phase 4 — D\n## Notes\nx\n";
+    let spec = "# S\n## Open questions\n### Q1 — A?\nAnswer: B\n### Q2 — B?\nAnswer:\n\
+                ## Decisions\n### Q3 — C?\nChosen: D\n";
+    let stages = |kind: &str, text: &str| {
+        let doc = Document {
+            text: text.into(),
+            format: "markdown".into(),
+            kind: Some(kind.into()),
+            ..Default::default()
+        };
+        let reader = Reader::new(doc.into());
+        let screens = reader.source.artifact.screens.iter();
+        screens
+            .map(|&page| reader.chapter(page).3)
+            .collect::<Vec<_>>()
+    };
+    use Stage::*;
+    assert!(stages("PLAN", plan) == [Met, Agent, Open, Open, Other]);
+    assert!(stages("SPEC", spec) == [Answered, Open, Met]);
 }

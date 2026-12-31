@@ -398,12 +398,16 @@ func TestCreateRefusesAModeTheSessionDoesNotHave(t *testing.T) {
 // Catches either mode exempting a new session from needing an editing repo.
 func TestCheckAndCreateRefuseADraftWithNoEditingRepoInEitherMode(t *testing.T) {
 	t.Parallel()
-	picks := map[string][]*qroutonv1.RepoPick{
-		"no repos":       nil,
-		"reference only": {{Id: "acme/api", Role: "reference"}},
+	drafts := map[string]struct {
+		repos []*qroutonv1.RepoPick
+		want  string
+	}{
+		"no repos":       {nil, "Pick a repository"},
+		"reference only": {[]*qroutonv1.RepoPick{{Id: "acme/api", Role: "reference"}}, "Set one to Edit"},
 	}
 	for _, mode := range []session.SessionMode{session.ModeRPI, session.ModeAssistant} {
-		for name, repos := range picks {
+		for name, tc := range drafts {
+			repos, want := tc.repos, tc.want
 			t.Run(string(mode)+"/"+name, func(t *testing.T) {
 				root := t.TempDir()
 				cfg := &config.Config{Root: root}
@@ -412,8 +416,6 @@ func TestCheckAndCreateRefuseADraftWithNoEditingRepoInEitherMode(t *testing.T) {
 					repos: []github.Repo{{Org: "acme", Name: "api", DefaultBranch: "main"}}}
 				a := newAssembly(t.Context(), cfg, listed, reg, emitFunc(func(string, any) {}), nil, nil)
 				in := &qroutonv1.DraftInput{Name: "Cleanup", Entropy: "4f3a", Prefix: "feat", Mode: string(mode), Repos: repos}
-
-				const want = "At least one editing repo is needed."
 				problems := a.Check(in)
 				if len(problems) != 1 || problems[0].Field != assembly.FieldRepos || problems[0].Message != want {
 					t.Errorf("Check = %+v, want only the repository problem", problems)

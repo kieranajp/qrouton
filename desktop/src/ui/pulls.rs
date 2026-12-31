@@ -138,6 +138,10 @@ impl Reference {
     }
 }
 
+fn fact() -> Div {
+    LABEL.apply(mono(div())).text_color(rgb(DIM))
+}
+
 /// One pull request on one line. The Dashboard gives `light`, from 0 to 1, and its row has
 /// a rule above it and is quieter once finished.
 pub(crate) fn pull_row(pr: &Pull, width: f32, light: Option<f32>) -> Div {
@@ -158,7 +162,7 @@ pub(crate) fn pull_row(pr: &Pull, width: f32, light: Option<f32>) -> Div {
         row()
             .gap_0()
             .w(units(132.))
-            .child(small().min_w_0().truncate().child(repo))
+            .child(fact().min_w_0().truncate().child(repo))
     } else {
         row().min_w(units(40.))
     };
@@ -184,14 +188,14 @@ pub(crate) fn pull_row(pr: &Pull, width: f32, light: Option<f32>) -> Div {
         .child(
             reference
                 .flex_none()
-                .child(small().flex_none().child(format!("#{}", pr.number))),
+                .child(fact().flex_none().child(format!("#{}", pr.number))),
         )
         .map(|d| {
             if room < CHECKS {
                 d.child(slot().children(checks.map(|_| mark(Icon::Warning, DANGER_ON_KEY))))
             } else {
                 d.child(
-                    small()
+                    fact()
                         .flex_none()
                         .w(units(104.))
                         .text_color(rgb(DANGER_ON_KEY))
@@ -205,7 +209,7 @@ pub(crate) fn pull_row(pr: &Pull, width: f32, light: Option<f32>) -> Div {
             } else {
                 let number = pr.number;
                 d.child(
-                    small()
+                    fact()
                         .debug_selector(move || format!("review-{number}"))
                         .flex_none()
                         .w(units(122.))
@@ -216,13 +220,7 @@ pub(crate) fn pull_row(pr: &Pull, width: f32, light: Option<f32>) -> Div {
             }
         })
         .when(wide, |d| {
-            d.child(
-                small()
-                    .flex_none()
-                    .w(units(30.))
-                    .text_right()
-                    .child(updated),
-            )
+            d.child(fact().flex_none().w(units(30.)).text_right().child(updated))
         })
 }
 

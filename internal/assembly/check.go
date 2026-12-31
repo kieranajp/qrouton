@@ -59,6 +59,9 @@ func checkRepos(d Draft) []Problem {
 	if (d.AllowEmpty && len(d.Repos) == 0) || hasEditingRepo(d) {
 		return nil
 	}
+	if len(d.Repos) == 0 {
+		return []Problem{{Field: FieldRepos, Message: msgNoRepo}}
+	}
 	return []Problem{{Field: FieldRepos, Message: msgNoEditingRepo}}
 }
 

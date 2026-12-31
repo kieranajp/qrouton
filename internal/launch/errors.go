@@ -61,6 +61,8 @@ var (
 	ErrNotDirectory          = errors.New("not a directory")
 	ErrOutsideSession        = errors.New("path is outside the qrouton session")
 	ErrOutsideSessionMissing = errors.New("path does not exist in the qrouton session")
+	ErrLocationMissing       = errors.New(locationMissingError)
+	ErrLocationAmbiguous     = errors.New(locationAmbiguousError)
 	ErrAssetPathsRequired    = errors.New(assetPathsRequiredError)
 	ErrAssetPathRequired     = errors.New(assetPathRequiredError)
 	ErrUnsupportedAsset      = errors.New(unsupportedAssetError)

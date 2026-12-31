@@ -35,6 +35,8 @@ pub(crate) fn register<T: EntityInputHandler + 'static>(
 pub struct Input {
     pub focus: FocusHandle,
     label: &'static str,
+    /// Shown while the field is empty, in place of its label.
+    hint: Option<gpui::SharedString>,
     pub(crate) field: Field,
     pub(crate) error: Option<&'static str>,
     pub(crate) scroll: Option<gpui::ScrollHandle>,
@@ -80,12 +82,21 @@ impl Input {
             focus: cx.focus_handle().tab_stop(true),
             field: Field::new(kind, text),
             label,
+            hint: None,
             error: None,
             scroll: None,
             was_focused: false,
             menu: None,
             menu_focus: Default::default(),
         }
+    }
+    pub(crate) fn hint(mut self, hint: impl Into<gpui::SharedString>) -> Self {
+        self.hint = Some(hint.into());
+        self
+    }
+    #[cfg(test)]
+    pub(crate) fn placeholder(&self) -> &str {
+        self.hint.as_deref().unwrap_or(self.label)
     }
     pub(crate) fn embedded(focus: &FocusHandle, mut field: Field) -> Self {
         if field.kind == FieldKind::Line {
@@ -95,6 +106,7 @@ impl Input {
             focus: focus.clone(),
             field,
             label: "",
+            hint: None,
             error: None,
             scroll: None,
             was_focused: false,
@@ -234,6 +246,7 @@ impl Input {
             .frame(
                 embedded_label.is_some(),
                 embedded_label.unwrap_or(self.label),
+                self.hint.clone(),
                 matches,
                 input,
             )

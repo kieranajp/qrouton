@@ -33,7 +33,14 @@ impl Commands {
         let fields = base
             .runners
             .iter()
-            .map(|runner| (runner.id.clone(), text(DEFAULT, String::new(), cx)))
+            .map(|runner| {
+                let hint = match runner.default_command.as_str() {
+                    "" => DEFAULT.to_owned(),
+                    command => command.to_owned(),
+                };
+                let field = cx.new(|cx| Input::setting(START, String::new(), cx).hint(hint));
+                (runner.id.clone(), field)
+            })
             .collect();
         let mut commands = Self {
             raw,
@@ -334,6 +341,7 @@ fn overrides_preserve_unknown_commands_quoted_and_empty_arguments_and_reject_ope
                 .map(|id| v1::RunnerLegend {
                     id: id.into(),
                     label: id.into(),
+                    ..Default::default()
                 })
                 .to_vec(),
             ..Default::default()
@@ -367,5 +375,30 @@ fn overrides_preserve_unknown_commands_quoted_and_empty_arguments_and_reject_ope
             .1
             .update(cx, |field, cx| field.set("cmd '".into(), cx));
         assert!(commands.value(cx).is_err());
+    })
+}
+
+/// Catches a shown default being saved as an override, or an older daemon leaving the field blank.
+#[gpui::test]
+fn a_default_command_is_shown_and_never_saved(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| {
+        let runner = |id: &str, command: &str| v1::RunnerLegend {
+            id: id.into(),
+            label: id.into(),
+            default_command: command.into(),
+        };
+        let view = v1::SettingsView {
+            runners: vec![runner("a", "a --flag"), runner("b", "")],
+            ..Default::default()
+        };
+        let mut f = Form::new(view.clone(), cx);
+        for (field, hint) in f.commands.fields.iter().zip(["a --flag", DEFAULT]) {
+            let field = field.1.read(cx);
+            assert_eq!((field.text(), field.placeholder()), ("", hint));
+        }
+        assert_eq!(f.draft(cx), input_from(&view));
+        f.commands.toggle(cx);
+        f.commands.toggle(cx);
+        assert_eq!(f.draft(cx), input_from(&view));
     })
 }

@@ -1,8 +1,9 @@
 package assembly
 
 const (
-	msgNameRequired  = "A session name is needed."
-	msgNoEditingRepo = "At least one editing repo is needed."
+	msgNameRequired  = "Add a name"
+	msgNoRepo        = "Pick a repository"
+	msgNoEditingRepo = "Set one to Edit"
 	msgSessionExists = "A session is already assembled under that folder name."
 
 	branchFormat = "%s/%s"

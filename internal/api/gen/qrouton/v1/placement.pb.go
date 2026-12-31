@@ -74,14 +74,17 @@ func (x *PlacementRoot) GetPath() string {
 }
 
 type PlacementItem struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Slug          string                 `protobuf:"bytes,1,opt,name=slug,proto3" json:"slug,omitempty"`
-	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	State         string                 `protobuf:"bytes,3,opt,name=state,proto3" json:"state,omitempty"`
-	Reason        string                 `protobuf:"bytes,4,opt,name=reason,proto3" json:"reason,omitempty"`
-	Detail        string                 `protobuf:"bytes,5,opt,name=detail,proto3" json:"detail,omitempty"`
-	From          *PlacementRoot         `protobuf:"bytes,6,opt,name=from,proto3" json:"from,omitempty"`
-	To            *PlacementRoot         `protobuf:"bytes,7,opt,name=to,proto3" json:"to,omitempty"`
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Slug   string                 `protobuf:"bytes,1,opt,name=slug,proto3" json:"slug,omitempty"`
+	Name   string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	State  string                 `protobuf:"bytes,3,opt,name=state,proto3" json:"state,omitempty"`
+	Reason string                 `protobuf:"bytes,4,opt,name=reason,proto3" json:"reason,omitempty"`
+	Detail string                 `protobuf:"bytes,5,opt,name=detail,proto3" json:"detail,omitempty"`
+	From   *PlacementRoot         `protobuf:"bytes,6,opt,name=from,proto3" json:"from,omitempty"`
+	To     *PlacementRoot         `protobuf:"bytes,7,opt,name=to,proto3" json:"to,omitempty"`
+	// both_exist confirms that a conflict found the old and the new folder. An older
+	// daemon also says conflict when only the new one is left.
+	BothExist     bool `protobuf:"varint,8,opt,name=both_exist,json=bothExist,proto3" json:"both_exist,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -163,6 +166,13 @@ func (x *PlacementItem) GetTo() *PlacementRoot {
 		return x.To
 	}
 	return nil
+}
+
+func (x *PlacementItem) GetBothExist() bool {
+	if x != nil {
+		return x.BothExist
+	}
+	return false
 }
 
 // PlacementRow is a PlacementItem with leaving: a session moving out of a
@@ -344,10 +354,12 @@ func (x *PlacementView) GetRelaunchNote() string {
 }
 
 type PlacementOutcome struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Slug          string                 `protobuf:"bytes,1,opt,name=slug,proto3" json:"slug,omitempty"`
-	Result        string                 `protobuf:"bytes,2,opt,name=result,proto3" json:"result,omitempty"`
-	Detail        string                 `protobuf:"bytes,3,opt,name=detail,proto3" json:"detail,omitempty"`
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Slug   string                 `protobuf:"bytes,1,opt,name=slug,proto3" json:"slug,omitempty"`
+	Result string                 `protobuf:"bytes,2,opt,name=result,proto3" json:"result,omitempty"`
+	Detail string                 `protobuf:"bytes,3,opt,name=detail,proto3" json:"detail,omitempty"`
+	// both_exist is as in PlacementItem.
+	BothExist     bool `protobuf:"varint,4,opt,name=both_exist,json=bothExist,proto3" json:"both_exist,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -401,6 +413,13 @@ func (x *PlacementOutcome) GetDetail() string {
 		return x.Detail
 	}
 	return ""
+}
+
+func (x *PlacementOutcome) GetBothExist() bool {
+	if x != nil {
+		return x.BothExist
+	}
+	return false
 }
 
 type PlacementServiceCheckRequest struct {
@@ -723,7 +742,7 @@ const file_qrouton_v1_placement_proto_rawDesc = "" +
 	"qrouton.v1\"3\n" +
 	"\rPlacementRoot\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
-	"\x04path\x18\x02 \x01(\tR\x04path\"\xd7\x01\n" +
+	"\x04path\x18\x02 \x01(\tR\x04path\"\xf6\x01\n" +
 	"\rPlacementItem\x12\x12\n" +
 	"\x04slug\x18\x01 \x01(\tR\x04slug\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x14\n" +
@@ -731,7 +750,9 @@ const file_qrouton_v1_placement_proto_rawDesc = "" +
 	"\x06reason\x18\x04 \x01(\tR\x06reason\x12\x16\n" +
 	"\x06detail\x18\x05 \x01(\tR\x06detail\x12-\n" +
 	"\x04from\x18\x06 \x01(\v2\x19.qrouton.v1.PlacementRootR\x04from\x12)\n" +
-	"\x02to\x18\a \x01(\v2\x19.qrouton.v1.PlacementRootR\x02to\"\xf0\x01\n" +
+	"\x02to\x18\a \x01(\v2\x19.qrouton.v1.PlacementRootR\x02to\x12\x1d\n" +
+	"\n" +
+	"both_exist\x18\b \x01(\bR\tbothExist\"\xf0\x01\n" +
 	"\fPlacementRow\x12\x12\n" +
 	"\x04slug\x18\x01 \x01(\tR\x04slug\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x14\n" +
@@ -746,11 +767,13 @@ const file_qrouton_v1_placement_proto_rawDesc = "" +
 	"\askipped\x18\x02 \x03(\v2\x19.qrouton.v1.PlacementItemR\askipped\x123\n" +
 	"\apending\x18\x03 \x03(\v2\x19.qrouton.v1.PlacementItemR\apending\x12!\n" +
 	"\fleaving_note\x18\x04 \x01(\tR\vleavingNote\x12#\n" +
-	"\rrelaunch_note\x18\x05 \x01(\tR\frelaunchNote\"V\n" +
+	"\rrelaunch_note\x18\x05 \x01(\tR\frelaunchNote\"u\n" +
 	"\x10PlacementOutcome\x12\x12\n" +
 	"\x04slug\x18\x01 \x01(\tR\x04slug\x12\x16\n" +
 	"\x06result\x18\x02 \x01(\tR\x06result\x12\x16\n" +
-	"\x06detail\x18\x03 \x01(\tR\x06detail\"\x1e\n" +
+	"\x06detail\x18\x03 \x01(\tR\x06detail\x12\x1d\n" +
+	"\n" +
+	"both_exist\x18\x04 \x01(\bR\tbothExist\"\x1e\n" +
 	"\x1cPlacementServiceCheckRequest\"\x1f\n" +
 	"\x1dPlacementServiceCheckResponse\"\x1f\n" +
 	"\x1dPlacementServiceReportRequest\"O\n" +

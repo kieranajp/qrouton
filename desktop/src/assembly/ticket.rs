@@ -1,4 +1,5 @@
 use super::*;
+use crate::field::FieldKind;
 use qrouton_rpc::v1::assembly_service_client::AssemblyServiceClient;
 
 #[derive(Clone, Copy, PartialEq, Default)]
@@ -8,6 +9,9 @@ pub(super) enum Source {
     Linear,
     GitHub,
 }
+
+/// A longer menu has a search box.
+const MENU_WITHOUT_SEARCH: usize = 12;
 
 fn positive_number(input: &str) -> bool {
     !input.is_empty() && !input.starts_with('0') && input.bytes().all(|c| c.is_ascii_digit())
@@ -59,14 +63,21 @@ fn repository<'a>(explicit: Option<&'a str>, selected: &'a [v1::RepoPick]) -> Op
 impl Dialog {
     pub(super) fn choose_source(&mut self, source: Source, cx: &mut Context<Self>) {
         self.source = source;
-        self.choose_github = false;
+        self.menu.take_if(|menu| matches!(menu, Menu::Issue(_)));
         self.error.clear();
         let label = match source {
             Source::Name => strings::SESSION_NAME,
             Source::Linear => strings::LINEAR_EXAMPLE,
             Source::GitHub => strings::GITHUB_EXAMPLE,
         };
-        self.name.update(cx, |field, cx| field.set_label(label, cx));
+        self.name.update(cx, |input, cx| {
+            input.field.kind = if source == Source::Name {
+                FieldKind::Name
+            } else {
+                FieldKind::Ticket
+            };
+            input.set_label(label, cx);
+        });
         self.focus = Some(self.name.read(cx).focus.clone());
     }
 
@@ -74,8 +85,48 @@ impl Dialog {
         repository(self.github.as_deref(), &self.repos.input.repos)
     }
 
+    /// Opens the menu of repositories. `origin` gets the keyboard back if nothing is chosen.
+    pub(super) fn choose_issue_repo(&mut self, origin: FocusHandle, cx: &mut Context<Self>) {
+        self.issue_search
+            .update(cx, |field, cx| field.set(String::new(), cx));
+        self.open_menu(Menu::Issue(origin));
+        if self.repos.available.is_empty() {
+            self.focus = None;
+        } else if self.searches_issues() {
+            self.focus = Some(self.issue_search.read(cx).focus.clone());
+        }
+    }
+
+    pub(super) fn searches_issues(&self) -> bool {
+        self.repos.available.len() > MENU_WITHOUT_SEARCH
+    }
+
+    /// The session's own repositories, then the rest by name.
+    pub(super) fn issue_repos(&self, cx: &gpui::App) -> Vec<String> {
+        let picks = self.repos.input.repos.iter().map(|pick| pick.id.clone());
+        let mut ids: Vec<_> = picks.collect();
+        let chosen = ids.len();
+        for id in self.repos.available.iter().map(crate::picker::id) {
+            if !ids[..chosen].contains(&id) {
+                ids.push(id);
+            }
+        }
+        ids[chosen..].sort_unstable();
+        if self.searches_issues() {
+            let query = self.issue_search.read(cx).text().trim().to_lowercase();
+            ids.retain(|id| id.to_lowercase().contains(&query));
+        }
+        ids
+    }
+
+    pub(super) fn choose_issue(&mut self, id: String, cx: &gpui::App) {
+        self.error.clear();
+        self.github = Some(id);
+        self.menu = None;
+        self.focus = Some(self.name.read(cx).focus.clone());
+    }
+
     pub(super) fn fetch(&mut self, ticket: String, cx: &mut Context<Self>) {
-        self.choose_github = false;
         self.error.clear();
         self.choose_source(Source::Name, cx);
         self.ticket_error.clear();
@@ -131,9 +182,8 @@ impl Dialog {
                     && positive_number(text.trim().trim_start_matches('#'))
                 {
                     self.choose_source(Source::GitHub, cx);
-                    self.choose_github = true;
-                    self.clear_query(cx);
-                    self.focus = Some(self.search.read(cx).focus.clone());
+                    let number = self.name.read(cx).focus.clone();
+                    self.choose_issue_repo(number, cx);
                 }
             }
         }
