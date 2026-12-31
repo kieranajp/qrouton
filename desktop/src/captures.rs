@@ -692,6 +692,17 @@ fn unsaved_decisions() {
         write_note(this, typed, window, cx);
         rewrite(this, "Vault, production", "Vault, live", cx);
     });
+    draw(
+        "todo-kept",
+        &[SIZES[1], SIZES[4]],
+        None,
+        todo,
+        |this, window, cx| {
+            write_note(this, typed, window, cx);
+            review(this, Op::Pick("skipped".into()), window, cx);
+            rewrite(this, "Vault, production", "Vault, live", cx);
+        },
+    );
     window("audit-failed", audit, |this, window, cx| {
         review(this, Op::At(3), window, cx);
         write_note(this, "Only the signer", window, cx);
@@ -733,6 +744,53 @@ fn find() {
             this.run(Intent::Find("page".into()), window, cx);
             this.paste_text(&this.address(), "retries", cx);
         },
+    );
+    let sizes = [SIZES[1], SIZES[4]];
+    for (name, kind, path, text, query) in [
+        (
+            "find-title",
+            "RESEARCH",
+            "retries.md",
+            RESEARCH.to_owned(),
+            "restart",
+        ),
+        (
+            "find-todo",
+            "TODO",
+            TODO_PATH,
+            TODO.to_owned(),
+            "production",
+        ),
+        ("find-audit", "AUDIT", AUDIT_PATH, audit(), "can’t"),
+        (
+            "find-audit-location",
+            "AUDIT",
+            AUDIT_PATH,
+            audit(),
+            "sign_test",
+        ),
+    ] {
+        let view = || reading(kind, "", path, &text);
+        draw(name, &sizes, None, view, |this, window, cx| {
+            this.run(Intent::Find("page".into()), window, cx);
+            this.paste_text(&this.address(), query, cx);
+        });
+    }
+    let below = Pointer {
+        x: 1100.,
+        y: 500.,
+        pressed: false,
+        carried: None,
+        wheel: -400.,
+        rest: Duration::ZERO,
+    };
+    let list = || reading("AUDIT", "A1", AUDIT_PATH, &audit());
+    draw(
+        "audit-scrolled",
+        &sizes[..1],
+        Some(below),
+        list,
+        |_, _, _| (),
     );
 }
 

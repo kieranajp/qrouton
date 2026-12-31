@@ -419,6 +419,7 @@ impl Metrics {
 pub const BODY: Metrics = Metrics(13., 18.);
 pub const CAPTION: Metrics = Metrics(12., 17.);
 pub const SESSION: Metrics = Metrics(16., 20.);
+pub const TASK_GROUP: Metrics = Metrics(17., 22.);
 pub const TITLE: Metrics = Metrics(27., 32.);
 pub const SUMMARY: Metrics = Metrics(21., 28.);
 pub const BRIEF: Metrics = PROSE;

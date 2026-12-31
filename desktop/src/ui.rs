@@ -9,8 +9,8 @@ pub use crate::switcher::search::{SessionMatch, session_matches};
 pub use crate::theme::install_fonts;
 use crate::theme::*;
 use gpui::{
-    AnimationExt, App, ClickEvent, Div, ElementId, FocusHandle, FontWeight, MouseButton, Role,
-    ScrollHandle, Stateful, Window, canvas, div, prelude::*, px, rgb,
+    AnimationExt, App, ClickEvent, Div, ElementId, FocusHandle, FontWeight, HighlightStyle,
+    MouseButton, Role, ScrollHandle, Stateful, Window, canvas, div, prelude::*, px, rgb,
 };
 pub(crate) use session::RowState;
 pub(crate) use session::{COLOURS, SYMBOLS, glyph, ink};
@@ -63,7 +63,7 @@ impl Button {
                 face: 0x2e3145,
                 hover: MENU,
                 edge: 0x212436,
-                label: ON_KEY,
+                label: 0x979dba,
                 ..STANDARD
             },
             Button::Danger => DANGER,
@@ -93,6 +93,54 @@ impl Tone {
             Self::Working => TEXT,
             Self::Success => GREEN,
         }
+    }
+}
+
+pub(crate) fn match_style(current: bool) -> HighlightStyle {
+    let (ink, bg) = if current {
+        (ON_BLUE, BLUE)
+    } else {
+        (BRIGHT, MATCH)
+    };
+    HighlightStyle {
+        color: Some(rgb(ink).into()),
+        background_color: Some(rgb(bg).into()),
+        ..Default::default()
+    }
+}
+
+/// Text on a control, with what a search found in it.
+#[derive(Clone, Default)]
+pub struct Found {
+    pub(crate) text: gpui::SharedString,
+    pub(crate) matches: Vec<(std::ops::Range<usize>, HighlightStyle)>,
+}
+impl Found {
+    pub(crate) fn after(mut self, prefix: &str) -> Self {
+        self.text = format!("{prefix}{}", self.text).into();
+        for (range, _) in &mut self.matches {
+            *range = range.start + prefix.len()..range.end + prefix.len();
+        }
+        self
+    }
+}
+impl From<String> for Found {
+    fn from(text: String) -> Self {
+        Self {
+            text: text.into(),
+            matches: Vec::new(),
+        }
+    }
+}
+impl From<&str> for Found {
+    fn from(text: &str) -> Self {
+        text.to_owned().into()
+    }
+}
+impl IntoElement for Found {
+    type Element = gpui::StyledText;
+    fn into_element(self) -> gpui::StyledText {
+        gpui::StyledText::new(self.text).with_highlights(self.matches)
     }
 }
 
@@ -1054,11 +1102,12 @@ impl Control {
     }
     pub fn section_toggle(
         id: impl Into<ElementId>,
-        label: String,
+        label: Found,
         detail: String,
+        ink: u32,
         open: bool,
     ) -> Self {
-        Self::disclosure(id, label.clone(), "", open).content(|d| {
+        Self::disclosure(id, label.text.clone(), "", open).content(|d| {
             d.aria_description(detail.clone())
                 .h_auto()
                 .w_full()
@@ -1072,7 +1121,7 @@ impl Control {
                         .min_w_0()
                         .child(label),
                 )
-                .child(secondary().child(detail))
+                .child(secondary().text_color(rgb(ink)).child(detail))
         })
     }
     pub fn marker(
@@ -1182,8 +1231,8 @@ impl Control {
     pub fn follow(selected: bool) -> Self {
         Self::checkbox_row("follow", strings::FOLLOW, selected).content(|d| d.px(units(4.)))
     }
-    pub(crate) fn location(id: impl Into<ElementId>, path: String) -> Self {
-        Self::new(id, format!("Copy {path}"), Role::Button)
+    pub(crate) fn location(id: impl Into<ElementId>, path: Found) -> Self {
+        Self::new(id, format!("Copy {}", path.text), Role::Button)
             .key(
                 Button::Neutral,
                 mono(row()).child(div().truncate().child(path)),

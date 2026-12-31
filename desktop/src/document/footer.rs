@@ -29,8 +29,8 @@ pub(super) fn footer(
 
 #[derive(Default)]
 pub(super) struct Pager {
-    scroll: gpui::ScrollHandle,
-    layout: Cell<Option<(usize, usize, f32, f32, bool)>>,
+    pub(super) scroll: gpui::ScrollHandle,
+    pub(super) layout: Cell<Option<(usize, usize, f32, f32, bool)>>,
 }
 
 impl DocumentPane {
@@ -467,34 +467,48 @@ impl DocumentPane {
         } else {
             strings::ITEM_CHANGED
         };
-        let mut notice = ui::notice("review-conflict").p_2().gap_1().child(
-            note()
-                .font_weight(FontWeight::BOLD)
-                .text_color(rgb(BRIGHT))
-                .truncate()
-                .child(format!("{reason} Your draft for {}", draft.title)),
-        );
+        let mut notice = ui::notice("review-conflict")
+            .aria_label(reason)
+            .aria_description(format!("{}. {}", draft.title, draft.safe()))
+            .p(units(14.))
+            .gap(units(4.))
+            .child(
+                note()
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(rgb(BRIGHT))
+                    .child(reason),
+            )
+            .child(note().child(draft.title.clone()));
         notice = if let Some(editing) = field {
             notice
                 .gap_2()
                 .children(draft.chosen().map(|choice| {
-                    let choice = super::controls::choice_name(a.kind, choice);
+                    let choice = choice_name(choice);
                     note().child(format!("You chose {choice}"))
                 }))
                 .child(row().child(self.field(editing, "Note", None)))
         } else {
-            notice.child(div().truncate().child(draft.copy().replace('\n', " · ")))
+            // A long note scrolls here, so the keys below stay on screen.
+            notice.child(
+                note()
+                    .id("draft-safe")
+                    .text_color(rgb(BRIGHT))
+                    .max_h(units(120.))
+                    .overflow_y_scroll()
+                    .child(draft.safe()),
+            )
         };
         if let Some(i) = item {
+            let choice = match i.saved.choice.as_str() {
+                "open" => "Open",
+                choice => choice_name(choice),
+            };
             notice = notice.child(
                 note()
-                    .child(format!(
-                        "Now · {}   {} {}",
-                        i.title, i.saved.choice, i.saved.note
-                    ))
+                    .child(format!("Now · {}   {choice} {}", i.title, i.saved.note))
                     .truncate(),
             );
         }
-        Some(notice.child(buttons).into_any_element())
+        Some(notice.child(buttons.pt(units(6.))).into_any_element())
     }
 }

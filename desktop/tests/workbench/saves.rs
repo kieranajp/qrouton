@@ -630,7 +630,7 @@ fn two_windows_answer_one_document_without_losing_either(cx: &mut gpui::TestAppC
             } else {
                 bench.click("copy-draft");
                 let copied = bench.cx.read_from_clipboard().unwrap().text().unwrap();
-                assert_eq!(copied, "open\nab");
+                assert_eq!(copied, "ab");
                 assert!(read().contains(to));
             }
         }

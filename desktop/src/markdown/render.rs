@@ -145,21 +145,9 @@ impl Cell {
                 },
             ));
         }
-        let hits = hits.into_iter().map(|(hit, range)| {
-            let (ink, bg) = if Some(hit) == marks.active {
-                (ON_BLUE, BLUE)
-            } else {
-                (BRIGHT, MATCH)
-            };
-            (
-                range,
-                HighlightStyle {
-                    color: Some(rgb(ink).into()),
-                    background_color: Some(rgb(bg).into()),
-                    ..Default::default()
-                },
-            )
-        });
+        let hits = hits
+            .into_iter()
+            .map(|(hit, range)| (range, ui::match_style(Some(hit) == marks.active)));
         gpui::combine_highlights(styles, hits).collect()
     }
 }
@@ -288,12 +276,12 @@ pub(crate) fn page_row(
         .ml(units(block.depth.saturating_sub(1).min(5) as f32 * 16.));
     body = match (brief, block.level) {
         (_, 0) => body,
+        _ if marks.tight => tight(heading_text(TASK_GROUP.apply(body))),
         (false, 1) => heading_text(READER_TITLE.apply(body)),
         (false, 2) => heading_text(READER_SECTION.apply(body)),
         _ => heading_text(READER_SUBHEADING.apply(body))
             .when(marks.plan, |d| d.text_color(rgb(PLAN))),
-    }
-    .when(marks.tight, tight);
+    };
     if block.quote {
         body = body
             .bg(rgb(SHELL))

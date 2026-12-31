@@ -2,10 +2,12 @@ mod diff;
 use crate::markdown::{Block, Inks, Marks, Page, Sheet, Snippet, WELL_ABOVE, page_row};
 pub(crate) use diff::Patch;
 mod controls;
+pub(crate) use controls::choice_name;
 pub use controls::{answer_option, finding_row, task_row};
 pub use screens::chapter;
 mod diagrams;
 mod footer;
+mod found;
 mod review;
 mod screens;
 mod viewport;
@@ -189,6 +191,7 @@ pub struct Reader {
     anchor: Range<usize>,
     end: Range<usize>,
     query: String,
+    pattern: Option<regex::Regex>,
     matches: Rc<Vec<Range<usize>>>,
     reveal_hit: Rc<Cell<Option<usize>>>,
     hit: usize,
@@ -222,6 +225,7 @@ impl Reader {
             anchor: 0..0,
             end: 0..0,
             query: String::new(),
+            pattern: None,
             matches: Default::default(),
             reveal_hit: Default::default(),
             hit: 0,
@@ -336,6 +340,7 @@ impl Reader {
         self.raw = raw;
         self.set_query(&query);
         self.hit = hit.min(self.matches.len().saturating_sub(1));
+        self.open_found_section();
         if jump {
             self.locate()
         } else if let Some(hit) = self.matches.get(self.hit) {
@@ -365,6 +370,12 @@ impl Reader {
     fn locate(&mut self) {
         let line = self.source.doc.line;
         if line > 0 {
+            let at = (line - 1) as usize;
+            let a = &self.source.artifact;
+            if a.kind == Some(crate::artifacts::Kind::Research) {
+                let pointed = a.sections.iter().position(|s| s.lines.contains(&at));
+                self.review.expanded.extend(pointed);
+            }
             self.review
                 .reveal(&self.source.artifact, (line - 1) as usize);
             self.reveal((line - 1) as usize)
@@ -393,11 +404,15 @@ impl Reader {
         }
         let matches = Rc::make_mut(&mut self.matches);
         matches.clear();
-        if !query.is_empty()
-            && let Ok(pattern) = regex::RegexBuilder::new(&regex::escape(query))
-                .case_insensitive(true)
-                .build()
-        {
+        self.pattern = (!query.is_empty())
+            .then(|| {
+                regex::RegexBuilder::new(&regex::escape(query))
+                    .case_insensitive(true)
+                    .build()
+                    .ok()
+            })
+            .flatten();
+        if let Some(pattern) = &self.pattern {
             matches.extend(pattern.find_iter(&self.source.doc.text).map(|m| m.range()));
         }
     }
@@ -411,6 +426,7 @@ impl Reader {
         }
         if !self.matches.is_empty() {
             self.hit = (self.hit as isize + step).rem_euclid(self.matches.len() as isize) as usize;
+            self.open_found_section();
             let start = self.matches[self.hit].start;
             let line = self.source.lines.partition_point(|l| l.span.end <= start);
             self.show_file(line);
@@ -425,6 +441,8 @@ impl Reader {
                 self.reveal(line);
             }
             self.reveal_hit.set(Some(start));
+        } else {
+            self.open_found_section();
         }
         if changed && matches!(self.source.doc.format.as_str(), "diff" | "markdown") {
             self.scroll.remeasure_items(0..self.source.lines.len());
@@ -837,6 +855,11 @@ impl Workspace {
             reader.find(query, step);
         }
     }
+    pub fn end_find(&mut self, id: &str) {
+        if let Some(reader) = self.readers.get_mut(id) {
+            reader.end_find();
+        }
+    }
     pub fn selection(&self, id: &str) -> Option<&str> {
         let text = self.readers.get(id)?.selected();
         (!text.is_empty()).then_some(text)
@@ -1035,6 +1058,7 @@ impl DocumentPane {
                     ),
             );
         }
+        body = body.children(self.finding_index(id, compact));
         let patch = doc.format == "diff";
 
         if patch && !source.files.is_empty() {
@@ -1115,9 +1139,7 @@ impl DocumentPane {
                 .sections
                 .iter()
                 .enumerate()
-                .any(|(n, s)| {
-                    !s.summary() && s.lines.end == i + 1 && reader.review.expanded.contains(&n)
-                })
+                .any(|(n, s)| !s.summary() && s.lines.end == i + 1 && reader.review.opened(n))
     }
 
     fn source_row(
@@ -1396,7 +1418,7 @@ impl DocumentPane {
                 .iter()
                 .position(|s| !s.summary() && s.lines.start == i)
         {
-            let open = reader.review.expanded.contains(&n);
+            let open = reader.review.opened(n);
             let name = if open {
                 "Collapse section"
             } else {

@@ -11,7 +11,10 @@ pub(super) struct Reading {
     automatic: bool,
     pub advance: Option<String>,
     pub index: usize,
+    /// The sections opened by hand, or by the agent pointing at them.
     pub expanded: std::collections::HashSet<usize>,
+    /// The section that holds the current match, open until Find moves on.
+    pub found: Option<usize>,
     pub position: Option<ListOffset>,
     pub returning: Option<(String, String)>,
     pub follow: bool,
@@ -33,6 +36,9 @@ impl Reading {
                 || a.kind == Some(Kind::Todo) && next.is_none(),
             ..Default::default()
         }
+    }
+    pub fn opened(&self, section: usize) -> bool {
+        self.found == Some(section) || self.expanded.contains(&section)
     }
     pub fn reveal(&mut self, a: &Artifact, line: usize) {
         self.advance = None;
@@ -56,15 +62,11 @@ impl Reading {
                 self.plain = true;
                 self.automatic = true;
             }
-        } else if a.kind == Some(Kind::Research) {
-            if let Some(n) = a.sections.iter().position(|s| s.lines.contains(&line)) {
-                self.expanded.insert(n);
-            }
         } else if let Some(i) = a.items.iter().rposition(|item| item.lines.contains(&line)) {
             self.index = i;
             self.list = false;
             self.collapsed = false;
-        } else if a.kind.is_some() && a.kind != Some(Kind::Todo) {
+        } else if a.kind == Some(Kind::Audit) {
             self.plain = true;
             self.automatic = true;
         }
@@ -148,7 +150,10 @@ impl Reader {
         self.review.reasons = false;
         self.review.follow = false;
         if a.kind == Some(Kind::Research) {
-            if !self.review.expanded.remove(&index) {
+            let open = self.review.opened(index);
+            self.review.found.take_if(|found| *found == index);
+            self.review.expanded.remove(&index);
+            if !open {
                 self.review.expanded.insert(index);
             }
             self.scroll.remeasure();
@@ -351,6 +356,7 @@ impl Reader {
             Op::Reasons => self.review.reasons = !self.review.reasons,
             Op::All(open) => {
                 self.review.expanded.clear();
+                self.review.found = None;
                 if open {
                     self.review
                         .expanded

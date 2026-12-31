@@ -63,8 +63,8 @@ impl Reader {
     }
 }
 
-fn section(label: impl Into<String>) -> Div {
-    heading(READER_SUBHEADING).child(label.into())
+fn section(label: impl IntoElement) -> Div {
+    heading(READER_SUBHEADING).child(label)
 }
 /// Notices drawn at once. Discarding one makes room for the next.
 const LOST_SHOWN: usize = 3;
@@ -342,13 +342,14 @@ impl DocumentPane {
         id: &str,
         i: usize,
         margin: f32,
-        expose: bool,
+        mark: bool,
         cx: &mut Context<Self>,
     ) -> Option<gpui::AnyElement> {
         let r = &self.workspace.readers[id];
         let a = &r.source.artifact;
         let hidden = || Some(div().h_0().into_any_element());
         let block = &r.source.blocks[i];
+        let hit = !r.hits(i).is_empty();
         let mut body = column().w_full().px(units(margin));
         if a.kind == Some(Kind::Research) {
             let (n, s) = a
@@ -356,7 +357,8 @@ impl DocumentPane {
                 .iter()
                 .enumerate()
                 .find(|(_, s)| s.lines.contains(&i))?;
-            if s.summary() && !expose && i == s.lines.start {
+            if s.summary() && !mark && i == s.lines.start {
+                let title = r.found(i, &[&s.title])?.swap_remove(0);
                 return Some(
                     column()
                         .w_full()
@@ -368,32 +370,29 @@ impl DocumentPane {
                                 .pt(units(14.))
                                 .pb(units(3.))
                                 .bg(rgb(SHELL))
-                                .child(s.title.clone()),
+                                .child(title),
                         )
                         .into_any_element(),
                 );
             }
             if !s.summary() {
-                let open = r.review.expanded.contains(&n);
+                let open = r.review.opened(n);
                 if i == s.lines.start {
-                    if expose {
+                    if mark {
                         return None;
                     }
+                    let title = r.found(i, &[&s.title])?.swap_remove(0);
                     let end = r.source.lines[s.lines.end - 1].span.end;
                     let hits = overlapping(&r.matches, &(r.source.lines[i].span.start..end)).len();
-                    let detail = if hits > 0 && !open {
-                        format!("{hits} found")
+                    let (detail, ink) = if hits > 0 && !open {
+                        (strings::matches(hits), ACCENT_TEXT)
                     } else if s.title.eq_ignore_ascii_case("Open questions") {
-                        s.total.to_string()
+                        (s.total.to_string(), DIM)
                     } else {
-                        String::new()
+                        (String::new(), DIM)
                     };
-                    let key = Control::section_toggle(
-                        format!("section-{n}"),
-                        s.title.clone(),
-                        detail,
-                        open,
-                    );
+                    let key =
+                        Control::section_toggle(format!("section-{n}"), title, detail, ink, open);
                     return Some(
                         body.child(
                             div()
@@ -415,7 +414,8 @@ impl DocumentPane {
                 return Some(self.chapter_row(id, n, margin).into_any_element());
             }
             if let Some(s) = a.sections.iter().find(|s| s.lines.contains(&i)) {
-                if a.introduction.as_ref() == Some(&s.lines) && (expose || i != s.lines.start) {
+                if a.introduction.as_ref() == Some(&s.lines) && (mark || hit || i != s.lines.start)
+                {
                     return None;
                 }
                 return hidden();
@@ -427,21 +427,22 @@ impl DocumentPane {
         if !range.contains(&i) {
             return hidden();
         }
-        if expose {
+        if mark {
             return None;
         }
         if i == range.start && !matches!(page, Screen::Question(_)) {
             let (key, title, status, color) = r.chapter(page);
             let phase = matches!(page, Screen::Section(_)) && !key.is_empty();
+            let name = if phase {
+                format!(
+                    "Phase {key} of {}",
+                    a.sections.iter().filter(|s| s.phase.is_some()).count()
+                )
+            } else {
+                key
+            };
+            let [place, title] = r.found(i, &[&name, &title])?.try_into().ok()?;
             if !status.is_empty() {
-                let name = if phase {
-                    format!(
-                        "Phase {key} of {}",
-                        a.sections.iter().filter(|s| s.phase.is_some()).count()
-                    )
-                } else {
-                    key
-                };
                 let status = if phase && color.is_some() {
                     "Met".into()
                 } else {
@@ -452,7 +453,7 @@ impl DocumentPane {
                         .child(
                             secondary()
                                 .when(phase, |d| d.text_color(rgb(PLAN)))
-                                .child(name),
+                                .child(place),
                         )
                         .child(div().flex_1())
                         .when(phase, |d| {
@@ -477,18 +478,19 @@ impl DocumentPane {
         if let Screen::Section(n) = page {
             let s = &a.sections[n];
             if s.verify == Some(i) {
+                let verify = r.found(i, &["Verify"])?.swap_remove(0);
                 return Some(
                     body.mt(units(SUBSECTION_BEFORE))
                         .child(
                             row()
-                                .child(section("Verify").text_color(rgb(PLAN)))
+                                .child(section(verify).text_color(rgb(PLAN)))
                                 .child(secondary().child(strings::checks(s.met, s.total))),
                         )
                         .into_any_element(),
                 );
             }
             if let Some(range) = s.files.iter().find(|t| t.contains(&i)) {
-                if range.start == i {
+                if range.start == i && !hit {
                     return Some(
                         body.mt(units(SUBSECTION_BEFORE))
                             .mb(units(SUBSECTION_AFTER))
@@ -503,7 +505,10 @@ impl DocumentPane {
                             .into_any_element(),
                     );
                 }
-                if let Some((path, description)) = block.file_parts() {
+                if range.start < i
+                    && r.renders_hits(i)
+                    && let Some((path, description)) = block.file_parts()
+                {
                     let render = |block: &Block, line| {
                         self.page_row(
                             id,
@@ -511,6 +516,8 @@ impl DocumentPane {
                             block,
                             line,
                             Marks {
+                                hits: r.hits(i),
+                                active: r.matches.get(r.hit),
                                 selected: r.selection(),
                                 plan: true,
                                 ..Default::default()

@@ -2996,7 +2996,7 @@ fn audit_finding_values_render_markdown_and_keep_review_actions(cx: &mut TestApp
     accessible(&tree(cx), "Paragraph", "Canvas API");
 
     for (query, expected) in [
-        ("evenodd", format!("Evidence: {rendered}")),
+        ("evenodd", rendered.to_owned()),
         ("ispointinpath", evidence),
     ] {
         cx.simulate_keystrokes(FIND);
@@ -3057,7 +3057,7 @@ fn the_audit_opens_ranked_with_every_number_and_keyboard_triage_uses_the_origina
     cx.run_until_parked();
     assert!(cx.debug_bounds("reapply").is_none());
     click(cx, "copy-draft");
-    assert_eq!(cx.read_from_clipboard().unwrap().text().unwrap(), "accept");
+    assert_eq!(cx.read_from_clipboard().unwrap().text().unwrap(), "Accept");
 }
 
 #[gpui::test]
@@ -3387,6 +3387,155 @@ fn an_unknown_pull_request_claims_no_state(cx: &mut TestAppContext) {
     );
 }
 
+/// Types into Find, which the last keys must have left closed.
+fn search(cx: &mut VisualTestContext, query: &str) {
+    cx.simulate_keystrokes(FIND);
+    cx.simulate_input(query);
+    cx.run_until_parked();
+}
+
+// Catches a found to-do losing its keys, and a tick that lands on the item that was open.
+#[gpui::test]
+fn a_todo_found_by_a_search_can_be_ticked_and_opened(cx: &mut TestAppContext) {
+    let (_root, sender, cx) = review_spec(cx, "");
+    let list = "# Tasks\n## Ship\n- [ ] First\n- [ ] Second — for Priya\n  - Run: `make check`\n- [ ] Third\n";
+    for (query, title) in [
+        ("second", "Second"),
+        ("priya", "Second"),
+        ("make", "Second"),
+    ] {
+        show_structured(&sender, cx, "TODO", list);
+        search(cx, query);
+        let found = tree(cx);
+        accessible(&found, "Button", "Ship · 3 left");
+        assert_eq!(accessible(&found, "Button", title)["selected"], true);
+        accessible(&found, "Button", "Not needed");
+        accessible(&found, "Button", "Copy");
+        assert!(cx.debug_bounds("document-plan-3").is_none(), "{query}");
+        // The heading of a group keeps its count too.
+        cx.simulate_keystrokes("escape");
+    }
+    search(cx, "third");
+    click(cx, "tick-3");
+    cx.run_until_parked();
+    let ticked = tree(cx);
+    let says = |title: &str| accessible(&ticked, "Button", title)["description"].to_string();
+    assert!(says("Second").contains("Not saved"), "{}", says("Second"));
+    assert!(!says("Third").contains("Not saved"));
+    assert!(!says("First").contains("Not saved"));
+    cx.simulate_keystrokes("escape");
+    search(cx, "ship");
+    accessible(&tree(cx), "Button", "Ship · 3 left");
+    click(cx, "review-line-2");
+    assert_eq!(accessible(&tree(cx), "Button", "First")["selected"], true);
+}
+
+// Catches a draft lost to Find, and letters typed there that answer a to-do or enter its note.
+#[gpui::test]
+fn opening_find_keeps_a_note_and_typing_there_answers_nothing(cx: &mut TestAppContext) {
+    let (root, _sender, cx) = typing(cx, "for Priya");
+    cx.simulate_keystrokes(FIND);
+    cx.simulate_input("mine x");
+    assert_eq!(note(&root, cx), "mine x");
+    cx.simulate_keystrokes("space");
+    cx.run_until_parked();
+    let page = tree(cx);
+    accessible(&page, "Status", "0 of 2 finished");
+    assert_eq!(accessible(&page, "CheckBox", "Mine")["toggled"], "False");
+    assert_eq!(accessible(&page, "CheckBox", "Theirs")["toggled"], "False");
+    cx.simulate_keystrokes("escape");
+    tree(cx);
+    click(cx, "review-note");
+    assert_eq!(note(&root, cx), "for Priya");
+    assert!(cx.debug_bounds("workbench-notice").is_none());
+}
+
+// Catches sections left open behind a search, and one closed that someone had opened.
+#[gpui::test]
+fn find_opens_one_section_at_a_time(cx: &mut TestAppContext) {
+    let (_, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    let text = "# Research\n## Summary\nAlways\n## Input\nsun\n## Output\nsecond\n## Rest\nsecond\n## Mine\nhand";
+    show_structured(&sender, cx, "RESEARCH", text);
+    click(cx, "section-4");
+    let open = |cx: &mut VisualTestContext| {
+        let page = tree(cx);
+        ["Input", "Output", "Rest", "Mine"]
+            .map(|title| accessible(&page, "Button", title)["expanded"] == true)
+    };
+    assert_eq!(open(cx), [false, false, false, true]);
+    cx.simulate_keystrokes(FIND);
+    cx.simulate_keystrokes("s");
+    assert_eq!(open(cx), [false, false, false, true]);
+    cx.simulate_keystrokes("enter enter enter");
+    assert_eq!(open(cx), [true, false, false, true]);
+    cx.simulate_keystrokes("e c");
+    assert_eq!(open(cx), [false, true, false, true]);
+    assert_eq!(
+        accessible(&tree(cx), "Button", "Rest")["description"],
+        "1 match"
+    );
+    cx.simulate_keystrokes("enter");
+    assert_eq!(open(cx), [false, false, true, true]);
+    cx.simulate_keystrokes("x");
+    assert_eq!(open(cx), [false, false, false, true]);
+    cx.simulate_keystrokes("backspace escape");
+    assert_eq!(open(cx), [false, true, false, true]);
+    // A title that matches is still the key that opens its section.
+    search(cx, "rest");
+    assert_eq!(open(cx), [false, true, true, true]);
+}
+
+// Catches the numbers scrolling away with the list, or showing over the plain document.
+#[gpui::test]
+fn finding_numbers_stay_put_while_the_audit_scrolls(cx: &mut TestAppContext) {
+    let (_, sender, cx) = review_spec(cx, "");
+    show_screens(&sender, cx);
+    let rows = "### F9 — Filler\nTriage:\n".repeat(60);
+    show_structured(&sender, cx, "AUDIT", &format!("{SCREENS}{rows}"));
+    let index = cx.debug_bounds("finding-index").unwrap();
+    let title = cx.debug_bounds("document-plan-0").unwrap();
+    cx.simulate_event(gpui::ScrollWheelEvent {
+        position: title.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-30.))),
+        ..Default::default()
+    });
+    tree(cx);
+    assert!(cx.debug_bounds("document-plan-0").unwrap().top() < title.top());
+    assert_eq!(cx.debug_bounds("finding-index").unwrap(), index);
+    click(cx, "plain-document");
+    tree(cx);
+    assert!(cx.debug_bounds("finding-index").is_none());
+}
+
+// Catches a kept draft that is cut short, or named by the word the file uses.
+#[gpui::test]
+fn a_kept_draft_names_its_item_and_never_an_internal_choice(cx: &mut TestAppContext) {
+    let (_root, sender, cx) = typing(cx, "ask Priya");
+    let gone = LIST.replace("Mine", "Rewritten");
+    let says = |cx: &mut VisualTestContext| {
+        let page = tree(cx);
+        let reason = "The agent changed or removed an item while you were editing it";
+        accessible(&page, "Alert", reason)["description"].clone()
+    };
+    cx.simulate_keystrokes("enter");
+    show_structured(&sender, cx, "TODO", &gone);
+    click(cx, "copy-draft");
+    let copied = |cx: &mut VisualTestContext| cx.read_from_clipboard().unwrap().text().unwrap();
+    assert_eq!(copied(cx), "ask Priya");
+    assert_eq!(says(cx), "Mine. Your note is safe: “ask Priya”");
+    click(cx, "discard-draft");
+    show_structured(&sender, cx, "TODO", LIST);
+    click(cx, "review-line-1");
+    tree(cx);
+    click(cx, "skipped");
+    cx.run_until_parked();
+    show_structured(&sender, cx, "TODO", &gone);
+    assert_eq!(says(cx), "Mine. Your choice is safe: Not needed");
+    click(cx, "copy-draft");
+    assert_eq!(copied(cx), "Not needed");
+}
+
 const LIST: &str = "# Tasks\n- [ ] Mine\n- [ ] Theirs\n";
 
 /// Opens a to-do list with a note open on its first item, beside a terminal that takes keys.
@@ -3441,7 +3590,7 @@ fn typing_a_note_continues_while_the_file_changes(cx: &mut TestAppContext) {
     click(cx, "copy-draft");
     assert_eq!(
         cx.read_from_clipboard().unwrap().text().unwrap(),
-        "open\nabc仮efgd"
+        "abc仮efgd"
     );
     assert!(cx.debug_bounds("workbench-notice").is_none());
 }

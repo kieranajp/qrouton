@@ -876,10 +876,7 @@ mod tests {
         assert!(w.save().is_none());
         w.cx.simulate_keystrokes("escape");
         w.click("copy-draft");
-        assert_eq!(
-            w.cx.read_from_clipboard().unwrap().text().unwrap(),
-            "open\na"
-        );
+        assert_eq!(w.cx.read_from_clipboard().unwrap().text().unwrap(), "a");
         assert!(w.save().is_none());
     }
 

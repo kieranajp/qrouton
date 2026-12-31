@@ -918,7 +918,7 @@ impl Workbench {
         self.drop_confirm(cx);
         if let Some(id) = self.editor.finding() {
             self.reader
-                .update(cx, |pane, cx| pane.change(cx, |ws| ws.find(id, "", 0)));
+                .update(cx, |pane, cx| pane.change(cx, |ws| ws.end_find(id)));
         }
         self.discarded_preedit |= self.editor.composing();
         self.editor = editor;

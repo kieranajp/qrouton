@@ -112,6 +112,13 @@ pub const AUDIT_PROBLEMS: &str = "The agent should fix these problems in the aud
 pub const NO_CHECKS: &str = "No checks stated";
 pub const NO_OPEN_QUESTIONS: &str = "No open questions";
 pub const TRY_AGAIN: &str = "Try again";
+pub fn matches(count: usize) -> String {
+    if count == 1 {
+        "1 match".into()
+    } else {
+        format!("{count} matches")
+    }
+}
 pub fn checks(met: usize, total: usize) -> String {
     if total == 0 {
         NO_CHECKS.into()
@@ -240,7 +247,7 @@ pub const ITEM_CHANGED: &str = "This item changed.";
 pub const ITEM_REMOVED: &str = "This item was removed.";
 pub const LOST_FINDING: &str = "A finding you decided was removed";
 pub const LOST_NOTE: &str = "A finding with a note was removed";
-pub const TASK_GONE: &str = "This item was changed or removed.";
+pub const TASK_GONE: &str = "The agent changed or removed an item while you were editing it";
 pub const ORPHAN_ANSWER: &str = "An answer lost its question";
 pub const UNAVAILABLE: &str = "Unavailable";
 pub const FOLLOW: &str = "Follow";

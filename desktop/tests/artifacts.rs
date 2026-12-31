@@ -495,7 +495,7 @@ fn removing_a_twin_does_not_redirect_a_pending_todo_edit_to_its_sibling() {
     assert!(edits.prepare("daemon", &document, &after).is_none());
     assert_eq!(
         edits.drafts[&before.items[0].key].copy(),
-        "done\nFirst only"
+        "Done\nFirst only"
     );
 }
 
@@ -700,7 +700,7 @@ fn renumbering_a_repeated_finding_detaches_its_draft() {
         assert!(edits.prepare("daemon", &d, &after).is_none(), "{to}");
         assert_eq!(
             edits.drafts[&before.items[1].key].copy(),
-            "accept\nSecond only",
+            "Accept\nSecond only",
             "{to}"
         );
     }
@@ -748,7 +748,7 @@ fn assert_exit_draft_detaches(name: &str, before: &Document, after: &Document) {
     assert_eq!(edits.prepare("daemon", after, &next), None, "{name}");
     let (key, kept) = edits.drafts.first_key_value().unwrap();
     assert!(next.item(key).is_none(), "{name}");
-    assert_eq!(kept.copy(), "accept\nExit only", "{name}");
+    assert_eq!(kept.copy(), "Accept\nExit only", "{name}");
 }
 
 /// Catches a decision moving to a twin that was misplaced, so unseen, when it was made.

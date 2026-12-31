@@ -463,7 +463,7 @@ impl Render for Gallery {
                     qrouton_gpui::document::task_row(
                         "open-task",
                         "Confirm retries arrive after the queue has drained and the worker has restarted".into(),
-                        String::new(),
+                        "".into(),
                         None,
                         true,
                         ui::TaskState::Open,
