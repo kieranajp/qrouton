@@ -91,23 +91,20 @@ a runner can use them in a generated session.
 
 ## Let windows come and go
 
-The [Go core](../internal/core/core.go) owns processes and tabs. Both
-desktops connect over [gRPC](../internal/api/server.go). A closing window
-releases its client connection and leaves the daemon running. Keep Wails
-imports out of core and the [window port](../internal/workbench/workbench.go)
-so headless builds and tests can run without desktop libraries.
+The [Go core](../internal/core/core.go) owns processes and tabs.
+Windows connect over [gRPC](../internal/api/server.go). A closing window
+releases its client connection and leaves the daemon running. The daemon and
+the launcher are one Go program without cgo, so a server runs the same build.
 
 - Each terminal has a [single driver](../internal/api/terminals_test.go).
   Keyboard focus can move between terminals without resizing the other one.
-  Keep [input ordered](../internal/desktop/input.go). Only a refusal that
+  Keep [input ordered](../desktop/src/session.rs). Only a refusal that
   proves non-delivery permits a retry. Terminal replies and mouse reports
   require the original grant and must never take control.
 - A window gives its [launcher](../internal/launch/detach.go) one of three
   answers. It is ready, it cannot draw, or it failed because the daemon refused
-  it. Only a window that cannot draw, ends or stays silent makes another desktop
-  worth trying, since both would meet the same daemon. A
-  [fallback](../gpui.go) opens Wails only when nobody named a desktop. Someone
-  who names one wants that one or an error.
+  it. The launcher prints the reason and exits with an error. There is no second
+  desktop to fall back to. The daemon stays, so a later launch finds its work.
 - A slow viewer must never stall the child. [Pace each viewer](../internal/api/pacing_test.go)
   separately. Acknowledge parsed output, replay retained bytes on reattach
   and reset at a gap with the [saved input modes](../internal/core/modes.go).
@@ -144,7 +141,7 @@ so headless builds and tests can run without desktop libraries.
   profile would delay the endpoint. Wait for it before taking a lock or
   setting a time limit. The launch path never waits.
 - The [SSH relay](../internal/remote/relay.go) connects to an existing
-  daemon. Keep [remote windows](../internal/desktop/remotelink.go) on the
+  daemon. Keep [remote windows](../desktop/src/link.rs) on the
   chosen host. A remote daemon must never direct local file operations
   or restart the local app.
 - A [link](../internal/link/server.go) is a process apart from every command

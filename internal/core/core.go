@@ -81,7 +81,6 @@ type Core struct {
 
 	Assembly     *Assembly
 	Repositories *Repositories
-	Orgs         *Orgs
 	Picker       *Picker
 
 	Settings  *Settings
@@ -139,7 +138,6 @@ func New(opts Options, client WorkbenchClient, events Events) *Core {
 	c.Updates = newUpdates(opts.Version, githubClient, func() bool { return client.Supports(CapabilityUpdates) }, events)
 	reg.views, _ = client.(sessionViews)
 	c.Chrome.bindSessions(reg, opts.Root, opts.Config, c.Dashboard)
-	c.Orgs = &Orgs{cfg: opts.Config}
 	c.Assembly = newAssembly(ctx, opts.Config, c.Repositories, reg, events, signal, runners)
 	if opts.CreateSession != nil {
 		c.Assembly.create = opts.CreateSession
@@ -394,11 +392,7 @@ func (c *Core) PendingTicket() (string, string) { return c.Assembly.pendingTicke
 
 // OpenSession boots the session at root and puts it on screen.
 func (c *Core) OpenSession(root string, resume bool) error {
-	return c.OpenSessionFor(root, resume, nil)
-}
-
-func (c *Core) OpenSessionFor(root string, resume bool, view SessionView) error {
-	return c.Sessions.adopt(root, "", "", resume, view)
+	return c.Sessions.adopt(root, "", "", resume, nil)
 }
 
 // CancelStarts refuses new session starts and creates, cancels the running
@@ -427,18 +421,6 @@ func (c *Core) Shutdown() {
 			c.Vault.Wait()
 		}
 	})
-}
-
-// TerminalSession identifies the session and its conversation for a terminal
-// or a document whose fixed line goes to that conversation.
-func (c *Core) TerminalSession(id string) (slug, conversation string) {
-	if state, ok := c.Sessions.ByTerminal(id); ok {
-		return state.Slug(), id
-	}
-	if window, ok := c.Windows.window(id); ok && window.session != nil {
-		return window.session.Slug(), window.session.terminal
-	}
-	return "", ""
 }
 
 // ringer is the one place a session's chime is rung from, so the setting, the

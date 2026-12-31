@@ -338,10 +338,6 @@ func (h *Hub) AssemblyRequested(ticket string, pending func() string) {
 	}
 }
 
-func (h *Hub) OrgsChanged(orgs []string) {
-	h.publish(&qroutonv1.Event{Payload: &qroutonv1.Event_OrgsChanged{OrgsChanged: &qroutonv1.OrgsChanged{Orgs: orgs}}})
-}
-
 func (h *Hub) UIScale(scale int) {
 	h.publish(&qroutonv1.Event{Payload: &qroutonv1.Event_UiScale{UiScale: &qroutonv1.UIScaleChanged{Scale: int32(scale)}}})
 }

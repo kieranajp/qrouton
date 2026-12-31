@@ -95,38 +95,6 @@ func TestPickerLoadReportsTheSessionsBranchAndLocksWhatItHolds(t *testing.T) {
 	}
 }
 
-func TestHeaderEscalationQueuesAPersistentPickerOnlyForAssistant(t *testing.T) {
-	kernel, shown, _ := pickerCore(t)
-	reg := kernel.Sessions
-	p := newPicker(context.Background(), &config.Config{Root: filepath.Dir(shown)}, reg,
-		&Repositories{errs: map[string]error{}}, nil, nil)
-
-	if err := p.Escalate("shown"); err != nil {
-		t.Fatal(err)
-	}
-	request := reg.Current().PendingPicker()
-	if request == nil || !request.Deadline.IsZero() {
-		t.Fatalf("header escalation request = %+v, want a persistent picker", request)
-	}
-	if fields := publishedChrome(t, kernel, func(f status.Fields) bool { return f.Picker }); !fields.Picker {
-		t.Fatal("header escalation did not reach the shown session's chrome")
-	}
-
-	reg.Current().ClearPickerIf(request.ID)
-	if err := session.SetMode(shown, session.ModeRPI); err != nil {
-		t.Fatal(err)
-	}
-	if err := p.Escalate("shown"); err != nil {
-		t.Fatal(err)
-	}
-	if request := reg.Current().PendingPicker(); request != nil {
-		t.Fatalf("RPI session queued another escalation: %+v", request)
-	}
-	if err := p.Escalate("kraken"); err == nil {
-		t.Fatal("header escalation accepted a session this workbench is not running")
-	}
-}
-
 // Answering clears the request, so arriving at the session again draws nothing.
 func TestConfirmAndCancelClearThePendingPicker(t *testing.T) {
 	kernel, shown, _ := pickerCore(t)
@@ -370,42 +338,6 @@ func TestPickerConfirmEmitsProgressForItsSession(t *testing.T) {
 	}
 }
 
-// Abort ends only the add for the slug it names; an add running for another
-// session carries on, and aborting a session with nothing running is not an error.
-func TestAbortEndsTheRunningAddOnly(t *testing.T) {
-	cloning := holdClones(t)
-	kernel, shown, _ := pickerCore(t)
-	p := addingPicker(context.Background(), kernel, shown)
-	if ran, err := p.Abort("background"); ran || err != nil {
-		t.Fatalf("aborting with no add running = %v, %v", ran, err)
-	}
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	added := make(chan error, 1)
-	go func() { added <- p.Confirm(ctx, "shown", "", pickSvc) }()
-	waitFor(t, "the add to start cloning", cloning)
-
-	if ran, err := p.Abort("background"); ran || err != nil {
-		t.Fatalf("aborting the idle session = %v, %v", ran, err)
-	}
-	select {
-	case err := <-added:
-		t.Fatalf("aborting another session ended this add: %v", err)
-	case <-time.After(100 * time.Millisecond):
-	}
-	if ran, err := p.Abort("shown"); !ran || err != nil {
-		t.Fatalf("aborting the running add = %v, %v", ran, err)
-	}
-	select {
-	case err := <-added:
-		if !errors.Is(err, ErrAddCancelled) {
-			t.Fatalf("the aborted add = %v", err)
-		}
-	case <-time.After(waitCeiling):
-		t.Fatal("the aborted add never returned")
-	}
-}
-
 func queueEscalation(t *testing.T, reg *Sessions, root string) *workbench.PickerRequest {
 	t.Helper()
 	if err := reg.QueuePicker(workbench.PickerRequest{SessionRoot: root, Name: "Escalated", Deadline: time.Now().Add(time.Minute)}); err != nil {
@@ -494,10 +426,7 @@ func TestAPickerConfirmForAGoneRequestIsRefused(t *testing.T) {
 func TestGuidedPickerCannotReplaceTheAgentWithAMissingOrStaleSummary(t *testing.T) {
 	kernel, shown, _ := pickerCore(t)
 	p := addingPicker(t.Context(), kernel, shown)
-	if err := p.Escalate("shown"); err != nil {
-		t.Fatal(err)
-	}
-	id := kernel.Sessions.Current().PendingPicker().ID
+	id := queueEscalation(t, kernel.Sessions, shown).ID
 	path := sessionpaths.Handoff(shown)
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		t.Fatal(err)
@@ -521,7 +450,7 @@ func TestGuidedPickerCannotReplaceTheAgentWithAMissingOrStaleSummary(t *testing.
 }
 
 func TestGuidedPickerRechecksTheRequestAfterCloningAndKeepsTheCheckout(t *testing.T) {
-	for client, requireSummary := range map[string]bool{"Wails": false, "GPUI": true} {
+	for client, requireSummary := range map[string]bool{"another client": false, "GPUI": true} {
 		for action, replace := range map[string]bool{"cancel": false, "replace": true, "cancel on disk": false} {
 			t.Run(client+"/"+action, func(t *testing.T) {
 				kernel, shown, _ := pickerCore(t)

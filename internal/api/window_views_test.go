@@ -94,9 +94,8 @@ func TestViewsShareTabsAndChooseTheirOwnDocumentAndLine(t *testing.T) {
 	if selected(a) != first || selected(b) != second {
 		t.Fatal("opening the second tab moved the first client")
 	}
-	at, err := b.OpenDocumentAt(ctx, &qroutonv1.WindowServiceOpenDocumentAtRequest{Session: slug, Name: name, Line: 3})
-	if err != nil || at.GetWindowId() != first || selected(b) != first {
-		t.Fatalf("opening an existing tab returned %v, %v", at, err)
+	if at := open(b, name, 3); at != first || selected(b) != first {
+		t.Fatalf("opening an existing tab returned %q", at)
 	}
 	if got := open(a, name, 1); got != first {
 		t.Fatalf("opening twice selected %s, want %s", got, first)

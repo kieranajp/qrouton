@@ -1,16 +1,14 @@
-//go:build !headless
-
 package main
 
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -63,19 +61,19 @@ func (in *install) launcherIn(t *testing.T, dir string) string {
 func TestGPUIRejectsRemovedFlagAndUntrustedCompanionBeforeStartup(t *testing.T) {
 	in := newInstall(t)
 	bin := in.gpuiLauncher(t)
-	if out, err := exec.CommandContext(t.Context(), bin, "--desktop", "gpui").CombinedOutput(); err == nil || !strings.Contains(string(out), errGPUIMissing.Error()) {
+	if out, err := exec.CommandContext(t.Context(), bin).CombinedOutput(); err == nil || !strings.Contains(string(out), errWindowMissing.Error()) {
 		t.Fatalf("with no companion = %q, %v", out, err)
 	}
-	if err := os.Symlink("/bin/true", filepath.Join(in.sockets, gpuiName)); err != nil {
+	if err := os.Symlink("/bin/true", filepath.Join(in.sockets, windowName)); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct{ arg, want string }{
 		{"--attach", "flag provided but not defined: -attach"},
-		{"octopus", errGPUIUnsupported.Error()},
-		{`--workbench-spec={"host":"forge"}`, errGPUIUnsupported.Error()},
-		{"", errGPUIBinary.Error()},
+		{"octopus", errUnknownCommand.Error()},
+		{`--workbench-spec={"host":"forge","socket":"/tmp/x.sock"}`, errOldWindow.Error()},
+		{"", errWindowBinary.Error()},
 	} {
-		args := []string{"--desktop", "gpui"}
+		var args []string
 		if tc.arg != "" {
 			args = append(args, tc.arg)
 		}
@@ -91,9 +89,9 @@ func TestGPUIRejectsRemovedFlagAndUntrustedCompanionBeforeStartup(t *testing.T) 
 func TestGPUIConcurrentWindowsShareOneDaemonWithSeparateReadinessFiles(t *testing.T) {
 	in := newInstall(t)
 	bin := in.gpuiLauncher(t)
-	stub := filepath.Join(in.sockets, gpuiName)
+	stub := filepath.Join(in.sockets, windowName)
 	script := `#!/bin/sh
-[ "$#" = 4 ] && [ "$3" = --start ] && [ -f "${1%/*}/$2" ] || exit 3
+[ "$#" = 6 ] && [ "$3 $5" = "--start --launcher" ] && [ -f "${1%/*}/$2" ] || exit 3
 printf '%s %s\n' "$1" "$2" >> "$0.calls"
 printf 1 > "${1%/*}/$2"
 `
@@ -102,7 +100,7 @@ printf 1 > "${1%/*}/$2"
 	}
 	done := make(chan error, 2)
 	for range 2 {
-		go func() { done <- exec.CommandContext(t.Context(), bin, "--desktop", "gpui").Run() }()
+		go func() { done <- exec.CommandContext(t.Context(), bin).Run() }()
 	}
 	for range 2 {
 		if err := <-done; err != nil {
@@ -161,17 +159,16 @@ func TestGPUIFirstRunAndTicketsReuseOneDaemonAndOnePendingOffer(t *testing.T) {
 	root := t.TempDir()
 	in.save(t, &config.Config{Root: root})
 	script := `#!/bin/sh
-[ "$#" = 4 ] && [ "$3" = --start ] || exit 4
+[ "$#" = 6 ] && [ "$3 $5" = "--start --launcher" ] || exit 4
 printf 1 > "${1%/*}/$2"
 `
-	if err := os.WriteFile(filepath.Join(in.sockets, gpuiName), []byte(script), 0700); err != nil {
+	if err := os.WriteFile(filepath.Join(in.sockets, windowName), []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
 	run := func(extra ...string) {
 		t.Helper()
-		args := append([]string{"--desktop", "gpui"}, extra...)
-		if out, err := exec.CommandContext(t.Context(), bin, args...).CombinedOutput(); err != nil {
-			t.Fatalf("%v: %s (%v)", args, out, err)
+		if out, err := exec.CommandContext(t.Context(), bin, extra...).CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s (%v)", extra, out, err)
 		}
 	}
 	run()
@@ -192,13 +189,13 @@ printf 1 > "${1%/*}/$2"
 func TestGPUIWindowFailureReusesTheDaemonAndResolverFollowsOnlyPublishedReplacements(t *testing.T) {
 	in := newInstall(t)
 	bin := in.gpuiLauncher(t)
-	stub := filepath.Join(in.sockets, gpuiName)
+	stub := filepath.Join(in.sockets, windowName)
 	run := func(args ...string) (string, error) {
 		out, err := exec.CommandContext(t.Context(), bin, args...).CombinedOutput()
 		return string(out), err
 	}
-	start := func() (string, error) { return run("--desktop", "gpui") }
-	if out, err := run("--gpui-endpoint"); err == nil || !strings.Contains(out, errGPUIAbsent.Error()) {
+	start := func() (string, error) { return run() }
+	if out, err := run("--" + windowEndpointFlag); err == nil || !strings.Contains(out, errWindowAbsent.Error()) {
 		t.Fatalf("cold lookup = %q, %v", out, err)
 	}
 	if err := os.WriteFile(stub, []byte("#!/bin/sh\necho failed >&2\nexit 3\n"), 0700); err != nil {
@@ -213,7 +210,7 @@ func TestGPUIWindowFailureReusesTheDaemonAndResolverFollowsOnlyPublishedReplacem
 		t.Fatal("failed window took the daemon with it")
 	}
 	script := `#!/bin/sh
-[ "$#" = 4 ] && [ "$3" = --start ] || exit 4
+[ "$#" = 6 ] && [ "$3 $5" = "--start --launcher" ] || exit 4
 printf '%s\n' "$1" > "$0.endpoint"
 printf 1 > "${1%/*}/$2"
 `
@@ -228,7 +225,7 @@ printf 1 > "${1%/*}/$2"
 		if got, err := os.ReadFile(stub + ".endpoint"); err != nil || string(got) != want+"\n" {
 			t.Fatalf("window got %q, %v, want %s", got, err, want)
 		}
-		if got, err := run("--gpui-endpoint"); err != nil || got != want {
+		if got, err := run("--" + windowEndpointFlag); err != nil || got != want {
 			t.Fatalf("resolver got %q, %v, want %s", got, err, want)
 		}
 	}
@@ -236,7 +233,7 @@ printf 1 > "${1%/*}/$2"
 	if in.pid(t) != pid {
 		t.Fatal("a second launch replaced a compatible daemon")
 	}
-	if out, err := run("--desktop", "gpui", "--runner", "claude"); err == nil || !strings.Contains(out, unknownRunnerFlag) {
+	if out, err := run("--runner", "claude"); err == nil || !strings.Contains(out, unknownRunnerFlag) {
 		t.Fatalf("runner override = %q, %v", out, err)
 	}
 	if answer := in.present(t, first.Socket, "newer"); !answer.Replaced {
@@ -255,195 +252,130 @@ printf 1 > "${1%/*}/$2"
 	open(next.GRPC)
 }
 
-// wailsOpened is the spec of each Wails window that this install opened.
-func (in *install) wailsOpened(t *testing.T) (opened []launch.WorkbenchSpec) {
-	t.Helper()
-	body, _ := os.ReadFile(in.wails)
-	for line := range strings.Lines(string(body)) {
-		spec, err := launch.ParseWorkbenchSpec(line)
-		if err != nil {
-			t.Fatal(err)
-		}
-		opened = append(opened, spec)
-	}
-	return opened
-}
-
 func (in *install) companion(t *testing.T, script string) string {
 	t.Helper()
-	stub := filepath.Join(in.sockets, gpuiName)
+	stub := filepath.Join(in.sockets, windowName)
 	if err := os.WriteFile(stub, []byte("#!/bin/sh\nready=${1%/*}/$2\n"+script+"\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	return stub
 }
 
-// Catches a GPUI failure that leaves an icon launch with no window, a refusal that
-// opens a second desktop on the same refusal, a second daemon or ticket, and a
-// named desktop that opens the other one.
-func TestGPUIByDefaultFallsBackToWailsOnlyWhereWailsCouldWork(t *testing.T) {
-	in := newInstall(t)
-	bin := in.gpuiLauncher(t)
-	run := func(args ...string) (string, error) {
-		out, err := exec.CommandContext(t.Context(), bin, args...).CombinedOutput()
-		return string(out), err
-	}
-	var daemon int
+// Catches a failed launch that says nothing or exits as if it had worked, leaves a
+// daemon that no window asked for, or starts a second one when it is tried again.
+func TestAFailedLaunchSaysWhyAndExitsWithAnError(t *testing.T) {
+	const cannotDraw = `printf 'cannot draw: no GPU' > "$ready"; `
 	for _, tc := range []struct {
 		name, script string
-		wails        bool
-		says         string
+		lay          func(t *testing.T, in *install, stub string)
+		says         []string
+		daemon       bool
 	}{
-		{"cannot draw", `printf 'cannot draw: no GPU' > "$ready"; exit 1`, true, "no GPU"},
-		{"cannot draw, then hangs", `echo $$ > "$0.pid"; printf 'cannot draw: no GPU' > "$ready"; exec sleep 60`, true, "no GPU"},
-		{"crash", "exit 3", true, launch.ErrWorkbenchExited.Error()},
-		{"cannot run", "", true, syscall.ENOEXEC.Error()},
-		{"untrusted", "", true, errGPUIBinary.Error()},
-		{"missing", "", true, ""},
-		{"refused by the daemon", `printf 'failed: another release' > "$ready"; exit 1`, false, "another release"},
-		{"opens", `printf 1 > "$ready"`, false, ""},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			stub := in.companion(t, tc.script)
-			switch tc.name {
-			case "cannot run":
-				// With no user manager the launcher runs the window itself, not systemd-run.
-				t.Setenv("XDG_RUNTIME_DIR", "")
-				t.Setenv("DBUS_SESSION_BUS_ADDRESS", "")
-				if err := os.WriteFile(stub, []byte("\x7fELF"), 0o700); err != nil {
-					t.Fatal(err)
-				}
-			case "untrusted":
-				if err := os.Chmod(stub, 0o777); err != nil {
-					t.Fatal(err)
-				}
-			case "missing":
-				if err := os.Remove(stub); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if err := os.RemoveAll(in.wails); err != nil {
+		{name: "missing", says: []string{errWindowMissing.Error(), "qrouton possess"}, lay: func(t *testing.T, _ *install, stub string) {
+			if err := os.Remove(stub); err != nil {
 				t.Fatal(err)
 			}
-			var args []string
-			if daemon == 0 {
-				args = []string{"--ticket=https://linear.app/acme/issue/T-1"}
+		}},
+		{name: "untrusted", says: []string{errWindowBinary.Error()}, lay: func(t *testing.T, _ *install, stub string) {
+			if err := os.Chmod(stub, 0o777); err != nil {
+				t.Fatal(err)
 			}
-			out, err := run(args...)
-			opened := in.wailsOpened(t)
-			if (err == nil) != (tc.wails || tc.name == "opens") || (len(opened) == 1) != tc.wails {
-				t.Fatalf("launch = %q, %v, and Wails got %+v", out, err, opened)
+		}},
+		{name: "no display", says: []string{errNoDisplay.Error()}, lay: func(t *testing.T, _ *install, _ string) {
+			if runtime.GOOS != "linux" {
+				t.Skip("only Linux names its display in the environment")
 			}
-			switch {
-			case !tc.wails:
-				if !strings.Contains(out, tc.says) {
-					t.Fatalf("the launch said %q", out)
-				}
-			case opened[0].Daemon || opened[0].Ticket != "" || opened[0].Socket != workbench.Discover().Socket:
-				t.Fatalf("Wails was to open %+v", opened[0])
-			case tc.says == "":
-				if len(opened[0].Notices) != 0 {
-					t.Fatalf("Wails alerts %q", opened[0].Notices)
-				}
-			default:
-				if notices := opened[0].Notices; len(notices) != 1 || !strings.Contains(notices[0], tc.says) || !strings.Contains(notices[0], "--desktop gpui") {
-					t.Fatalf("Wails says %q", notices)
-				}
+			t.Setenv("WAYLAND_DISPLAY", "")
+			t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+		}},
+		{name: "no graphics driver", script: cannotDraw + "exit 1", says: []string{launch.ErrCannotDraw.Error(), "no GPU"}, daemon: true},
+		{name: "hangs after its reason", script: `echo $$ > "$0.pid"; ` + cannotDraw + "exec sleep 60", says: []string{"no GPU"}, daemon: true},
+		{name: "crash", script: "echo boom >&2; exit 3", says: []string{launch.ErrWorkbenchExited.Error(), "exit status 3", ".window.log"}, daemon: true},
+		{name: "built for another machine", says: []string{syscall.ENOEXEC.Error()}, daemon: true, lay: func(t *testing.T, _ *install, stub string) {
+			// With no user manager the launcher runs the window itself, not systemd-run.
+			t.Setenv("XDG_RUNTIME_DIR", "")
+			t.Setenv("DBUS_SESSION_BUS_ADDRESS", "")
+			if err := os.WriteFile(stub, []byte("\x7fELF"), 0o700); err != nil {
+				t.Fatal(err)
 			}
-			if daemon == 0 {
-				daemon = in.pid(t)
-				offer, err := v1.NewAssemblyServiceClient(in.window(t, workbench.Discover().Socket)).Pending(t.Context(), &v1.AssemblyServicePendingRequest{})
-				if err != nil || offer.GetTicket() == "" {
-					t.Fatalf("offered %v, %v", offer, err)
-				}
+		}},
+		{name: "daemon cannot start", says: []string{"config.json", "unexpected end of JSON input"}, lay: func(t *testing.T, _ *install, _ string) {
+			if err := os.WriteFile(config.Path(), []byte("{"), 0o600); err != nil {
+				t.Fatal(err)
 			}
-			if out, err = run("--desktop", "gpui"); (err == nil) != (tc.name == "opens") || !strings.Contains(out, tc.says) || len(in.wailsOpened(t)) != len(opened) {
-				t.Fatalf("--desktop gpui = %q, %v", out, err)
+		}},
+		{name: "daemon too old", says: []string{errWorkbenchRunning.Error()}, lay: func(t *testing.T, _ *install, _ string) {
+			socket, err := workbench.NewSocketPath()
+			if err != nil {
+				t.Fatal(err)
+			}
+			old, err := net.Listen("unix", socket)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { old.Close() })
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := newInstall(t)
+			bin := in.gpuiLauncher(t)
+			stub := in.companion(t, tc.script)
+			if tc.lay != nil {
+				tc.lay(t, in, stub)
+			}
+			var first int
+			for range 2 {
+				out, err := exec.CommandContext(t.Context(), bin).CombinedOutput()
+				var exit *exec.ExitError
+				if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+					t.Fatalf("launch = %q, %v, want exit code 1", out, err)
+				}
+				for _, want := range tc.says {
+					if !strings.Contains(string(out), want) {
+						t.Fatalf("the launch said %q, want %q", out, want)
+					}
+				}
+				if _, up := daemonSocket(); up != tc.daemon {
+					t.Fatalf("a daemon was left running: %v", up)
+				}
+				if !tc.daemon {
+					continue
+				}
+				if pid := in.pid(t); first == 0 {
+					first = pid
+				} else if pid != first {
+					t.Fatal("a second daemon started")
+				}
 			}
 			if body, err := os.ReadFile(stub + ".pid"); err == nil {
 				pid, _ := strconv.Atoi(strings.TrimSpace(string(body)))
 				eventually(t, "the hung window to end", func() bool { return gone(pid) })
 			}
-			if in.pid(t) != daemon {
-				t.Fatal("another daemon started")
-			}
 		})
 	}
 }
 
-// Catches Wails opening with no daemon to join, no fallback from a window that never
-// answers, and a reason lost when Wails fails too.
-func TestGPUIFallbackKeepsEachReason(t *testing.T) {
+// Catches a window from an older release that asks for another one and hears
+// nothing, or is given one that it cannot run.
+func TestAnOldWindowIsToldToCloseAndRunQroutonAgain(t *testing.T) {
 	in := newInstall(t)
-	spec := launch.WorkbenchSpec{Socket: in.start(t)}
-	slow := fmt.Errorf("%w: see the log", launch.ErrWorkbenchNotReady)
-	if err := fallBack(in.ports.bin, spec, os.Environ(), errGPUIAbsent); !errors.Is(err, errGPUIAbsent) || len(in.wailsOpened(t)) != 0 {
-		t.Fatalf("with no published daemon = %v", err)
-	}
-	if err := fallBack(in.ports.bin, spec, os.Environ(), slow); err != nil {
+	spec := launch.WorkbenchSpec{Host: "forge", Ready: "window-1", Socket: filepath.Join(in.sockets, "ab.sock")}
+	answer := filepath.Join(in.sockets, spec.Ready)
+	if err := os.WriteFile(answer, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if opened := in.wailsOpened(t); len(opened) != 1 || len(opened[0].Notices) != 1 || !strings.Contains(opened[0].Notices[0], slow.Error()) {
-		t.Fatalf("after a window that never answered, Wails got %+v", opened)
+	out, err := exec.CommandContext(t.Context(), in.ports.bin, "--"+workbenchSpecFlag, spec.Marshal()).CombinedOutput()
+	if err == nil || !strings.Contains(string(out), errOldWindow.Error()) {
+		t.Fatalf("an old window's request = %q, %v", out, err)
 	}
-	if err := os.WriteFile(in.wails+".dies", nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := fallBack(in.ports.bin, spec, os.Environ(), slow); !errors.Is(err, launch.ErrWorkbenchNotReady) || !errors.Is(err, launch.ErrWorkbenchExited) {
-		t.Fatalf("with both desktops failing = %v", err)
-	}
-}
-
-// Catches a terminal launch whose reason nobody sees, or that the window repeats.
-func TestGPUIFallbackTellsATerminalAndNotTheWindow(t *testing.T) {
-	in := newInstall(t)
-	bin := in.gpuiLauncher(t)
-	stub := in.companion(t, `printf 'cannot draw: no GPU' > "$ready"; exit 1`)
-	says := func(want string) {
-		t.Helper()
-		user := startTyping(t, exec.CommandContext(t.Context(), bin))
-		user.sees(t, want)
-		<-user.ended
-	}
-	says("no GPU")
-	if err := os.Remove(stub); err != nil {
-		t.Fatal(err)
-	}
-	says(gpuiMissingNotice)
-	if opened := in.wailsOpened(t); len(opened) != 2 || slices.ContainsFunc(opened, func(s launch.WorkbenchSpec) bool { return len(s.Notices) != 0 }) {
-		t.Fatalf("Wails got %+v", opened)
-	}
-}
-
-// Catches a launch that names no desktop opening Wails where GPUI works, and
-// --desktop wails opening GPUI.
-func TestGPUIOpensUnlessWailsIsNamed(t *testing.T) {
-	in := newInstall(t)
-	bin := in.gpuiLauncher(t)
-	stub := in.companion(t, `echo >> "$0.ran"; printf 1 > "$ready"`)
-	for i, tc := range []struct {
-		args        []string
-		gpui, wails int
-	}{
-		{nil, 1, 0},
-		{[]string{"--ticket=https://linear.app/acme/issue/T-1"}, 2, 0},
-		{[]string{"--linear-issue=T-1"}, 3, 0},
-		{[]string{"--desktop", "wails"}, 3, 1},
-	} {
-		out, err := exec.CommandContext(t.Context(), bin, tc.args...).CombinedOutput()
-		ran, _ := os.ReadFile(stub + ".ran")
-		if err != nil || len(ran) != tc.gpui || len(in.wailsOpened(t)) != tc.wails {
-			t.Fatalf("launch %d, %q = %q, %v, after %d GPUI and %d Wails windows", i, tc.args, out, err, len(ran), len(in.wailsOpened(t)))
-		}
-	}
-	if help := helpFor(t); !strings.Contains(help, `(default: "gpui")`) {
-		t.Fatalf("help names no default:\n%s", help)
+	if said, err := os.ReadFile(answer); err != nil || string(said) != "failed: "+errOldWindow.Error() {
+		t.Fatalf("the old window was told %q, %v", said, err)
 	}
 }
 
 // Catches a picker that offers a forgotten host again, or a list that differs from
-// the one Wails reads.
-func TestInternalHostsListsAndForgetsWhatWailsReads(t *testing.T) {
+// the one that is saved.
+func TestInternalHostsListsAndForgetsWhatIsSaved(t *testing.T) {
 	in := newInstall(t)
 	hosts := func(args ...string) (listed []string) {
 		t.Helper()
@@ -466,7 +398,7 @@ func TestInternalHostsListsAndForgetsWhatWailsReads(t *testing.T) {
 	}
 	want := []string{"studio"}
 	if got := hosts("--forget=forge"); !slices.Equal(got, want) || !slices.Equal(hosts(), want) || !slices.Equal(config.RecentHosts(), want) {
-		t.Fatalf("after forgetting forge: %q, then %q, and Wails reads %q", got, hosts(), config.RecentHosts())
+		t.Fatalf("after forgetting forge: %q, then %q, and saved %q", got, hosts(), config.RecentHosts())
 	}
 }
 
@@ -478,7 +410,7 @@ func remoteLauncher(t *testing.T, script string) (connector, string) {
 	f := newConnector(t)
 	f.start(t)
 	bin := f.gpuiLauncher(t)
-	if err := os.WriteFile(filepath.Join(f.sockets, gpuiName), []byte("#!/bin/sh\n"+script+"\n"), 0o700); err != nil {
+	if err := os.WriteFile(filepath.Join(f.sockets, windowName), []byte("#!/bin/sh\n"+script+"\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	return f, bin
@@ -489,7 +421,7 @@ func remoteLauncher(t *testing.T, script string) (connector, string) {
 func TestGPUIHostIsRefusedRatherThanIgnored(t *testing.T) {
 	in := newInstall(t)
 	bin := in.gpuiLauncher(t)
-	stub := filepath.Join(in.sockets, gpuiName)
+	stub := filepath.Join(in.sockets, windowName)
 	if err := os.WriteFile(stub, []byte("#!/bin/sh\necho opened > \"$0.opened\"\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -498,13 +430,11 @@ func TestGPUIHostIsRefusedRatherThanIgnored(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"--host", "forge"}, errGPUIHost.Error()},
-		{[]string{"--desktop", "wails", "--host", "forge"}, errGPUIHost.Error()},
-		{[]string{"--desktop", "gpui", "--host", "forge", "octopus"}, errGPUIHost.Error()},
-		{[]string{"--desktop", "gpui", "--host", "forge", "--ticket", "https://linear.app/acme/issue/T-1"}, errGPUIHost.Error()},
-		{[]string{"--desktop", "gpui", "--host", ""}, remote.ErrNoHost.Error()},
-		{[]string{"--desktop", "gpui", "--host=-oProxyCommand=true"}, remote.ErrNoHost.Error()},
-		{[]string{"--desktop", "gpui", "--host", "forge"}, "qrouton connect forge"},
+		{[]string{"--host", "forge", "octopus"}, errWindowHost.Error()},
+		{[]string{"--host", "forge", "--ticket", "https://linear.app/acme/issue/T-1"}, errWindowHost.Error()},
+		{[]string{"--host", ""}, remote.ErrNoHost.Error()},
+		{[]string{"--host=-oProxyCommand=true"}, remote.ErrNoHost.Error()},
+		{[]string{"--host", "forge"}, "qrouton connect forge"},
 	} {
 		if out, err := exec.CommandContext(t.Context(), bin, tc.args...).CombinedOutput(); err == nil || !strings.Contains(string(out), tc.want) {
 			t.Errorf("%v = %q, %v, want %q", tc.args, out, err, tc.want)
@@ -521,15 +451,15 @@ func TestGPUIHostIsRefusedRatherThanIgnored(t *testing.T) {
 // Catches a window sent to a daemon other than the host's, a failure whose reason
 // is lost, and a host remembered although no window opened.
 func TestGPUIHostOpensOnTheLinkAndRemembersOnlyAWindowThatOpened(t *testing.T) {
-	f, bin := remoteLauncher(t, `[ "$#" = 6 ] && [ "$3 $5 $6" = "--start --host forge" ] || exit 4
+	f, bin := remoteLauncher(t, `[ "$#" = 8 ] && [ "$3 $5 $7 $8" = "--start --launcher --host forge" ] || exit 4
 printf '%s' "$1" > "$0.endpoint"
 if [ -f "$0.refuse" ]; then printf 'failed: forge said no' > "${1%/*}/$2"; exit 1; fi
 printf 1 > "${1%/*}/$2"`)
-	stub := filepath.Join(f.sockets, gpuiName)
+	stub := filepath.Join(f.sockets, windowName)
 	socket := f.connect(t, farHost).socket(t)
 	signedIn := len(f.pids("sshs"))
 	open := func() (string, error) {
-		out, err := exec.CommandContext(t.Context(), bin, "--desktop", "gpui", "--host", farHost).CombinedOutput()
+		out, err := exec.CommandContext(t.Context(), bin, "--host", farHost).CombinedOutput()
 		return string(out), err
 	}
 	if err := os.WriteFile(stub+".refuse", nil, 0o600); err != nil {
@@ -563,8 +493,8 @@ printf 1 > "${1%/*}/$2"`)
 // interrupts ends a launch whose companion sleeps, and expects its window to go too.
 func (in *install) interrupts(t *testing.T, bin string, sig syscall.Signal, args ...string) {
 	t.Helper()
-	pidFile := filepath.Join(in.sockets, gpuiName+".pid")
-	opening := run(t, exec.Command(bin, append([]string{"--desktop", "gpui"}, args...)...))
+	pidFile := filepath.Join(in.sockets, windowName+".pid")
+	opening := run(t, exec.Command(bin, args...))
 	var pid int
 	eventually(t, "the window to start", func() bool {
 		body, _ := os.ReadFile(pidFile)
@@ -600,7 +530,7 @@ func TestInterruptingAGPUIHostLaunchEndsItsWindow(t *testing.T) {
 func TestInterruptingALocalGPUILaunchEndsItsWindow(t *testing.T) {
 	in := newInstall(t)
 	bin := in.gpuiLauncher(t)
-	if err := os.WriteFile(filepath.Join(in.sockets, gpuiName), []byte("#!/bin/sh\n"+sleepingWindow+"\n"), 0o700); err != nil {
+	if err := os.WriteFile(filepath.Join(in.sockets, windowName), []byte("#!/bin/sh\n"+sleepingWindow+"\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	in.interrupts(t, bin, syscall.SIGTERM)
@@ -609,30 +539,61 @@ func TestInterruptingALocalGPUILaunchEndsItsWindow(t *testing.T) {
 	}
 }
 
-// Catches a restart whose new window opens elsewhere or without its notice, and a
-// flag that is quietly ignored.
+// Catches a restart whose new window opens elsewhere or without its notice.
 func TestGPUIOpensOnTheSessionAndNoticeItIsGiven(t *testing.T) {
 	in := newInstall(t)
 	bin := in.gpuiLauncher(t)
 	stub := in.companion(t, `printf '%s\n' "$@" > "$0.args"; printf 1 > "$ready"`)
-	for _, args := range [][]string{{"--session", "octopus"}, {"--notice", "late"}, {"--desktop", "wails", "--session", "octopus"}} {
-		if out, err := exec.CommandContext(t.Context(), bin, args...).CombinedOutput(); err == nil || !strings.Contains(string(out), errGPUISession.Error()) {
-			t.Fatalf("%v = %q, %v", args, out, err)
-		}
-	}
-	if d := workbench.Discover(); d.Socket != "" {
-		t.Fatal("a daemon started here")
+	launcher, err := filepath.EvalSymlinks(bin)
+	if err != nil {
+		t.Fatal(err)
 	}
 	for _, tc := range []struct{ args, want []string }{
-		{[]string{"--session=octopus", "--notice=Couldn’t reopen squid."}, []string{"--start", "Couldn’t reopen squid.", "--session", "octopus"}},
-		{nil, []string{"--start", ""}},
+		{[]string{"--session=octopus", "--notice=Couldn’t reopen squid."}, []string{"--start", "Couldn’t reopen squid.", "--launcher", launcher, "--session", "octopus"}},
+		{nil, []string{"--start", "", "--launcher", launcher}},
 	} {
-		if out, err := exec.CommandContext(t.Context(), bin, append([]string{"--desktop", "gpui"}, tc.args...)...).CombinedOutput(); err != nil {
+		if out, err := exec.CommandContext(t.Context(), bin, tc.args...).CombinedOutput(); err != nil {
 			t.Fatalf("%v: %s (%v)", tc.args, out, err)
 		}
 		said, err := os.ReadFile(stub + ".args")
 		if got := strings.Split(strings.TrimSuffix(string(said), "\n"), "\n"); err != nil || len(got) < 2 || !slices.Equal(got[2:], tc.want) {
 			t.Fatalf("%v gave the window %q, %v", tc.args, got, err)
 		}
+	}
+}
+
+// Catches a window that is not found off PATH, one that anybody could have replaced,
+// and one told to run a launcher that is not where it was installed.
+func TestTheWindowIsFoundBesideQroutonOrInLib(t *testing.T) {
+	for _, place := range []string{"tools", filepath.Join("lib", appName)} {
+		t.Run(place, func(t *testing.T) {
+			in := newInstall(t)
+			// The folder is not called bin, as a custom BINDIR need not be.
+			dir, home := filepath.Join(in.sockets, "tools"), filepath.Join(in.sockets, place)
+			if err := errors.Join(os.MkdirAll(dir, 0o755), os.MkdirAll(home, 0o755)); err != nil {
+				t.Fatal(err)
+			}
+			bin, window := in.launcherIn(t, dir), filepath.Join(home, windowName)
+			if err := os.WriteFile(window, []byte("#!/bin/sh\nprintf %s \"$6\" > \"$0.launcher\"; printf 1 > \"${1%/*}/$2\"\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			link := filepath.Join(in.sockets, "qr")
+			if err := os.Symlink(bin, link); err != nil {
+				t.Fatal(err)
+			}
+			if out, err := exec.CommandContext(t.Context(), link).CombinedOutput(); err != nil {
+				t.Fatalf("launch = %q, %v", out, err)
+			}
+			told, _ := os.ReadFile(window + ".launcher")
+			if want, err := filepath.EvalSymlinks(bin); err != nil || string(told) != want {
+				t.Fatalf("the window was told to run %q, want %q (%v)", told, want, err)
+			}
+			if err := os.Chmod(window, 0o777); err != nil {
+				t.Fatal(err)
+			}
+			if out, err := exec.CommandContext(t.Context(), link).CombinedOutput(); err == nil || !strings.Contains(string(out), errWindowBinary.Error()) {
+				t.Fatalf("a window anybody can change = %q, %v", out, err)
+			}
+		})
 	}
 }

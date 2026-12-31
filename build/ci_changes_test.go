@@ -36,9 +36,8 @@ func classifyPaths(t *testing.T, paths ...string) map[string]string {
 
 func wantJobs(enabled ...string) map[string]string {
 	all := map[string]string{
-		"browser":  "false",
 		"go":       "false",
-		"gpui":     "false",
+		"window":   "false",
 		"headless": "false",
 		"service":  "false",
 		"deb":      "false",
@@ -52,8 +51,8 @@ func wantJobs(enabled ...string) map[string]string {
 
 // Catches misrouted PR path filters that skip affected CI jobs or fail closed on unknown paths.
 func TestCIChangesClassifier(t *testing.T) {
-	all7 := []string{"browser", "go", "gpui", "headless", "service", "deb", "macos"}
-	goFam := []string{"go", "gpui", "headless", "service", "deb", "macos"}
+	all := []string{"go", "window", "headless", "service", "deb", "macos"}
+	goFam := []string{"go", "window", "headless", "service", "macos"}
 
 	cases := []struct {
 		name  string
@@ -65,43 +64,34 @@ func TestCIChangesClassifier(t *testing.T) {
 		{"comment policy", []string{"comment-discipline.json"}, wantJobs()},
 		{"release workflow", []string{".github/workflows/release.yml"}, wantJobs()},
 		{"logo mark", []string{"docs/brand/logo-mark.svg"}, wantJobs("go", "deb", "macos")},
-		{"gpui only", []string{"desktop/src/main.rs"}, wantJobs("gpui", "deb")},
-		{"probe only", []string{"probe/src/lib.rs"}, wantJobs("go")},
-		{"rpc-rs", []string{"rpc-rs/src/lib.rs"}, wantJobs("go", "gpui", "deb")},
+		{"window only", []string{"desktop/src/main.rs"}, wantJobs("window", "deb")},
+		{"rpc-rs", []string{"rpc-rs/src/lib.rs"}, wantJobs("go", "window", "deb")},
 		{"vault markdown fixture", []string{"internal/vault/testdata/corpus/note.md"}, wantJobs(goFam...)},
 		{"markdown review fixture", []string{"internal/markdown/testdata/review-spec.md"}, wantJobs(goFam...)},
-		{"proto schema", []string{"proto/qrouton/v1/workbench.proto"}, wantJobs(goFam...)},
-		{"buf yaml", []string{"buf.yaml"}, wantJobs(goFam...)},
-		{"playwright tests", []string{"internal/desktop/frontend/tests/app.spec.js"}, wantJobs("browser")},
-		{"nerd font", []string{"internal/desktop/frontend/src/tokens/nerd-font/font.woff2"}, wantJobs("browser", "go", "headless", "deb", "macos")},
-		{"share page", []string{"internal/desktop/frontend/src/share/main.js"}, wantJobs(all7...)},
-		{"vite share config", []string{"internal/desktop/frontend/vite.share.config.js"}, wantJobs(all7...)},
-		{"frontend ui", []string{"internal/desktop/frontend/src/App.svelte"}, wantJobs("browser", "go")},
-		{"test-race script", []string{"build/test-race.sh"}, wantJobs("go")},
-		{"headless script", []string{"build/linux/verify-headless.sh"}, wantJobs("headless")},
-		{"verify-service script", []string{"build/linux/verify-service.sh"}, wantJobs("service", "go")},
+		{"proto schema", []string{"proto/qrouton/v1/workbench.proto"}, wantJobs(all...)},
+		{"buf yaml", []string{"buf.yaml"}, wantJobs(all...)},
+		{"test-race script", []string{"build/test-race.sh"}, wantJobs("go", "deb")},
+		{"headless script", []string{"build/linux/verify-headless.sh"}, wantJobs("headless", "deb")},
+		{"verify-service script", []string{"build/linux/verify-service.sh"}, wantJobs("service", "go", "deb")},
 		{"startagent", []string{"build/linux/startagent/main.go"}, wantJobs("service", "go", "deb")},
 		{"deb package", []string{"build/linux/package.sh"}, wantJobs("deb")},
 		{"deb verify", []string{"build/linux/verify.sh"}, wantJobs("deb")},
 		{"desktop entry", []string{"build/linux/qrouton.desktop"}, wantJobs("deb")},
-		{"upgrade sandbox", []string{"build/linux/upgrade-sandbox.sh"}, wantJobs("go", "gpui")},
-		{"gpui boundary", []string{"build/gpui-boundary.sh"}, wantJobs("go", "gpui")},
-		{"macos script", []string{"build/macos/package.sh"}, wantJobs("macos", "go")},
+		{"upgrade sandbox", []string{"build/linux/upgrade-sandbox.sh"}, wantJobs("go", "window", "deb")},
+		{"macos script", []string{"build/macos/package.sh"}, wantJobs("macos", "go", "deb")},
 		{"cask", []string{"Casks/qrouton.rb"}, wantJobs("macos")},
 		{"eval", []string{"eval/scenarios/basic.yaml"}, wantJobs("go", "macos")},
-		{"prompts go", []string{"prompts/stamp.go"}, wantJobs(all7...)},
+		{"prompts go", []string{"prompts/stamp.go"}, wantJobs(goFam...)},
 		{"prompts text", []string{"prompts/system.md"}, wantJobs(goFam...)},
-		{"bound go package", []string{"internal/core/core.go"}, wantJobs(all7...)},
-		{"bound bridge", []string{"internal/desktop/bridge/gen.go"}, wantJobs(all7...)},
-		{"non-bound go package", []string{"internal/link/link.go"}, wantJobs(goFam...)},
-		{"root go file", []string{"main.go"}, wantJobs(goFam...)},
+		{"go package", []string{"internal/core/core.go"}, wantJobs(goFam...)},
+		{"root go file", []string{"main.go"}, wantJobs(all...)},
 		{"cmd go file", []string{"cmd/agent/main.go"}, wantJobs(goFam...)},
-		{"makefile infra", []string{"Makefile"}, wantJobs(all7...)},
-		{"ci workflow infra", []string{".github/workflows/ci.yml"}, wantJobs(all7...)},
-		{"action infra", []string{".github/actions/setup-linux/action.yml"}, wantJobs(all7...)},
-		{"unknown top-level fail-open", []string{"newdir/file.txt"}, wantJobs(all7...)},
-		{"empty input fail-open", nil, wantJobs(all7...)},
-		{"multi-path union", []string{"desktop/src/main.rs", "build/linux/package.sh"}, wantJobs("gpui", "deb")},
+		{"makefile infra", []string{"Makefile"}, wantJobs(all...)},
+		{"ci workflow infra", []string{".github/workflows/ci.yml"}, wantJobs(all...)},
+		{"action infra", []string{".github/actions/setup-linux/action.yml"}, wantJobs(all...)},
+		{"unknown top-level fail-open", []string{"newdir/file.txt"}, wantJobs(all...)},
+		{"empty input fail-open", nil, wantJobs(all...)},
+		{"multi-path union", []string{"desktop/src/main.rs", "build/linux/package.sh"}, wantJobs("window", "deb")},
 	}
 
 	for _, tc := range cases {
@@ -116,40 +106,6 @@ func TestCIChangesClassifier(t *testing.T) {
 				t.Errorf("paths=%v: got %d keys (%v), want %d", tc.paths, len(got), got, len(tc.want))
 			}
 		})
-	}
-}
-
-// Pins build/ci-changes.sh to Makefile BOUND so a new bound package cannot silently skip browser tests.
-func TestCIChangesMatchesMakefileBound(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("..", "Makefile"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var boundLine string
-	for _, line := range strings.Split(string(data), "\n") {
-		if strings.HasPrefix(line, "BOUND") && strings.Contains(line, ":=") {
-			boundLine = line
-			break
-		}
-	}
-	if boundLine == "" {
-		t.Fatal("Makefile BOUND line not found")
-	}
-	start := strings.Index(boundLine, "$(wildcard ")
-	end := strings.LastIndex(boundLine, ")")
-	if start == -1 || end <= start {
-		t.Fatalf("unexpected BOUND format: %s", boundLine)
-	}
-	patterns := strings.Fields(boundLine[start+len("$(wildcard ") : end])
-	if len(patterns) == 0 {
-		t.Fatal("no BOUND patterns parsed")
-	}
-	for _, pat := range patterns {
-		sample := strings.ReplaceAll(pat, "*.go", "probe.go")
-		got := classifyPaths(t, sample)
-		if got["browser"] != "true" {
-			t.Errorf("BOUND pattern %q (sample %q) did not trigger browser=true: %v", pat, sample, got)
-		}
 	}
 }
 
@@ -237,7 +193,7 @@ func TestCIChangesIncludesDeletedRenameSource(t *testing.T) {
 	runGitNoSign(t, repo, "commit", "-m", "move desktop entrypoint to docs")
 
 	got := runClassifierWithDevNull(t, repo)
-	want := wantJobs("gpui", "deb")
+	want := wantJobs("window", "deb")
 	for job, w := range want {
 		if got[job] != w {
 			t.Errorf("rename desktop/src/main.rs -> docs/main.rs job=%s: got %s, want %s", job, got[job], w)

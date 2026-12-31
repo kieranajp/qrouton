@@ -85,19 +85,6 @@ const (
 	treeDepth      = "2"
 	treeColourFlag = "-C"
 
-	openCommand    = "open"
-	openRevealFlag = "-R"
-	openTextFlag   = "-t"
-	xdgOpenCommand = "xdg-open"
-	darwinOS       = "darwin"
-
-	shellCommandFlag = "-c"
-	// sh -c takes the script's own name before its arguments; $1 is the path.
-	shellArgv0 = "sh"
-
-	osascriptCommand = "osascript"
-	osascriptExecute = "-e"
-
 	findCommand   = "find"
 	findRoot      = "."
 	findDepthFlag = "-maxdepth"

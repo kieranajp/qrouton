@@ -25,7 +25,7 @@ Body copy.
 ```
 
 `marp: true` is the whole of the frontmatter a deck needs. Leave out `theme:`, `size:` and `paginate:`.
-Wails obeys them, and the GPUI desktop ignores them.
+qrouton ignores them.
 
 Put the title first. The Documents list names the deck after it, and calls the deck Untitled if a comment
 comes before it.
@@ -131,7 +131,7 @@ Video is the same shape:
 </figure>
 ```
 
-Video plays in Wails only. The GPUI desktop opens it in the reader's own player.
+Video does not play on the slide. qrouton opens it in the reader's own player.
 
 The path is relative to the deck. The caption is optional and quiet. A chart is the same shape, from a PNG
 or SVG file.
@@ -206,7 +206,7 @@ images and scripts are stripped.
 | --- | --- |
 | `<div class="ledger">` | Its contents as plain text, one under the other |
 | `style="flex: 1.9"` | Ignored; use `cols wide-left` |
-| `<style>` in the deck | Changes Wails and nothing in the GPUI desktop |
+| `<style>` in the deck | Nothing |
 | `theme: something` | The same |
 | `<svg>` in the deck | A box that says it can't be shown |
 | `<img src="https://…">` | A box with the reason; keep media beside the deck |

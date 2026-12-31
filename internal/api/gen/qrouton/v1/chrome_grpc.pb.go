@@ -19,17 +19,15 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	ChromeService_AgentTree_FullMethodName = "/qrouton.v1.ChromeService/AgentTree"
-	ChromeService_Snapshot_FullMethodName  = "/qrouton.v1.ChromeService/Snapshot"
+	ChromeService_Snapshot_FullMethodName = "/qrouton.v1.ChromeService/Snapshot"
 )
 
 // ChromeServiceClient is the client API for ChromeService service.
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 //
-// ChromeService answers what the chrome and agent tree events carry, for a page that mounts after them.
+// ChromeService answers what the chrome event carries, for a page that mounts after it.
 type ChromeServiceClient interface {
-	AgentTree(ctx context.Context, in *ChromeServiceAgentTreeRequest, opts ...grpc.CallOption) (*ChromeServiceAgentTreeResponse, error)
 	Snapshot(ctx context.Context, in *ChromeServiceSnapshotRequest, opts ...grpc.CallOption) (*ChromeServiceSnapshotResponse, error)
 }
 
@@ -39,16 +37,6 @@ type chromeServiceClient struct {
 
 func NewChromeServiceClient(cc grpc.ClientConnInterface) ChromeServiceClient {
 	return &chromeServiceClient{cc}
-}
-
-func (c *chromeServiceClient) AgentTree(ctx context.Context, in *ChromeServiceAgentTreeRequest, opts ...grpc.CallOption) (*ChromeServiceAgentTreeResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(ChromeServiceAgentTreeResponse)
-	err := c.cc.Invoke(ctx, ChromeService_AgentTree_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
 }
 
 func (c *chromeServiceClient) Snapshot(ctx context.Context, in *ChromeServiceSnapshotRequest, opts ...grpc.CallOption) (*ChromeServiceSnapshotResponse, error) {
@@ -65,9 +53,8 @@ func (c *chromeServiceClient) Snapshot(ctx context.Context, in *ChromeServiceSna
 // All implementations must embed UnimplementedChromeServiceServer
 // for forward compatibility.
 //
-// ChromeService answers what the chrome and agent tree events carry, for a page that mounts after them.
+// ChromeService answers what the chrome event carries, for a page that mounts after it.
 type ChromeServiceServer interface {
-	AgentTree(context.Context, *ChromeServiceAgentTreeRequest) (*ChromeServiceAgentTreeResponse, error)
 	Snapshot(context.Context, *ChromeServiceSnapshotRequest) (*ChromeServiceSnapshotResponse, error)
 	mustEmbedUnimplementedChromeServiceServer()
 }
@@ -79,9 +66,6 @@ type ChromeServiceServer interface {
 // pointer dereference when methods are called.
 type UnimplementedChromeServiceServer struct{}
 
-func (UnimplementedChromeServiceServer) AgentTree(context.Context, *ChromeServiceAgentTreeRequest) (*ChromeServiceAgentTreeResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "method AgentTree not implemented")
-}
 func (UnimplementedChromeServiceServer) Snapshot(context.Context, *ChromeServiceSnapshotRequest) (*ChromeServiceSnapshotResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Snapshot not implemented")
 }
@@ -104,24 +88,6 @@ func RegisterChromeServiceServer(s grpc.ServiceRegistrar, srv ChromeServiceServe
 		t.testEmbeddedByValue()
 	}
 	s.RegisterService(&ChromeService_ServiceDesc, srv)
-}
-
-func _ChromeService_AgentTree_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(ChromeServiceAgentTreeRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(ChromeServiceServer).AgentTree(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: ChromeService_AgentTree_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(ChromeServiceServer).AgentTree(ctx, req.(*ChromeServiceAgentTreeRequest))
-	}
-	return interceptor(ctx, in, info, handler)
 }
 
 func _ChromeService_Snapshot_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
@@ -149,10 +115,6 @@ var ChromeService_ServiceDesc = grpc.ServiceDesc{
 	ServiceName: "qrouton.v1.ChromeService",
 	HandlerType: (*ChromeServiceServer)(nil),
 	Methods: []grpc.MethodDesc{
-		{
-			MethodName: "AgentTree",
-			Handler:    _ChromeService_AgentTree_Handler,
-		},
 		{
 			MethodName: "Snapshot",
 			Handler:    _ChromeService_Snapshot_Handler,

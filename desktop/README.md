@@ -5,7 +5,7 @@
 Build and open the desktop from the repository root.
 
 ```sh
-make build gpui-build
+make build window-build
 ./qrouton
 ```
 
@@ -375,7 +375,7 @@ In a tile the compositor owns the frame and resize edges.
 
 ## Try a disposable workbench
 
-Run `make gpui-run` from the repository root. GPUI opens a dashboard on a
+Run `make window-run` from the repository root. GPUI opens a dashboard on a
 private Go daemon. Choose **Prevent duplicate refunds in Harbour**
 to see a plan, research, a patch and a failing command. Close the
 window or use **Quit** to stop the fixture and remove its temporary directories.
@@ -389,7 +389,7 @@ Choose **+ Shell** to start a real interactive shell in the temporary
 session. The fixture uses the same keyboard and click controls as a saved session. The ×
 beside a shell closes just that tab and can stop its process.
 
-Use `make gpui-run REPEAT=1` to open three windows in succession on the same
+Use `make window-run REPEAT=1` to open three windows in succession on the same
 daemon. Run `echo $$` in a shell, close the window and select the same session
 and tab. Repeat with **Quit**. The PID should stay the same. In a separate shell,
 `exec sh ./burst.sh` exercises scrollback and leaves a final line with exit code 7.
@@ -399,7 +399,7 @@ To try the connection error and Retry, run the built client with an unused
 socket path.
 
 ```sh
-desktop/target/debug/qrouton-gpui --fixture "$PWD/desktop/target/missing.grpc"
+desktop/target/debug/qrouton-window --fixture "$PWD/desktop/target/missing.grpc"
 ```
 
 Use `--fixture` only with a disposable daemon. It requires an absolute
@@ -407,20 +407,13 @@ Use `--fixture` only with a disposable daemon. It requires an absolute
 
 ## Build and test
 
-The GPUI client lives in `desktop/`. Wails lives in `internal/desktop/`.
-The Rust client builds from `desktop/`, `rpc-rs/` and `proto/` with rustup,
+The window builds from `desktop/`, `rpc-rs/` and `proto/` with rustup,
 protoc and native dependencies. For the launcher and tests, also install
-Go 1.27, Node.js with npm and Make. `make server-build` builds the headless
-`qrouton-server` with standalone share assets. `make gpui-boundary-check`
-tests both builds with separate source trees and tool paths. `make gpui-check`
-runs the private daemon with the headless Go build and shared assets.
-`make gpui-run` also builds the Wails frontend and links the desktop.
+Go 1.27 and Make. `make window-check` runs the tests against a private daemon.
 The client has its own Rust 1.100.1 toolchain
-and lockfile. Run its Cargo commands from this directory. The probe still builds
-on Rust 1.85.
+and lockfile. Run its Cargo commands from this directory.
 
-- On Arch Linux the build used `protobuf` 37.1, `gtk3`, `webkit2gtk-4.1`,
-  `libxcb`, `libxkbcommon`, `libxkbcommon-x11`, `wayland` and
+- On Arch Linux the build used `protobuf` 37.1, `libxcb`, `libxkbcommon`, `libxkbcommon-x11`, `wayland` and
   `vulkan-icd-loader`. Install a Vulkan driver and a system font. The build
   enables Wayland and X11. Isolated Sway and Xvfb with Openbox ran with
   Mesa llvmpipe from `vulkan-swrast`. These checks cover virtual displays.
@@ -437,23 +430,22 @@ From the repository root on either system, run
 
 ```sh
 (cd desktop && cargo fmt --check && cargo build --locked)
-make gpui-check
-make probe-check
-make gpui-run
+make window-check
+make window-run
 ```
 
-`gpui-check` runs without a display and supplies the private sockets required
+`window-check` runs without a display and supplies the private sockets required
 by the Rust integration tests. One test waits for the daemon’s 30-second
 client identity grace period to expire. Use `cd desktop && cargo test --locked --lib`
 for a quick check while editing the view.
 
-`make gpui-crash-check` kills a private daemon under a window that has no
-display, and checks that it comes back. It also builds the Wails desktop.
+`make window-crash-check` kills a private daemon under a window that has no
+display, and checks that it comes back.
 
-`qrouton-gpui --build` prints its build label and protocol as JSON and opens
+`qrouton-window --build` prints its build label and protocol as JSON and opens
 nothing. A plain `cargo build` can print an older commit, because the label is
-set when the client is compiled. `make deb WITH_GPUI=1` and
-`make app WITH_GPUI=1` put it in a package.
+set when the client is compiled. `make deb` and `make app` put it
+in a package.
 [Check packaging](../docs/development.md#check-packaging) lists what each needs.
 
 ## Preview shared controls offline
@@ -464,14 +456,14 @@ process. Resize to a narrow tile, hover and hold a button, or press Tab,
 Shift+Tab and Enter or Space. The counter reports activations. Try the
 disabled Paste, switch tabs, expand Brief and use the arrow keys to select a
 session. The search frame shows sample content. Try the real editors in
-Find and the switcher with `make gpui-run` from the repository root.
+Find and the switcher with `make window-run` from the repository root.
 
 To compare whole screens before and after a change, run this from the
 repository root. It draws them offscreen with sample data, opens no window
 and starts no daemon. It needs a Vulkan driver.
 
 ```sh
-make gpui-captures CAPTURES="$PWD/desktop/target/captures/before"
+make window-captures CAPTURES="$PWD/desktop/target/captures/before"
 ```
 
 Each picture’s name gives the screen, the window width and the interface

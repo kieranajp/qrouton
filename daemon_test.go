@@ -120,10 +120,10 @@ func TestLauncherReusesDaemonAndOpensAWindowForAnUnattendedTicket(t *testing.T) 
 		windows++
 		return nil
 	}
-	if err := open(rootContext(t)); err != nil {
+	if err := launchHere(t); err != nil {
 		t.Fatal(err)
 	}
-	if err := open(rootContext(t, "--linear-issue", "LIF-2841")); err != nil {
+	if err := launchHere(t, "--linear-issue", "LIF-2841"); err != nil {
 		t.Fatal(err)
 	}
 	if windows != 2 {
@@ -141,7 +141,7 @@ func TestLauncherReusesDaemonAndOpensAWindowForAnUnattendedTicket(t *testing.T) 
 	if _, err := stream.Header(); err != nil {
 		t.Fatal(err)
 	}
-	if err := open(rootContext(t, "--linear-issue", "LIF-2841")); err != nil {
+	if err := launchHere(t, "--linear-issue", "LIF-2841"); err != nil {
 		t.Fatal(err)
 	}
 	if windows != 2 {

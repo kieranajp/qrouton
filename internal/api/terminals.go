@@ -371,11 +371,6 @@ func (t *terminalService) Resize(ctx context.Context, req *qroutonv1.ResizeReque
 	})
 }
 
-func (t *terminalService) Session(_ context.Context, req *qroutonv1.SessionRequest) (*qroutonv1.SessionResponse, error) {
-	slug, conversation := t.core.TerminalSession(req.GetTerminalId())
-	return &qroutonv1.SessionResponse{Slug: slug, ConversationId: conversation}, nil
-}
-
 func terminalOutput(kind core.TerminalKind, id string, out core.Output) *qroutonv1.Event {
 	output := &qroutonv1.TerminalOutput{
 		TerminalId: id,

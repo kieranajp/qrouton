@@ -339,7 +339,7 @@ echo '{{"result":"restarted","build":"1.8.0","unopened":["squid: no such folder"
     });
     assert_eq!(
         rig.read("opened"),
-        "--desktop gpui --session=first --notice=“Feed the squid” did not reopen: no such folder\n"
+        "--session=first --notice=“Feed the squid” did not reopen: no such folder\n"
     );
     let windows = cx.windows().len();
     cx.executor().advance_clock(REFRESH * 5);
@@ -370,7 +370,7 @@ fn the_new_window_comes_from_the_program_that_took_over(cx: &mut TestAppContext)
     rig.reaches(cx, |step| *step == Step::Opened);
     assert_eq!(
         std::fs::read_to_string(other.path().join("qrouton.opened")).unwrap(),
-        "--desktop gpui --session= --notice=“First things” did not reopen: gone\n"
+        "--session= --notice=“First things” did not reopen: gone\n"
     );
     assert_eq!(rig.read("opened"), "");
 }

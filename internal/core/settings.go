@@ -220,12 +220,8 @@ func (s *Settings) SaveChanges(in, baseline *qroutonv1.SettingsInput) (*qroutonv
 		}
 		return createSettingsRoot(resolvedRoot(next.Root))
 	}, s.reconfigure, func(current, live *config.Config, restart bool) {
-		changed := !slices.Equal(current.Orgs, live.Orgs)
 		labelsChanged := !slices.Equal(current.EffectiveStickers(), live.EffectiveStickers())
 		result.RestartRequired = restart
-		if changed {
-			s.events.OrgsChanged(live.Orgs)
-		}
 		if labelsChanged && s.wakeChrome != nil {
 			s.wakeChrome()
 		}
@@ -462,9 +458,6 @@ func (s *Settings) Reload() (pending bool, warnings []string, err error) {
 		pending = restartRequired(current, s.pinnedRoot, file) || thoughtsRoutingChanged(current, file)
 		live.Root, live.Thoughts = current.Root, current.Thoughts
 		s.cfg.Replace(live)
-		if !slices.Equal(current.Orgs, live.Orgs) {
-			s.events.OrgsChanged(live.Orgs)
-		}
 		if scale := live.EffectiveUIScale(); scale != current.EffectiveUIScale() {
 			s.events.UIScale(scale)
 		}

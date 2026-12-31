@@ -50,11 +50,10 @@ An unrecognised class loses its layout. Its contents appear as plain text, one u
 
 - **No new class names.** A shape that recurs across decks earns a name in the theme first, which is
   a change to qrouton, not to your deck.
-- **No bespoke layouts, and no per-deck `<style>` block.** The GPUI desktop ignores the block.
+- **No bespoke layouts, and no per-deck `<style>` block.** qrouton ignores the block.
 - **No inline `style` attribute.** Marp's HTML allowlist strips it; `cols wide-left` is what replaces
   the one legitimate use.
-- **No `theme:` or `paginate:`.** Wails obeys them and the GPUI desktop ignores them, so the deck would
-  look different in each.
+- **No `theme:` or `paginate:`.** qrouton ignores them.
 - **One orange thing on a slide:** a card, a diagram box, or the whole of a statement slide.
 - **No background-image directives**, and no colour, font or size of your own. Every value in the
   theme is a token the app serves, which is why a deck matches the workbench it opens in.
@@ -70,7 +69,7 @@ A plain HTML comment is a speaker note, rendered under its card:
 ```
 
 Present the deck from the pane's Present control and those notes open in a window of their own,
-which the presenter drags to a second display to keep them off a screen share. That works in both desktops.
+which the presenter drags to a second display to keep them off a screen share.
 A note can hold paragraphs, lists, bold text and emoji. Pictures and diagrams don't show there.
 
 An underscore-prefixed comment is a directive to Marp and is not shown: `<!-- _class: title -->`,
@@ -82,7 +81,7 @@ Write alt text, which stands in for a picture that is missing.
 
 A chart is a PNG or SVG file beside the deck. Never write inline `<svg>`, which only a browser can draw.
 
-Video plays in Wails only. The GPUI desktop offers to open it in the reader's own player, so use a still
+qrouton does not play video on a slide. It offers to open it in the reader's own player, so use a still
 picture when the slide needs one.
 
 A top-level ```d2 fence is drawn as a diagram on the slide, fitted to the room the slide has left.

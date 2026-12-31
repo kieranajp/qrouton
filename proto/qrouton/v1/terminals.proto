@@ -22,8 +22,6 @@ service TerminalService {
   rpc ReleaseControl(ReleaseControlRequest) returns (ReleaseControlResponse);
   rpc Write(WriteRequest) returns (WriteResponse);
   rpc Resize(ResizeRequest) returns (ResizeResponse);
-  // Session names the session a terminal belongs to.
-  rpc Session(SessionRequest) returns (SessionResponse);
 }
 
 message TerminalSize {
@@ -116,15 +114,6 @@ message ResizeRequest {
 }
 
 message ResizeResponse {}
-
-message SessionRequest {
-  string terminal_id = 1;
-}
-
-message SessionResponse {
-  string slug = 1;
-  string conversation_id = 2;
-}
 
 enum TerminalKind {
   TERMINAL_KIND_UNSPECIFIED = 0;

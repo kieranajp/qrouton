@@ -13,8 +13,8 @@ import (
 // unfitRetry is how long an installed build that could not start waits for another try.
 const unfitRetry = time.Minute
 
-// programs are the files an install replaces. window is nil where there is no
-// qrouton-gpui.
+// programs are the files an install replaces. window is nil where none is
+// installed.
 type programs struct{ launcher, window os.FileInfo }
 
 func readPrograms(bin string) (found programs) {
@@ -25,11 +25,9 @@ func readPrograms(bin string) (found programs) {
 	if found.launcher, err = os.Stat(real); err != nil {
 		return programs{}
 	}
-	found.window, _ = os.Stat(windowBeside(real))
+	found.window, _ = os.Stat(windowFor(real))
 	return found
 }
-
-func windowBeside(bin string) string { return filepath.Join(filepath.Dir(bin), gpuiName) }
 
 func (p programs) same(other programs) bool {
 	return sameFile(p.launcher, other.launcher) && sameFile(p.window, other.window)
@@ -97,7 +95,7 @@ func (w *installWatch) target() string {
 // marked reports whether either program waits for the user to open it.
 func marked(bin string) bool {
 	real, err := filepath.EvalSymlinks(bin)
-	return err == nil && (unopened(real) || unopened(windowBeside(real)))
+	return err == nil && (unopened(real) || unopened(windowFor(real)))
 }
 
 // look runs on each tick. It judges a changed install once two readings agree,

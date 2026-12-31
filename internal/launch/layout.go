@@ -3,7 +3,6 @@ package launch
 import (
 	_ "embed"
 	"os"
-	"runtime"
 
 	"github.com/kieranajp/qrouton/internal/environ"
 	"github.com/kieranajp/qrouton/internal/sessionpaths"
@@ -15,9 +14,6 @@ import (
 //
 //go:embed scripts/notify.sh
 var notifyScript string
-
-// ChimeArgv plays the attention sound from this binary's own copy of the script.
-func ChimeArgv() []string { return []string{defaultShell, shellCommandFlag, notifyScript} }
 
 func writeSupport(dir string) error {
 	if err := sessionpaths.MakeDir(dir); err != nil {
@@ -40,28 +36,6 @@ func superviseArgv(qroutonBin, dir string, r Runner, handle workbench.Handle, ed
 
 func ShellArgv(qroutonBin, dir string) []string {
 	return []string{qroutonBin, InternalCommand, ShellSubcommand, sessionRootFlag, dir}
-}
-
-// RevealArgv shows a directory in the file manager. On macOS, revealing rather
-// than opening leaves Finder on the sessions root with the session selected.
-func RevealArgv(dir string) []string { return revealArgv(runtime.GOOS, dir) }
-
-func revealArgv(goos, dir string) []string {
-	if goos == darwinOS {
-		return []string{openCommand, openRevealFlag, dir}
-	}
-	return []string{xdgOpenCommand, dir}
-}
-
-// OpenTextArgv opens a file in the desktop's default text editor. xdg-open has
-// no text-editor mode, so on Linux the file's own type picks the application.
-func OpenTextArgv(path string) []string { return openTextArgv(runtime.GOOS, path) }
-
-func openTextArgv(goos, path string) []string {
-	if goos == darwinOS {
-		return []string{openCommand, openTextFlag, path}
-	}
-	return []string{xdgOpenCommand, path}
 }
 
 // Launch stamps the session's support files and returns what the workbench runs

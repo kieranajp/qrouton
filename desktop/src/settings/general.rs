@@ -135,25 +135,30 @@ impl Settings {
     }
 }
 
+// Catches a preset that fills in the wrong command, and a custom command that
+// choosing or typing rewrites.
 #[gpui::test]
-fn settings_editor_preserves_custom_quotes_and_maps_every_wails_preset(
-    cx: &mut gpui::TestAppContext,
-) {
+fn settings_editor_preserves_custom_quotes_and_maps_every_preset(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| {
         let mut f = Form::new(Default::default(), cx);
-        let presets =
-            include_str!("../../../internal/desktop/frontend/src/lib/settings/presets.js");
-        assert_eq!(presets.matches("template:").count(), EDITORS.len() - 2);
-        for (index, (_, template)) in EDITORS.iter().enumerate().skip(1).take(5) {
-            assert!(presets.contains(&format!("template: \"{template}\"")));
+        let presets = [
+            "nvim +{line} {path}",
+            "zed {path}:{line}",
+            "code -g {path}:{line}",
+            "cursor -g {path}:{line}",
+            "subl {path}:{line}",
+        ];
+        assert_eq!(presets.len(), EDITORS.len() - 2);
+        for (index, template) in (1..).zip(presets) {
             f.choose_editor(index, cx);
             assert_eq!(f.choice(cx), index);
-            assert_eq!(f.draft(cx).editor, *template);
+            assert_eq!(f.draft(cx).editor, template);
         }
         let custom = "'My Editor' --open '{path}'";
         f.editor
             .update(cx, |field, cx| field.set(custom.into(), cx));
         assert_eq!(f.choice(cx), EDITORS.len() - 1);
+        f.choose_editor(EDITORS.len() - 1, cx);
         assert_eq!(f.draft(cx).editor, custom);
         assert!(!f.editor_invalid(cx));
         f.editor

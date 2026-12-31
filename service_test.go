@@ -411,7 +411,7 @@ func TestDesktopLaunchWaitsForASlowSystemd(t *testing.T) {
 	s.set(func() { s.restartAfter = 1200 * time.Millisecond })
 	h.dies(t, syscall.SIGKILL)
 	s.set(func() { s.mute = 2 })
-	if err := opened(t); err != nil {
+	if err := launchHere(t); err != nil {
 		t.Fatal(err)
 	}
 	if d := serving(t); !d.Managed || d.Socket == first.Socket {
@@ -1153,7 +1153,7 @@ func TestRevivingFollowsTheService(t *testing.T) {
 		"an old failure before a detached daemon": {lay: func(t *testing.T, h *host, s *systemd) {
 			enabledAndStopped(t, h, s)
 			s.set(func() { s.active, s.sub, s.result = "failed", "failed", "start-limit-hit" })
-			if err := opened(t); err != nil {
+			if err := launchHere(t); err != nil {
 				t.Fatal(err)
 			}
 			if d := serving(t); d.Managed {
@@ -1188,10 +1188,10 @@ func TestRevivingFollowsTheService(t *testing.T) {
 	}
 }
 
-// opened launches the desktop with a window that never draws.
-func opened(t *testing.T, args ...string) error {
+// launchHere launches the desktop with a window that never draws.
+func launchHere(t *testing.T, args ...string) error {
 	t.Helper()
-	return launchDesktop(rootContext(t, args...), func(string, launch.WorkbenchSpec, []string) error { return nil })
+	return launchDesktop(rootContext(t, args...), func(launch.WorkbenchSpec, []string) error { return nil })
 }
 
 // Catches a desktop launch at login that calls the starting service an old
@@ -1203,7 +1203,7 @@ func TestDesktopLaunchWaitsForAServiceThatIsStarting(t *testing.T) {
 	started := make(chan error, 1)
 	go func() { started <- service.Start(t.Context()) }()
 	eventually(t, "the service to start", func() bool { state, err := service.Query(t.Context()); return err == nil && state.Moving() })
-	if err := errors.Join(opened(t), <-started); err != nil {
+	if err := errors.Join(launchHere(t), <-started); err != nil {
 		t.Fatal(err)
 	}
 	if d := serving(t); !d.Managed {
@@ -1221,8 +1221,8 @@ func TestServiceThatStartsFirstKeepsTheEndpoint(t *testing.T) {
 		// pending is a ticket for no session, and shown one for a session.
 		pending, shown, environment bool
 	}{
-		"a desktop with a new ticket":       {pending: true, launch: func(t *testing.T, _ *host) error { return opened(t, "--"+ticketFlag, ticket) }},
-		"a desktop with a session's ticket": {shown: true, launch: func(t *testing.T, _ *host) error { return opened(t, "--"+ticketFlag, ticket) }},
+		"a desktop with a new ticket":       {pending: true, launch: func(t *testing.T, _ *host) error { return launchHere(t, "--"+ticketFlag, ticket) }},
+		"a desktop with a session's ticket": {shown: true, launch: func(t *testing.T, _ *host) error { return launchHere(t, "--"+ticketFlag, ticket) }},
 		"possess":                           {environment: true, launch: func(_ *testing.T, h *host) error { _, err := h.run(); return err }},
 		"a window": {launch: func(t *testing.T, h *host) error {
 			h.ports.spec.Scoped = true
@@ -1317,7 +1317,7 @@ func TestServiceThatAlwaysStartsFirstEndsTheLaunch(t *testing.T) {
 	h.tool(t, "systemd-run", fmt.Sprintf(`while [ "$1" != -- ]; do shift; done; shift
 case "$*" in *--workbench-spec*) echo >> %q; exit %d ;; esac
 exec "$@"`, began, service.ExitServing))
-	if err := opened(t); !errors.Is(err, errOvertaken) || ran(began) != overtakenLimit+1 {
+	if err := launchHere(t); !errors.Is(err, errOvertaken) || ran(began) != overtakenLimit+1 {
 		t.Fatalf("the launch = %v, after %d daemons", err, ran(began))
 	}
 }
@@ -1328,7 +1328,7 @@ func TestServiceFolderThatCannotBeReadStopsNothing(t *testing.T) {
 	if err := errors.Join(os.MkdirAll(filepath.Dir(filepath.Dir(s.unit)), 0o755), os.WriteFile(filepath.Dir(s.unit), nil, 0o644)); err != nil {
 		t.Fatal(err)
 	}
-	if err := opened(t); err != nil {
+	if err := launchHere(t); err != nil {
 		t.Fatal(err)
 	}
 	h.succeeds(t, possessStopName)
@@ -1382,7 +1382,7 @@ exit $code`, began, service.FakeSystemctlEnvVar))
 			h.ports.spec.Scoped = true
 			_, err = h.ports.Revive(t.Context())
 		} else {
-			err = opened(t)
+			err = launchHere(t)
 		}
 		if window {
 			if d, _ := workbench.Look(); !errors.Is(err, api.ErrWorkbenchStopped) || d.Socket != "" {
@@ -1408,7 +1408,7 @@ func TestDesktopLaunchNeverStartsTheService(t *testing.T) {
 			enabledAndStopped(t, h, s)
 			s.set(func() { s.active = active })
 			s.told()
-			if err := opened(t); err != nil {
+			if err := launchHere(t); err != nil {
 				t.Fatal(err)
 			}
 			if d := serving(t); d.Managed {
@@ -1430,7 +1430,7 @@ func TestDesktopLaunchWaitsOutAManagedHandover(t *testing.T) {
 	first := serving(t)
 	s.set(func() { s.version, s.before = "2.0.0", func() { time.Sleep(300 * time.Millisecond) } })
 	asVersion(t, "2.0.0")
-	if err := opened(t); err != nil {
+	if err := launchHere(t); err != nil {
 		t.Fatal(err)
 	}
 	if d := serving(t); !d.Managed || d.Socket == first.Socket {
@@ -1446,7 +1446,7 @@ func TestDesktopLaunchGivesUpOnAServiceThatNeverSettles(t *testing.T) {
 	previous := serviceWait
 	t.Cleanup(func() { serviceWait = previous })
 	serviceWait = 500 * time.Millisecond
-	if err := opened(t); !errors.Is(err, errServiceUnsettled) || !strings.Contains(err.Error(), service.JournalCommand) {
+	if err := launchHere(t); !errors.Is(err, errServiceUnsettled) || !strings.Contains(err.Error(), service.JournalCommand) {
 		t.Fatalf("a launch over a stuck service = %v", err)
 	}
 }

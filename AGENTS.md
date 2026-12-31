@@ -17,8 +17,7 @@ The Go daemon owns live sessions. Closing a desktop leaves them running.
 
 ## Protect running sessions
 
-- Keep `internal/core` independent of the desktops. GPUI is the default.
-  Wails is about to be removed, so add nothing to it or for it.
+- Keep `internal/core` independent of the desktop.
 - Use `workbench.SocketDirectory` for private sockets and locks. Never log
   launch requests or environments. They can contain credentials.
 - Replace a daemon only through `Core.Replace`. It blocks new starts before
@@ -36,9 +35,9 @@ The Go daemon owns live sessions. Closing a desktop leaves them running.
 
 - Edit `prompts/` and `internal/launch/scripts/`. Launch and eval share
   `prompts.Stamp`. Keep user-owned files and links intact when stamping.
-- Edit schemas in `proto/qrouton/v1/` and run `make proto`. Change Go
-  bindings or their generator for the Wails bridge. Run `make front`
-  before direct Go checks in a fresh checkout or the embeds will be missing.
+- Edit schemas in `proto/qrouton/v1/` and run `make proto`.
+  Windows from release 0.21.0 can still call the daemon, so never reuse the
+  name or field number of a call that is gone.
 
 ## Read for the task
 
@@ -56,7 +55,7 @@ when it is the sole cover for behaviour we are keeping.
 
 While working, run the tests for the packages you touched. Before handoff,
 run `gofmt` on changed Go files and `make check` once from the root. For GPUI
-or shared client protocol changes, also run `make gpui-check` once.
+or shared client protocol changes, also run `make window-check` once.
 
 Leave package, upgrade and cross-platform checks to CI unless you changed them.
 Break code on purpose only to check a test that guards against losing work.

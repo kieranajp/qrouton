@@ -59,7 +59,7 @@ internal*)
   awk 'BEGIN {{ printf "[" }} {{ printf "%s\"%s\"", (NR > 1 ? "," : ""), $0 }} END {{ print "]" }}' "$0.hosts" ;;
 possess*) echo "$*" >> "$0.restarts"
   . "$0.restart" ;;
---desktop*) echo "$*" >> "$0.opened"
+" "|--host=*|--session=*) echo "$*" >> "$0.opened"
 {opens} ;;
 esac"#
         ),
@@ -308,7 +308,7 @@ fn the_picker_asks_and_swaps_once_the_new_window_is_up(cx: &mut TestAppContext) 
     assert_eq!(rig.kept(cx), kept);
     rig.write("ready");
     rig.reaches(own, |step| *step == Step::Opened);
-    assert_eq!(rig.read("opened"), "--desktop gpui --host=forge\n");
+    assert_eq!(rig.read("opened"), "--host=forge\n");
     assert!(tree(own).contains("This window closes and forge’s takes its place."));
     assert_eq!(rig.read("gone"), "", "it let go of forge too soon");
     let main = cx.windows().len();
@@ -1276,7 +1276,7 @@ fn use_this_computer_opens_a_local_window_and_nothing_else(cx: &mut TestAppConte
             .read_with(cx, |w, _| w.warning.clone())
             .is_some_and(|text| text.contains("no daemon"))
     });
-    assert_eq!(rig.read("opened"), "--desktop gpui\n");
+    assert_eq!(rig.read("opened"), "\n");
     rig.until(cx, "the attempt to clear", |rig, cx| rig.step(cx).is_none());
 
     drop_link(&rig, retrying(Reason::Lost, ""));

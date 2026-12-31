@@ -1,5 +1,3 @@
-//go:build !headless
-
 package main
 
 import (
@@ -33,12 +31,12 @@ func (in *install) crash(t *testing.T) {
 	if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, "the daemon to die", func() bool { _, ok := in.ports.Find(); return !ok && gone(pid) })
+	eventually(t, "the daemon to die", func() bool { _, ok := daemonSocket(); return !ok && gone(pid) })
 }
 
 func revives(t *testing.T, bin string, env ...string) (endpoint string, err error) {
 	t.Helper()
-	cmd := exec.CommandContext(t.Context(), bin, "--"+gpuiReviveFlag)
+	cmd := exec.CommandContext(t.Context(), bin, "--"+windowReviveFlag)
 	cmd.Env = append(os.Environ(), env...)
 	out, err := cmd.Output()
 	return string(out), err
@@ -92,8 +90,8 @@ func TestGPUIReviveLeavesAStoppedDaemonDown(t *testing.T) {
 	if !errors.As(err, &exited) || exited.ExitCode() != exitDaemonStopped || endpoint != "" {
 		t.Fatalf("reviving a stopped daemon = %q, %v", endpoint, err)
 	}
-	out, err := exec.CommandContext(t.Context(), bin, "--"+gpuiReviveFlag, "octopus").CombinedOutput()
-	if err == nil || !strings.Contains(string(out), errGPUIResolve.Error()) {
+	out, err := exec.CommandContext(t.Context(), bin, "--"+windowReviveFlag, "octopus").CombinedOutput()
+	if err == nil || !strings.Contains(string(out), errWindowResolve.Error()) {
 		t.Fatalf("an odd argument = %q, %v", out, err)
 	}
 	if d := workbench.Discover(); d.Socket != "" || d.Legacy {

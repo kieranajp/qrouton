@@ -25,7 +25,7 @@ func (g gitHub) RoundTrip(req *http.Request) (*http.Response, error) {
 }
 
 // A window that advertises updates starts the check, hears of the release and
-// can read it. Any other window, as Wails is, starts nothing.
+// can read it. Any other window starts nothing.
 func TestUpdatesReachOnlyAWindowThatAsksForThem(t *testing.T) {
 	socket, err := workbench.NewSocketPath()
 	if err != nil {

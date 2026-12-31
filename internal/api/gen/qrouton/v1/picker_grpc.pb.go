@@ -19,11 +19,9 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	PickerService_Escalate_FullMethodName = "/qrouton.v1.PickerService/Escalate"
-	PickerService_Load_FullMethodName     = "/qrouton.v1.PickerService/Load"
-	PickerService_Confirm_FullMethodName  = "/qrouton.v1.PickerService/Confirm"
-	PickerService_Cancel_FullMethodName   = "/qrouton.v1.PickerService/Cancel"
-	PickerService_Abort_FullMethodName    = "/qrouton.v1.PickerService/Abort"
+	PickerService_Load_FullMethodName    = "/qrouton.v1.PickerService/Load"
+	PickerService_Confirm_FullMethodName = "/qrouton.v1.PickerService/Confirm"
+	PickerService_Cancel_FullMethodName  = "/qrouton.v1.PickerService/Cancel"
 )
 
 // PickerServiceClient is the client API for PickerService service.
@@ -33,14 +31,11 @@ const (
 // PickerService adds repositories to a live session, for the add button and
 // for an agent's escalation.
 type PickerServiceClient interface {
-	Escalate(ctx context.Context, in *PickerServiceEscalateRequest, opts ...grpc.CallOption) (*PickerServiceEscalateResponse, error)
 	Load(ctx context.Context, in *PickerServiceLoadRequest, opts ...grpc.CallOption) (*PickerServiceLoadResponse, error)
 	// Confirm answers the escalation request_id names, or makes a plain add when
 	// it is empty. Its call's context ends the add.
 	Confirm(ctx context.Context, in *PickerServiceConfirmRequest, opts ...grpc.CallOption) (*PickerServiceConfirmResponse, error)
 	Cancel(ctx context.Context, in *PickerServiceCancelRequest, opts ...grpc.CallOption) (*PickerServiceCancelResponse, error)
-	// Abort cancels the session's running add and says whether one ran.
-	Abort(ctx context.Context, in *PickerServiceAbortRequest, opts ...grpc.CallOption) (*PickerServiceAbortResponse, error)
 }
 
 type pickerServiceClient struct {
@@ -49,16 +44,6 @@ type pickerServiceClient struct {
 
 func NewPickerServiceClient(cc grpc.ClientConnInterface) PickerServiceClient {
 	return &pickerServiceClient{cc}
-}
-
-func (c *pickerServiceClient) Escalate(ctx context.Context, in *PickerServiceEscalateRequest, opts ...grpc.CallOption) (*PickerServiceEscalateResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(PickerServiceEscalateResponse)
-	err := c.cc.Invoke(ctx, PickerService_Escalate_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
 }
 
 func (c *pickerServiceClient) Load(ctx context.Context, in *PickerServiceLoadRequest, opts ...grpc.CallOption) (*PickerServiceLoadResponse, error) {
@@ -91,16 +76,6 @@ func (c *pickerServiceClient) Cancel(ctx context.Context, in *PickerServiceCance
 	return out, nil
 }
 
-func (c *pickerServiceClient) Abort(ctx context.Context, in *PickerServiceAbortRequest, opts ...grpc.CallOption) (*PickerServiceAbortResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(PickerServiceAbortResponse)
-	err := c.cc.Invoke(ctx, PickerService_Abort_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
 // PickerServiceServer is the server API for PickerService service.
 // All implementations must embed UnimplementedPickerServiceServer
 // for forward compatibility.
@@ -108,14 +83,11 @@ func (c *pickerServiceClient) Abort(ctx context.Context, in *PickerServiceAbortR
 // PickerService adds repositories to a live session, for the add button and
 // for an agent's escalation.
 type PickerServiceServer interface {
-	Escalate(context.Context, *PickerServiceEscalateRequest) (*PickerServiceEscalateResponse, error)
 	Load(context.Context, *PickerServiceLoadRequest) (*PickerServiceLoadResponse, error)
 	// Confirm answers the escalation request_id names, or makes a plain add when
 	// it is empty. Its call's context ends the add.
 	Confirm(context.Context, *PickerServiceConfirmRequest) (*PickerServiceConfirmResponse, error)
 	Cancel(context.Context, *PickerServiceCancelRequest) (*PickerServiceCancelResponse, error)
-	// Abort cancels the session's running add and says whether one ran.
-	Abort(context.Context, *PickerServiceAbortRequest) (*PickerServiceAbortResponse, error)
 	mustEmbedUnimplementedPickerServiceServer()
 }
 
@@ -126,9 +98,6 @@ type PickerServiceServer interface {
 // pointer dereference when methods are called.
 type UnimplementedPickerServiceServer struct{}
 
-func (UnimplementedPickerServiceServer) Escalate(context.Context, *PickerServiceEscalateRequest) (*PickerServiceEscalateResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "method Escalate not implemented")
-}
 func (UnimplementedPickerServiceServer) Load(context.Context, *PickerServiceLoadRequest) (*PickerServiceLoadResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Load not implemented")
 }
@@ -137,9 +106,6 @@ func (UnimplementedPickerServiceServer) Confirm(context.Context, *PickerServiceC
 }
 func (UnimplementedPickerServiceServer) Cancel(context.Context, *PickerServiceCancelRequest) (*PickerServiceCancelResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Cancel not implemented")
-}
-func (UnimplementedPickerServiceServer) Abort(context.Context, *PickerServiceAbortRequest) (*PickerServiceAbortResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "method Abort not implemented")
 }
 func (UnimplementedPickerServiceServer) mustEmbedUnimplementedPickerServiceServer() {}
 func (UnimplementedPickerServiceServer) testEmbeddedByValue()                       {}
@@ -160,24 +126,6 @@ func RegisterPickerServiceServer(s grpc.ServiceRegistrar, srv PickerServiceServe
 		t.testEmbeddedByValue()
 	}
 	s.RegisterService(&PickerService_ServiceDesc, srv)
-}
-
-func _PickerService_Escalate_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(PickerServiceEscalateRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(PickerServiceServer).Escalate(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: PickerService_Escalate_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(PickerServiceServer).Escalate(ctx, req.(*PickerServiceEscalateRequest))
-	}
-	return interceptor(ctx, in, info, handler)
 }
 
 func _PickerService_Load_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
@@ -234,24 +182,6 @@ func _PickerService_Cancel_Handler(srv interface{}, ctx context.Context, dec fun
 	return interceptor(ctx, in, info, handler)
 }
 
-func _PickerService_Abort_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(PickerServiceAbortRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(PickerServiceServer).Abort(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: PickerService_Abort_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(PickerServiceServer).Abort(ctx, req.(*PickerServiceAbortRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
 // PickerService_ServiceDesc is the grpc.ServiceDesc for PickerService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -259,10 +189,6 @@ var PickerService_ServiceDesc = grpc.ServiceDesc{
 	ServiceName: "qrouton.v1.PickerService",
 	HandlerType: (*PickerServiceServer)(nil),
 	Methods: []grpc.MethodDesc{
-		{
-			MethodName: "Escalate",
-			Handler:    _PickerService_Escalate_Handler,
-		},
 		{
 			MethodName: "Load",
 			Handler:    _PickerService_Load_Handler,
@@ -274,10 +200,6 @@ var PickerService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Cancel",
 			Handler:    _PickerService_Cancel_Handler,
-		},
-		{
-			MethodName: "Abort",
-			Handler:    _PickerService_Abort_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

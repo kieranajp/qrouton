@@ -128,10 +128,6 @@ func (a *Assembly) showSoon(slug string) error {
 	})
 }
 
-func (a *Assembly) OfferFor(raw, prompt string, view SessionView) (string, error) {
-	return a.offerTo(raw, prompt, func(slug string) error { return a.sessions.ShowFor(slug, view) })
-}
-
 func (a *Assembly) offerTo(raw, prompt string, show func(slug string) error) (string, error) {
 	canonical, err := ticket.Canonical(raw)
 	if err != nil {

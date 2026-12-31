@@ -346,16 +346,6 @@ func TestATokenFailureCompletesWithTheListAlreadyShown(t *testing.T) {
 	}
 }
 
-func TestOrgsListAnswersAnEmptyConfigurationWithAnEmptyList(t *testing.T) {
-	t.Parallel()
-	if got := (&Orgs{cfg: &config.Config{}}).List(); len(got) != 0 {
-		t.Fatalf("an empty configuration listed %v", got)
-	}
-	if got := (&Orgs{cfg: &config.Config{Orgs: []string{"acme"}}}).List(); len(got) != 1 || got[0] != "acme" {
-		t.Fatalf("orgs = %v", got)
-	}
-}
-
 func TestARetryDropsReposOfAnOwnerThatLeftTheConfiguration(t *testing.T) {
 	t.Parallel()
 	fake := newFakeGitHub()

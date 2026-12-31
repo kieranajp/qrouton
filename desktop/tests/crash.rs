@@ -1,4 +1,4 @@
-use qrouton_gpui::{
+use qrouton_window::{
     session::{Action, Choice, Commands, Endpoint, Mode, State, View, channels},
     strings,
 };
@@ -43,6 +43,11 @@ fn text(view: &View) -> String {
         .unwrap_or_default()
 }
 
+/// The qrouton that the test put beside this program.
+fn launcher() -> PathBuf {
+    env::current_exe().unwrap().with_file_name("qrouton")
+}
+
 /// Has the test that started this one act on its own daemon.
 fn ask(step: &str) {
     println!("\n{step}");
@@ -51,9 +56,9 @@ fn ask(step: &str) {
 #[tokio::test]
 async fn a_window_outlives_a_crash_and_respects_a_stop() {
     let Some(endpoint) = env::var_os("QROUTON_CRASH_ENDPOINT") else {
-        panic!("use make gpui-crash-check");
+        panic!("use make window-crash-check");
     };
-    let endpoint = Endpoint::launched(PathBuf::from(endpoint), None).unwrap();
+    let endpoint = Endpoint::published(PathBuf::from(endpoint), launcher(), None);
     let (commands, views, task) = channels(endpoint, Mode::Normal);
     let worker = tokio::spawn(task);
     let desktop = Desktop { commands, views };

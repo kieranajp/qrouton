@@ -10,7 +10,6 @@ import (
 type repositoryService struct {
 	qroutonv1.UnimplementedRepositoryServiceServer
 	repos *core.Repositories
-	orgs  *core.Orgs
 }
 
 func (r *repositoryService) Cached(context.Context, *qroutonv1.RepositoryServiceCachedRequest) (*qroutonv1.RepositoryServiceCachedResponse, error) {
@@ -27,8 +26,4 @@ func (r *repositoryService) Branches(ctx context.Context, req *qroutonv1.Reposit
 
 func (r *repositoryService) Refresh(context.Context, *qroutonv1.RepositoryServiceRefreshRequest) (*qroutonv1.RepositoryServiceRefreshResponse, error) {
 	return &qroutonv1.RepositoryServiceRefreshResponse{Generation: int32(r.repos.Refresh())}, nil
-}
-
-func (r *repositoryService) ListOrgs(context.Context, *qroutonv1.RepositoryServiceListOrgsRequest) (*qroutonv1.RepositoryServiceListOrgsResponse, error) {
-	return &qroutonv1.RepositoryServiceListOrgsResponse{Orgs: r.orgs.List()}, nil
 }

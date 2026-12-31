@@ -1,7 +1,7 @@
 //! Types into a document while another process rewrites its file.
 use super::{Action, Mode, State, View, channels, text};
 use gpui::VisualTestContext;
-use qrouton_gpui::{session::Commands, window::Workbench};
+use qrouton_window::{session::Commands, window::Workbench};
 use std::{
     env, fs,
     io::{BufRead, BufReader, Read, Seek, Write},
@@ -592,7 +592,7 @@ fn a_reopened_todo_is_saved_as_open_and_keeps_its_note(cx: &mut gpui::TestAppCon
 #[gpui::test]
 fn two_windows_answer_one_document_without_losing_either(cx: &mut gpui::TestAppContext) {
     use super::Desktop;
-    use qrouton_gpui::session::Review;
+    use qrouton_window::session::Review;
     bench(cx, "todo", "WINDOWS", |bench| {
         let rt = tokio::runtime::Handle::current();
         let mut other = rt.block_on(Desktop::dashboard(

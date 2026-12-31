@@ -196,86 +196,6 @@ func (x *PickerInput) GetUpgrades() []string {
 	return nil
 }
 
-type PickerServiceEscalateRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Slug          string                 `protobuf:"bytes,1,opt,name=slug,proto3" json:"slug,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *PickerServiceEscalateRequest) Reset() {
-	*x = PickerServiceEscalateRequest{}
-	mi := &file_qrouton_v1_picker_proto_msgTypes[3]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *PickerServiceEscalateRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*PickerServiceEscalateRequest) ProtoMessage() {}
-
-func (x *PickerServiceEscalateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_picker_proto_msgTypes[3]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use PickerServiceEscalateRequest.ProtoReflect.Descriptor instead.
-func (*PickerServiceEscalateRequest) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_picker_proto_rawDescGZIP(), []int{3}
-}
-
-func (x *PickerServiceEscalateRequest) GetSlug() string {
-	if x != nil {
-		return x.Slug
-	}
-	return ""
-}
-
-type PickerServiceEscalateResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *PickerServiceEscalateResponse) Reset() {
-	*x = PickerServiceEscalateResponse{}
-	mi := &file_qrouton_v1_picker_proto_msgTypes[4]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *PickerServiceEscalateResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*PickerServiceEscalateResponse) ProtoMessage() {}
-
-func (x *PickerServiceEscalateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_picker_proto_msgTypes[4]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use PickerServiceEscalateResponse.ProtoReflect.Descriptor instead.
-func (*PickerServiceEscalateResponse) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_picker_proto_rawDescGZIP(), []int{4}
-}
-
 type PickerServiceLoadRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Slug          string                 `protobuf:"bytes,1,opt,name=slug,proto3" json:"slug,omitempty"`
@@ -285,7 +205,7 @@ type PickerServiceLoadRequest struct {
 
 func (x *PickerServiceLoadRequest) Reset() {
 	*x = PickerServiceLoadRequest{}
-	mi := &file_qrouton_v1_picker_proto_msgTypes[5]
+	mi := &file_qrouton_v1_picker_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -297,7 +217,7 @@ func (x *PickerServiceLoadRequest) String() string {
 func (*PickerServiceLoadRequest) ProtoMessage() {}
 
 func (x *PickerServiceLoadRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_picker_proto_msgTypes[5]
+	mi := &file_qrouton_v1_picker_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -310,7 +230,7 @@ func (x *PickerServiceLoadRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PickerServiceLoadRequest.ProtoReflect.Descriptor instead.
 func (*PickerServiceLoadRequest) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_picker_proto_rawDescGZIP(), []int{5}
+	return file_qrouton_v1_picker_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *PickerServiceLoadRequest) GetSlug() string {
@@ -329,7 +249,7 @@ type PickerServiceLoadResponse struct {
 
 func (x *PickerServiceLoadResponse) Reset() {
 	*x = PickerServiceLoadResponse{}
-	mi := &file_qrouton_v1_picker_proto_msgTypes[6]
+	mi := &file_qrouton_v1_picker_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -341,7 +261,7 @@ func (x *PickerServiceLoadResponse) String() string {
 func (*PickerServiceLoadResponse) ProtoMessage() {}
 
 func (x *PickerServiceLoadResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_picker_proto_msgTypes[6]
+	mi := &file_qrouton_v1_picker_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -354,7 +274,7 @@ func (x *PickerServiceLoadResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PickerServiceLoadResponse.ProtoReflect.Descriptor instead.
 func (*PickerServiceLoadResponse) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_picker_proto_rawDescGZIP(), []int{6}
+	return file_qrouton_v1_picker_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *PickerServiceLoadResponse) GetFields() *PickerFields {
@@ -375,7 +295,7 @@ type PickerServiceConfirmRequest struct {
 
 func (x *PickerServiceConfirmRequest) Reset() {
 	*x = PickerServiceConfirmRequest{}
-	mi := &file_qrouton_v1_picker_proto_msgTypes[7]
+	mi := &file_qrouton_v1_picker_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -387,7 +307,7 @@ func (x *PickerServiceConfirmRequest) String() string {
 func (*PickerServiceConfirmRequest) ProtoMessage() {}
 
 func (x *PickerServiceConfirmRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_picker_proto_msgTypes[7]
+	mi := &file_qrouton_v1_picker_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -400,7 +320,7 @@ func (x *PickerServiceConfirmRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PickerServiceConfirmRequest.ProtoReflect.Descriptor instead.
 func (*PickerServiceConfirmRequest) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_picker_proto_rawDescGZIP(), []int{7}
+	return file_qrouton_v1_picker_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *PickerServiceConfirmRequest) GetSlug() string {
@@ -432,7 +352,7 @@ type PickerServiceConfirmResponse struct {
 
 func (x *PickerServiceConfirmResponse) Reset() {
 	*x = PickerServiceConfirmResponse{}
-	mi := &file_qrouton_v1_picker_proto_msgTypes[8]
+	mi := &file_qrouton_v1_picker_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -444,7 +364,7 @@ func (x *PickerServiceConfirmResponse) String() string {
 func (*PickerServiceConfirmResponse) ProtoMessage() {}
 
 func (x *PickerServiceConfirmResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_picker_proto_msgTypes[8]
+	mi := &file_qrouton_v1_picker_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -457,7 +377,7 @@ func (x *PickerServiceConfirmResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PickerServiceConfirmResponse.ProtoReflect.Descriptor instead.
 func (*PickerServiceConfirmResponse) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_picker_proto_rawDescGZIP(), []int{8}
+	return file_qrouton_v1_picker_proto_rawDescGZIP(), []int{6}
 }
 
 type PickerServiceCancelRequest struct {
@@ -470,7 +390,7 @@ type PickerServiceCancelRequest struct {
 
 func (x *PickerServiceCancelRequest) Reset() {
 	*x = PickerServiceCancelRequest{}
-	mi := &file_qrouton_v1_picker_proto_msgTypes[9]
+	mi := &file_qrouton_v1_picker_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -482,7 +402,7 @@ func (x *PickerServiceCancelRequest) String() string {
 func (*PickerServiceCancelRequest) ProtoMessage() {}
 
 func (x *PickerServiceCancelRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_picker_proto_msgTypes[9]
+	mi := &file_qrouton_v1_picker_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -495,7 +415,7 @@ func (x *PickerServiceCancelRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PickerServiceCancelRequest.ProtoReflect.Descriptor instead.
 func (*PickerServiceCancelRequest) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_picker_proto_rawDescGZIP(), []int{9}
+	return file_qrouton_v1_picker_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *PickerServiceCancelRequest) GetSlug() string {
@@ -520,7 +440,7 @@ type PickerServiceCancelResponse struct {
 
 func (x *PickerServiceCancelResponse) Reset() {
 	*x = PickerServiceCancelResponse{}
-	mi := &file_qrouton_v1_picker_proto_msgTypes[10]
+	mi := &file_qrouton_v1_picker_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -532,7 +452,7 @@ func (x *PickerServiceCancelResponse) String() string {
 func (*PickerServiceCancelResponse) ProtoMessage() {}
 
 func (x *PickerServiceCancelResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_picker_proto_msgTypes[10]
+	mi := &file_qrouton_v1_picker_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -545,95 +465,7 @@ func (x *PickerServiceCancelResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PickerServiceCancelResponse.ProtoReflect.Descriptor instead.
 func (*PickerServiceCancelResponse) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_picker_proto_rawDescGZIP(), []int{10}
-}
-
-type PickerServiceAbortRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Slug          string                 `protobuf:"bytes,1,opt,name=slug,proto3" json:"slug,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *PickerServiceAbortRequest) Reset() {
-	*x = PickerServiceAbortRequest{}
-	mi := &file_qrouton_v1_picker_proto_msgTypes[11]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *PickerServiceAbortRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*PickerServiceAbortRequest) ProtoMessage() {}
-
-func (x *PickerServiceAbortRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_picker_proto_msgTypes[11]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use PickerServiceAbortRequest.ProtoReflect.Descriptor instead.
-func (*PickerServiceAbortRequest) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_picker_proto_rawDescGZIP(), []int{11}
-}
-
-func (x *PickerServiceAbortRequest) GetSlug() string {
-	if x != nil {
-		return x.Slug
-	}
-	return ""
-}
-
-type PickerServiceAbortResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Running       bool                   `protobuf:"varint,1,opt,name=running,proto3" json:"running,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *PickerServiceAbortResponse) Reset() {
-	*x = PickerServiceAbortResponse{}
-	mi := &file_qrouton_v1_picker_proto_msgTypes[12]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *PickerServiceAbortResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*PickerServiceAbortResponse) ProtoMessage() {}
-
-func (x *PickerServiceAbortResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_picker_proto_msgTypes[12]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use PickerServiceAbortResponse.ProtoReflect.Descriptor instead.
-func (*PickerServiceAbortResponse) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_picker_proto_rawDescGZIP(), []int{12}
-}
-
-func (x *PickerServiceAbortResponse) GetRunning() bool {
-	if x != nil {
-		return x.Running
-	}
-	return false
+	return file_qrouton_v1_picker_proto_rawDescGZIP(), []int{8}
 }
 
 var File_qrouton_v1_picker_proto protoreflect.FileDescriptor
@@ -652,10 +484,7 @@ const file_qrouton_v1_picker_proto_rawDesc = "" +
 	"\x05repos\x18\x02 \x03(\v2\x14.qrouton.v1.HeldRepoR\x05repos\"U\n" +
 	"\vPickerInput\x12*\n" +
 	"\x05repos\x18\x01 \x03(\v2\x14.qrouton.v1.RepoPickR\x05repos\x12\x1a\n" +
-	"\bupgrades\x18\x02 \x03(\tR\bupgrades\"2\n" +
-	"\x1cPickerServiceEscalateRequest\x12\x12\n" +
-	"\x04slug\x18\x01 \x01(\tR\x04slug\"\x1f\n" +
-	"\x1dPickerServiceEscalateResponse\".\n" +
+	"\bupgrades\x18\x02 \x03(\tR\bupgrades\".\n" +
 	"\x18PickerServiceLoadRequest\x12\x12\n" +
 	"\x04slug\x18\x01 \x01(\tR\x04slug\"M\n" +
 	"\x19PickerServiceLoadResponse\x120\n" +
@@ -670,17 +499,11 @@ const file_qrouton_v1_picker_proto_rawDesc = "" +
 	"\x04slug\x18\x01 \x01(\tR\x04slug\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x02 \x01(\tR\trequestId\"\x1d\n" +
-	"\x1bPickerServiceCancelResponse\"/\n" +
-	"\x19PickerServiceAbortRequest\x12\x12\n" +
-	"\x04slug\x18\x01 \x01(\tR\x04slug\"6\n" +
-	"\x1aPickerServiceAbortResponse\x12\x18\n" +
-	"\arunning\x18\x01 \x01(\bR\arunning2\xd6\x03\n" +
-	"\rPickerService\x12_\n" +
-	"\bEscalate\x12(.qrouton.v1.PickerServiceEscalateRequest\x1a).qrouton.v1.PickerServiceEscalateResponse\x12S\n" +
+	"\x1bPickerServiceCancelResponse2\x9d\x02\n" +
+	"\rPickerService\x12S\n" +
 	"\x04Load\x12$.qrouton.v1.PickerServiceLoadRequest\x1a%.qrouton.v1.PickerServiceLoadResponse\x12\\\n" +
 	"\aConfirm\x12'.qrouton.v1.PickerServiceConfirmRequest\x1a(.qrouton.v1.PickerServiceConfirmResponse\x12Y\n" +
-	"\x06Cancel\x12&.qrouton.v1.PickerServiceCancelRequest\x1a'.qrouton.v1.PickerServiceCancelResponse\x12V\n" +
-	"\x05Abort\x12%.qrouton.v1.PickerServiceAbortRequest\x1a&.qrouton.v1.PickerServiceAbortResponseBDZBgithub.com/kieranajp/qrouton/internal/api/gen/qrouton/v1;qroutonv1b\x06proto3"
+	"\x06Cancel\x12&.qrouton.v1.PickerServiceCancelRequest\x1a'.qrouton.v1.PickerServiceCancelResponseBDZBgithub.com/kieranajp/qrouton/internal/api/gen/qrouton/v1;qroutonv1b\x06proto3"
 
 var (
 	file_qrouton_v1_picker_proto_rawDescOnce sync.Once
@@ -694,43 +517,35 @@ func file_qrouton_v1_picker_proto_rawDescGZIP() []byte {
 	return file_qrouton_v1_picker_proto_rawDescData
 }
 
-var file_qrouton_v1_picker_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
+var file_qrouton_v1_picker_proto_msgTypes = make([]protoimpl.MessageInfo, 9)
 var file_qrouton_v1_picker_proto_goTypes = []any{
-	(*HeldRepo)(nil),                      // 0: qrouton.v1.HeldRepo
-	(*PickerFields)(nil),                  // 1: qrouton.v1.PickerFields
-	(*PickerInput)(nil),                   // 2: qrouton.v1.PickerInput
-	(*PickerServiceEscalateRequest)(nil),  // 3: qrouton.v1.PickerServiceEscalateRequest
-	(*PickerServiceEscalateResponse)(nil), // 4: qrouton.v1.PickerServiceEscalateResponse
-	(*PickerServiceLoadRequest)(nil),      // 5: qrouton.v1.PickerServiceLoadRequest
-	(*PickerServiceLoadResponse)(nil),     // 6: qrouton.v1.PickerServiceLoadResponse
-	(*PickerServiceConfirmRequest)(nil),   // 7: qrouton.v1.PickerServiceConfirmRequest
-	(*PickerServiceConfirmResponse)(nil),  // 8: qrouton.v1.PickerServiceConfirmResponse
-	(*PickerServiceCancelRequest)(nil),    // 9: qrouton.v1.PickerServiceCancelRequest
-	(*PickerServiceCancelResponse)(nil),   // 10: qrouton.v1.PickerServiceCancelResponse
-	(*PickerServiceAbortRequest)(nil),     // 11: qrouton.v1.PickerServiceAbortRequest
-	(*PickerServiceAbortResponse)(nil),    // 12: qrouton.v1.PickerServiceAbortResponse
-	(*RepoPick)(nil),                      // 13: qrouton.v1.RepoPick
+	(*HeldRepo)(nil),                     // 0: qrouton.v1.HeldRepo
+	(*PickerFields)(nil),                 // 1: qrouton.v1.PickerFields
+	(*PickerInput)(nil),                  // 2: qrouton.v1.PickerInput
+	(*PickerServiceLoadRequest)(nil),     // 3: qrouton.v1.PickerServiceLoadRequest
+	(*PickerServiceLoadResponse)(nil),    // 4: qrouton.v1.PickerServiceLoadResponse
+	(*PickerServiceConfirmRequest)(nil),  // 5: qrouton.v1.PickerServiceConfirmRequest
+	(*PickerServiceConfirmResponse)(nil), // 6: qrouton.v1.PickerServiceConfirmResponse
+	(*PickerServiceCancelRequest)(nil),   // 7: qrouton.v1.PickerServiceCancelRequest
+	(*PickerServiceCancelResponse)(nil),  // 8: qrouton.v1.PickerServiceCancelResponse
+	(*RepoPick)(nil),                     // 9: qrouton.v1.RepoPick
 }
 var file_qrouton_v1_picker_proto_depIdxs = []int32{
-	0,  // 0: qrouton.v1.PickerFields.repos:type_name -> qrouton.v1.HeldRepo
-	13, // 1: qrouton.v1.PickerInput.repos:type_name -> qrouton.v1.RepoPick
-	1,  // 2: qrouton.v1.PickerServiceLoadResponse.fields:type_name -> qrouton.v1.PickerFields
-	2,  // 3: qrouton.v1.PickerServiceConfirmRequest.input:type_name -> qrouton.v1.PickerInput
-	3,  // 4: qrouton.v1.PickerService.Escalate:input_type -> qrouton.v1.PickerServiceEscalateRequest
-	5,  // 5: qrouton.v1.PickerService.Load:input_type -> qrouton.v1.PickerServiceLoadRequest
-	7,  // 6: qrouton.v1.PickerService.Confirm:input_type -> qrouton.v1.PickerServiceConfirmRequest
-	9,  // 7: qrouton.v1.PickerService.Cancel:input_type -> qrouton.v1.PickerServiceCancelRequest
-	11, // 8: qrouton.v1.PickerService.Abort:input_type -> qrouton.v1.PickerServiceAbortRequest
-	4,  // 9: qrouton.v1.PickerService.Escalate:output_type -> qrouton.v1.PickerServiceEscalateResponse
-	6,  // 10: qrouton.v1.PickerService.Load:output_type -> qrouton.v1.PickerServiceLoadResponse
-	8,  // 11: qrouton.v1.PickerService.Confirm:output_type -> qrouton.v1.PickerServiceConfirmResponse
-	10, // 12: qrouton.v1.PickerService.Cancel:output_type -> qrouton.v1.PickerServiceCancelResponse
-	12, // 13: qrouton.v1.PickerService.Abort:output_type -> qrouton.v1.PickerServiceAbortResponse
-	9,  // [9:14] is the sub-list for method output_type
-	4,  // [4:9] is the sub-list for method input_type
-	4,  // [4:4] is the sub-list for extension type_name
-	4,  // [4:4] is the sub-list for extension extendee
-	0,  // [0:4] is the sub-list for field type_name
+	0, // 0: qrouton.v1.PickerFields.repos:type_name -> qrouton.v1.HeldRepo
+	9, // 1: qrouton.v1.PickerInput.repos:type_name -> qrouton.v1.RepoPick
+	1, // 2: qrouton.v1.PickerServiceLoadResponse.fields:type_name -> qrouton.v1.PickerFields
+	2, // 3: qrouton.v1.PickerServiceConfirmRequest.input:type_name -> qrouton.v1.PickerInput
+	3, // 4: qrouton.v1.PickerService.Load:input_type -> qrouton.v1.PickerServiceLoadRequest
+	5, // 5: qrouton.v1.PickerService.Confirm:input_type -> qrouton.v1.PickerServiceConfirmRequest
+	7, // 6: qrouton.v1.PickerService.Cancel:input_type -> qrouton.v1.PickerServiceCancelRequest
+	4, // 7: qrouton.v1.PickerService.Load:output_type -> qrouton.v1.PickerServiceLoadResponse
+	6, // 8: qrouton.v1.PickerService.Confirm:output_type -> qrouton.v1.PickerServiceConfirmResponse
+	8, // 9: qrouton.v1.PickerService.Cancel:output_type -> qrouton.v1.PickerServiceCancelResponse
+	7, // [7:10] is the sub-list for method output_type
+	4, // [4:7] is the sub-list for method input_type
+	4, // [4:4] is the sub-list for extension type_name
+	4, // [4:4] is the sub-list for extension extendee
+	0, // [0:4] is the sub-list for field type_name
 }
 
 func init() { file_qrouton_v1_picker_proto_init() }
@@ -745,7 +560,7 @@ func file_qrouton_v1_picker_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_qrouton_v1_picker_proto_rawDesc), len(file_qrouton_v1_picker_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   13,
+			NumMessages:   9,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

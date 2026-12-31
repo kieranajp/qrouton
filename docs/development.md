@@ -6,18 +6,13 @@ Run Make from the repository root. Start with `make help`. The
 
 ## Build the desktop
 
-Use Git, Make, [Go 1.27](../go.mod), Node.js 22 with npm, a C toolchain, and
-what the [GPUI build](../desktop/README.md#build-and-test) needs.
+Use Git, Make, [Go 1.27](../go.mod) and what the [GPUI build](../desktop/README.md#build-and-test) needs.
 On Ubuntu 24.04, install the [native dependencies used in CI](../.github/actions/setup-linux/action.yml).
-
-```sh
-sudo apt install build-essential pkg-config libgtk-4-dev libwebkitgtk-6.0-dev
-```
 
 On macOS use Xcode’s command line tools. Then on either platform run
 
 ```sh
-make build gpui-build
+make build window-build
 ./qrouton
 ```
 
@@ -27,9 +22,12 @@ shares the daemon.
 
 ## Install from source
 
-`make install` builds and installs `qrouton` and `qrouton-gpui` together in
-`~/.local/bin`. Set `BINDIR` to install elsewhere. Run `make uninstall` with
-the same destination to remove both executables.
+`make install` builds and installs `qrouton` in `~/.local/bin` and the window it
+opens, `qrouton-window`, in `~/.local/lib/qrouton`. Set `BINDIR` to move both.
+It also removes a `qrouton-gpui` that an earlier build left in that folder.
+Close windows from development builds first. One with the old name cannot
+reconnect or restart afterwards. Run `make uninstall` with the same destination
+to remove both.
 
 Neither touches the [systemd service](sessions.md#keep-the-daemon-running).
 If your service runs the installed binary, an idle daemon takes up a new
@@ -40,22 +38,10 @@ on by itself. Run `qrouton possess enable` from the build you want it to run.
 
 | Task | Edit | Rebuild |
 | --- | --- | --- |
-| Wails page or shared HTML | [Svelte and Vite sources](../internal/desktop/frontend/src/) | `make front` |
-| Bound methods, events or page constants | [Go services](../internal/desktop/services.go) or [bridge generator](../internal/desktop/bridge/main.go) | `go generate ./internal/desktop/bridge/` then `make front` |
 | Daemon API | [Protobuf schemas](../proto/qrouton/v1/), [Go adapters](../internal/api/) and affected clients | `make proto` then `make proto-check` |
 | Session instructions and runner setup | [Prompt sources](../prompts/), [scripts](../internal/launch/scripts/) or [runner definitions](../internal/launch/runner.go) | `make build` |
 
-`make front` installs the locked npm dependencies when needed and builds
-the pages into `internal/desktop/assets/` and `internal/share/assets/`.
-Go embeds these files at compile time. An empty tree breaks direct Go
-commands. The headless server still embeds the shared page.
-
-Commit regenerated Go under `internal/api/gen/` and bridge changes in
-`internal/desktop/frontend/src/lib/bridge/generated.js` with their sources.
-The bridge also generates the test palette. Leave built pages and the
-palette out of Git.
-The [page JSON tests](../internal/api/pagejson_test.go) cover the wire format
-that Wails reads. Check presence and 64-bit numbers when changing fields.
+Commit regenerated Go under `internal/api/gen/` with its sources.
 
 Keep one owner for each path, label or enum. Derive other copies from it.
 In Go put user-facing text in the package’s `strings.go`, define sentinel
@@ -64,49 +50,37 @@ errors in `errors.go` and wrap with `%w` so callers can match them.
 Default to no comment. Explain a surprising constraint in one line, two
 for a real trap. Leave out change history and pointers to other code.
 `make comment-check` checks the [mechanical limits](../comment-discipline.json)
-for Go and the frontend. Review the wording yourself.
+for Go. Review the wording yourself.
 
 ## Choose a test
 
-After `make front`, run the smallest check that exercises the change.
+Run the smallest check that exercises the change.
 
 - For a Go package, try `go test ./internal/session -run TestRepoStats`.
   Use `make test` for all Go packages without the race detector.
-- For Wails, run `npx playwright install chromium` once in
-  `internal/desktop/frontend/`. From the root, run `make front-check`
-  for Svelte checks and the unit and browser suites. To run just the
-  browser tests, first run `go generate ./internal/desktop/bridge/` from
-  the root to restore the fixture palette after a clean. Then run
-  `npm run test:browser` in the frontend directory.
 - For prompts, start with `go test ./prompts ./internal/launch ./internal/evalharness`.
   [Prompt evaluations](../eval/README.md) run authenticated CLIs, even
   with `--no-judge`. They are opt-in.
-- For GPUI or a shared protocol change, run `make gpui-check` for Rust
+- For GPUI or a shared protocol change, run `make window-check` for Rust
   tests and a private daemon integration run. For changes to how a window
-  recovers its daemon, run `make gpui-crash-check`. For changes to the build
-  split, `make gpui-boundary-check` builds the client and server separately.
+  recovers its daemon, run `make window-crash-check`.
 
 Tests never reach your own systemd, shell or daemon. `testenv` puts stand-ins
 in their place, and a lookup that misses them panics. The `service` job in CI
 runs the real ones on a throwaway account.
 
 `make check` checks protobuf generation, comments, Go tests under the race
-detector, vet, the desktop build, frontend checks, formatting and whitespace.
-`make ci` adds Rust probe and headless checks and needs Rust and Docker.
+detector, vet, the launcher build, formatting and whitespace. `make ci` adds
+the headless check and needs Docker. The race detector needs a C compiler.
 [CI](../.github/workflows/ci.yml) runs GPUI and Ubuntu packaging separately.
 
 ## Inspect the interface
 
-**Wails.** Run `QROUTON_INSPECT=1 ./qrouton --desktop wails` after `make build`. Right-click
-to inspect the webview. Production builds omit the inspector. Inspect mode
-logs WebGL renderer creation, loss and fallback to
-`~/.cache/qrouton/webgl.jsonl` or under `$XDG_CACHE_HOME`.
-
-**GPUI.** Follow the [desktop build instructions](../desktop/README.md#build-and-test)
-for Rust, protoc and platform prerequisites. Use `make gpui-run` for a
+Follow the [desktop build instructions](../desktop/README.md#build-and-test)
+for Rust, protoc and platform prerequisites. Use `make window-run` for a
 disposable workbench or [launch the local desktop](../desktop/README.md#create-or-resume-a-session)
 with real sessions. The [design guide](qrouton-design-guide.md) describes
-the intended interface during migration. The New look boards govern drawn
+the intended interface. The New look boards govern drawn
 screens except for [Known corrections](qrouton-design-guide.md#known-corrections).
 Use the guide for details the boards omit and preserve existing behaviour
 where both are silent.
@@ -115,32 +89,31 @@ where both are silent.
 
 On Linux, `build/linux/upgrade-sandbox.sh OLD NEW` opens a shell that cannot
 reach your daemon, agents or systemd. Each argument is a folder holding
-`qrouton`, and `qrouton-gpui` if that build has one. Run `install-new`
+`qrouton`, and `qrouton-window` if that build has one. Run `install-new`
 inside to replace the old programs as a package manager would. It needs
 `bwrap`. Run it with `--self-test` first to check the isolation.
 
 ## Check packaging
 
-`make app` builds the macOS app and `make archive` packages it. Add
-`WITH_GPUI=1` to put `qrouton-gpui` in the app too, as releases do. That needs
-the [tools CI installs](../.github/actions/setup-macos-gpui/action.yml), and
-either `VERSION` or a clean checkout.
-`make app-check` builds and checks the app, given the same variables. A
-manual CI run keeps an app with both programs for 14 days.
+`make app` builds the macOS app and `make archive` packages it. They need the
+[tools CI installs](../.github/actions/setup-macos-window/action.yml), and either
+`VERSION` or a clean checkout. `make app-check` builds and checks the app.
+The window sets the oldest macOS the app runs on. Go stamps the launcher with
+an older one. CI builds the app for a release and on a manual run, which keeps
+it for 14 days. Pull requests only run the Go tests on macOS.
 
-On Ubuntu 24.04 use `make deb-check`. Add `WITH_GPUI=1` for a package with
-both programs, which needs protoc, Rust, the GPUI packages in the
-[CI setup](../.github/actions/setup-linux/action.yml) and `cargo-about` 0.9.3.
+On Ubuntu 24.04 use `make deb-check`, which needs protoc, Rust, the packages in
+the [CI setup](../.github/actions/setup-linux/action.yml) and `cargo-about` 0.9.3.
 It collects the notices of the linked crates. A licence missing from
 [about.toml](../desktop/about.toml) stops the build. So does a crate update
 that changes a licence file listed there.
 
-`build/linux/verify-desktop.sh PACKAGE` needs Docker and a package with both
-programs, numbered above 0.21.0. It opens GPUI windows in containers and
-upgrades the published 0.21.0 to that package while an agent runs. Screenshots
-go beside the package. CI runs it on `main`, on pull requests that touch `desktop/`,
-`rpc-rs/`, `proto/`, `build/` or `.github/`, and on a manual run, which also
-keeps the package for 14 days.
+`build/linux/verify-desktop.sh PACKAGE` needs Docker and a package numbered above
+0.21.0. It opens windows in containers, upgrades the published 0.21.0 to that
+package while an agent runs, and opens a 0.21.0 window on the new daemon.
+Screenshots go beside the package. CI runs it on `main`, on pull requests that
+touch `desktop/`, `rpc-rs/`, `proto/`, `build/`, `.github/` or the launcher’s own
+Go files, and on a manual run, which also keeps the package for 14 days.
 
 For the two static Linux archives use
 `make headless`. Packages built without `VERSION` use 0.0.0 and skip update

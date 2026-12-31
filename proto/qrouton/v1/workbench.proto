@@ -11,12 +11,9 @@ service WorkbenchService {
   // every other call. Subscribe within the grace period and reuse that id to
   // reconnect. A new stream replaces the old one. After expiry, repeat Hello.
   rpc Hello(HelloRequest) returns (HelloResponse);
-  // Offer routes a ticket opened from outside the window.
-  rpc Offer(WorkbenchServiceOfferRequest) returns (WorkbenchServiceOfferResponse);
-  // CurrentSession names the root of the session on screen, or none.
+  // CurrentSession names the root of the session on screen, or none. A window from
+  // release 0.21.0 calls it as it opens, and exits if the call fails.
   rpc CurrentSession(WorkbenchServiceCurrentSessionRequest) returns (WorkbenchServiceCurrentSessionResponse);
-  // OpenSession boots the session at root and puts it on screen.
-  rpc OpenSession(WorkbenchServiceOpenSessionRequest) returns (WorkbenchServiceOpenSessionResponse);
   // CheckPlacement looks for misplaced thoughts folders in the background.
   rpc CheckPlacement(WorkbenchServiceCheckPlacementRequest) returns (WorkbenchServiceCheckPlacementResponse);
 }
@@ -42,27 +39,11 @@ message HelloResponse {
   uint32 window_count = 6;
 }
 
-message WorkbenchServiceOfferRequest {
-  string url = 1;
-  string prompt = 2;
-}
-
-message WorkbenchServiceOfferResponse {
-  string outcome = 1;
-}
-
 message WorkbenchServiceCurrentSessionRequest {}
 
 message WorkbenchServiceCurrentSessionResponse {
   bytes root = 1;
 }
-
-message WorkbenchServiceOpenSessionRequest {
-  bytes root = 1;
-  bool resume = 2;
-}
-
-message WorkbenchServiceOpenSessionResponse {}
 
 message WorkbenchServiceCheckPlacementRequest {}
 

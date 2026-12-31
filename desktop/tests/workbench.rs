@@ -1,8 +1,8 @@
-use qrouton_gpui::session::{DESKTOP, Session};
 use qrouton_rpc::{
     Caller, PROTOCOL,
     v1::{self, event::Payload},
 };
+use qrouton_window::session::{DESKTOP, Session};
 use std::{
     env,
     path::{Path, PathBuf},
@@ -16,7 +16,7 @@ mod saves;
 
 fn socket() -> PathBuf {
     env::var_os("QROUTON_GPUI_SOCKET")
-        .expect("use make gpui-check")
+        .expect("use make window-check")
         .into()
 }
 
@@ -168,7 +168,7 @@ async fn expired_client_gets_a_new_identity_and_keeps_its_session() {
     // A resumed window recovers its private zoom. A new identity starts at the configured size.
     let initial = session.view.ui_scale.unwrap();
     session
-        .adjust_scale(&mut conn, qrouton_gpui::session::Zoom::In)
+        .adjust_scale(&mut conn, qrouton_window::session::Zoom::In)
         .await
         .unwrap();
     assert_eq!(session.view.ui_scale, Some(initial));
@@ -185,14 +185,14 @@ async fn expired_client_gets_a_new_identity_and_keeps_its_session() {
     assert_eq!(session.view.chrome.slug, "orchard");
 }
 
-use qrouton_gpui::{
+use qrouton_rpc::v1::{
+    terminal_service_client::TerminalServiceClient, window_service_client::WindowServiceClient,
+};
+use qrouton_window::{
     session::{
         Action, Choice, ChoiceResult, Commands, Endpoint, Mode, Slot, State, View, channels,
     },
     terminal::{Size, Target},
-};
-use qrouton_rpc::v1::{
-    terminal_service_client::TerminalServiceClient, window_service_client::WindowServiceClient,
 };
 use tokio::{sync::watch, task::JoinHandle, time::timeout};
 
@@ -509,7 +509,7 @@ fn forward(path: &std::path::Path) -> (PathBuf, JoinHandle<()>) {
 async fn replacement_socket_discards_drafts_and_requires_explicit_resume() {
     let path = PathBuf::from(env::var_os("QROUTON_GPUI_REPLACE").unwrap());
     let (relay, bridge) = forward(&path);
-    let endpoint = Endpoint::launched(relay.clone(), Some("startup notice".into())).unwrap();
+    let endpoint = Endpoint::published(relay.clone(), launcher(), Some("startup notice".into()));
     let mut client = Desktop::connect(endpoint, Mode::Normal).await;
     assert_eq!(
         client.views.borrow().notice.as_deref(),
@@ -542,7 +542,7 @@ async fn replacement_socket_discards_drafts_and_requires_explicit_resume() {
     );
     assert_eq!(
         dashboard.notice.as_deref(),
-        Some(qrouton_gpui::strings::REPLACED)
+        Some(qrouton_window::strings::REPLACED)
     );
     let mut inspector = DESKTOP.connect(&replacement, None, 0, "").await.unwrap();
     assert_eq!(
@@ -596,9 +596,14 @@ async fn retry_during_grace_releases_the_retained_grant_and_resumes_as_observer(
     owner.shutdown().await;
 }
 
+/// The qrouton that the test put beside this program.
+fn launcher() -> PathBuf {
+    env::current_exe().unwrap().with_file_name("qrouton")
+}
+
 fn remote_endpoint() -> Endpoint {
     let socket = PathBuf::from(env::var_os("QROUTON_GPUI_REMOTE").unwrap());
-    Endpoint::remote(&socket, "forge", None).unwrap()
+    Endpoint::linked(&socket, "forge", launcher(), None)
 }
 
 // Catches a dropped link that costs a remote window its terminal or its place at
@@ -658,7 +663,7 @@ async fn remote_window_waits_to_be_killed() {
 /// Each opens the next through the launcher beside it, as the picker does.
 #[tokio::test]
 async fn remote_window_swaps_there_and_back() {
-    use qrouton_gpui::{
+    use qrouton_window::{
         link::Down,
         machine::Machine,
         machines::{Order, Step, Swap},
@@ -668,10 +673,10 @@ async fn remote_window_swaps_there_and_back() {
     let host = env::var("QROUTON_TRIP_HOST").unwrap_or_default();
     let place = if host.is_empty() { "here" } else { "there" };
     let endpoint = match place {
-        "here" => Endpoint::launched(endpoint, None),
-        _ => Endpoint::remote(&endpoint, &host, None),
+        "here" => Endpoint::published(endpoint, launcher(), None),
+        _ => Endpoint::linked(&endpoint, &host, launcher(), None),
     };
-    let mut desktop = Desktop::connect(endpoint.unwrap(), Mode::Normal).await;
+    let mut desktop = Desktop::connect(endpoint, Mode::Normal).await;
     if let Some(ready) = env::var_os("QROUTON_TRIP_READY") {
         std::fs::write(ready, "1").unwrap();
     }
@@ -779,7 +784,7 @@ async fn ordinary_input_takes_control_once_and_fences_old_bursts_on_the_same_chi
         .await;
     assert_eq!(output.current().unwrap().target, watching);
     // A slow observer must parse the first line at 83 columns and the next at 86.
-    let mut slow = qrouton_gpui::terminal::Terminal::new(
+    let mut slow = qrouton_window::terminal::Terminal::new(
         driver.id.clone(),
         driver.lifetime.clone(),
         Size::default(),
@@ -1102,7 +1107,7 @@ async fn ordered_document_updates_keep_per_client_positions_and_ignore_late_cont
     assert_eq!(other.documents[&id].line, 7);
     for (view, phase) in [(&revised, "3b"), (&other, "4b")] {
         let d = &view.documents[&id];
-        let a = qrouton_gpui::artifacts::Artifact::parse(d);
+        let a = qrouton_window::artifacts::Artifact::parse(d);
         assert!(
             a.sections
                 .iter()
@@ -1454,7 +1459,7 @@ async fn vanished_tab_keeps_provider_writable() {
 
 #[tokio::test]
 async fn zoom_is_private_and_keeps_the_same_provider_grant() {
-    use qrouton_gpui::session::Zoom;
+    use qrouton_window::session::Zoom;
     const SOCKET: &str = "QROUTON_GPUI_SCALE";
     let mut driver = Desktop::open(SOCKET, "harbour").await;
     let mut observer = Desktop::dashboard(SOCKET, Mode::Normal).await;
@@ -1512,7 +1517,7 @@ impl Desktop {
 
 #[tokio::test]
 async fn concurrent_review_preserves_drafts_rejects_stale_saves_and_sends_only_with_control() {
-    use qrouton_gpui::{
+    use qrouton_window::{
         answers::Answers,
         artifacts::{Answer, Artifact},
         session::Review,
@@ -1838,7 +1843,7 @@ async fn diagram_replies_and_visible_lines_expire_with_their_request_and_epoch()
         .await;
     let drawings = rendered.diagrams.get_mut(&id).unwrap();
     let line = doc.text.lines().position(|l| l == "```d2").unwrap() as i32 + 1;
-    let drawing = qrouton_gpui::svg::Drawing::parse(&drawings.drawings[&line].svg).unwrap();
+    let drawing = qrouton_window::svg::Drawing::parse(&drawings.drawings[&line].svg).unwrap();
     assert_eq!(drawing.families(), ["Inter".to_owned()].into());
     let (width, _) = drawing.size();
     let image = drawing.image(width * 2.).unwrap();
@@ -1920,13 +1925,27 @@ async fn diagram_replies_and_visible_lines_expire_with_their_request_and_epoch()
     client.shutdown().await;
 }
 
+/// Offers a ticket over the daemon's control socket, as a launch does.
+fn offer_ticket(grpc: &Path, url: &str) -> Result<String, String> {
+    use std::io::{BufRead, BufReader, Write};
+    let mut socket = std::os::unix::net::UnixStream::connect(grpc.with_extension("sock")).unwrap();
+    let request = serde_json::json!({"op": "open-ticket", "ticket": {"url": url}});
+    writeln!(socket, "{request}").unwrap();
+    let mut answer = String::new();
+    BufReader::new(socket).read_line(&mut answer).unwrap();
+    let answer: serde_json::Value = serde_json::from_str(&answer).unwrap();
+    match answer["error"].as_str() {
+        Some(error) => Err(error.into()),
+        None => Ok(answer["outcome"].as_str().unwrap_or_default().into()),
+    }
+}
+
 #[tokio::test]
 async fn first_run_ticket_ownership_empty_draft_refusal_clone_retry_roles_and_cleanup() {
     use v1::{
         assembly_service_client::AssemblyServiceClient,
         first_run_service_client::FirstRunServiceClient,
-        picker_service_client::PickerServiceClient, session_service_client::SessionServiceClient,
-        workbench_service_client::WorkbenchServiceClient,
+        session_service_client::SessionServiceClient,
     };
     let path = PathBuf::from(env::var_os("QROUTON_GPUI_SETUP").unwrap());
     let mut desktop = Desktop::dashboard("QROUTON_GPUI_SETUP", Mode::Normal).await;
@@ -1948,7 +1967,7 @@ async fn first_run_ticket_ownership_empty_draft_refusal_clone_retry_roles_and_cl
         .unwrap();
     desktop.wait(|v| !v.chrome.welcoming).await;
     let peer = Caller {
-        name: "wails",
+        name: "another",
         ..DESKTOP
     }
     .subscribe(&path, None, 0, "", &["window"], true)
@@ -1956,7 +1975,7 @@ async fn first_run_ticket_ownership_empty_draft_refusal_clone_retry_roles_and_cl
     .unwrap();
     // A second stale editor draft must reach the daemon and return a conflict.
     {
-        use qrouton_gpui::settings::{input_from, save_changes};
+        use qrouton_window::settings::{input_from, save_changes};
         let load = || async {
             v1::settings_service_client::SettingsServiceClient::new(chan.clone())
                 .load(id.request(v1::SettingsServiceLoadRequest {}))
@@ -1999,23 +2018,11 @@ async fn first_run_ticket_ownership_empty_draft_refusal_clone_retry_roles_and_cl
         assert!(!conflict.details().is_empty());
         assert_eq!(load().await.editor, original.editor);
     }
-    let mut workbench = WorkbenchServiceClient::new(chan.clone());
     let mut assembly = AssemblyServiceClient::new(chan.clone());
     let mut other = AssemblyServiceClient::new(peer.channel.clone());
     let ticket = "https://github.com/fixture/api/issues/42";
     for _ in 0..2 {
-        assert_eq!(
-            workbench
-                .offer(id.request(v1::WorkbenchServiceOfferRequest {
-                    url: ticket.into(),
-                    ..Default::default()
-                }))
-                .await
-                .unwrap()
-                .into_inner()
-                .outcome,
-            "queued"
-        );
+        assert_eq!(offer_ticket(&path, ticket).unwrap(), "queued");
     }
     assert!(
         assembly
@@ -2059,15 +2066,7 @@ async fn first_run_ticket_ownership_empty_draft_refusal_clone_retry_roles_and_cl
             .await
             .is_err()
     );
-    assert!(
-        workbench
-            .offer(id.request(v1::WorkbenchServiceOfferRequest {
-                url: ticket.into(),
-                ..Default::default()
-            }))
-            .await
-            .is_err()
-    );
+    assert!(offer_ticket(&path, ticket).is_err());
     let repo = |id: &str, role: &str| v1::RepoPick {
         id: format!("fixture/{id}"),
         role: role.into(),
@@ -2119,22 +2118,6 @@ async fn first_run_ticket_ownership_empty_draft_refusal_clone_retry_roles_and_cl
                     .any(|row| row.slug == scratch && row.profile == "offline")
         })
         .await;
-    let mut picker = PickerServiceClient::new(chan.clone());
-    picker
-        .escalate(id.request(v1::PickerServiceEscalateRequest {
-            slug: scratch.clone(),
-        }))
-        .await
-        .unwrap();
-    let request_id = desktop.wait(|v| v.chrome.picker).await.chrome.picker_id;
-    picker
-        .cancel(id.request(v1::PickerServiceCancelRequest {
-            slug: scratch.clone(),
-            request_id,
-        }))
-        .await
-        .unwrap();
-    desktop.wait(|v| !v.chrome.picker).await;
     let seed = assembly
         .begin(id.request(v1::AssemblyServiceBeginRequest {}))
         .await
@@ -2197,11 +2180,7 @@ async fn first_run_ticket_ownership_empty_draft_refusal_clone_retry_roles_and_cl
         .unwrap();
     assert!(!root.exists());
     assert!(path.parent().unwrap().join(&scratch).exists());
-    let request = v1::WorkbenchServiceOfferRequest {
-        url: ticket.into(),
-        ..Default::default()
-    };
-    workbench.offer(id.request(request)).await.unwrap();
+    offer_ticket(&path, ticket).unwrap();
     let interrupted = other
         .begin(peer.identity.request(v1::AssemblyServiceBeginRequest {}))
         .await
@@ -2250,7 +2229,7 @@ fn raw_socket_arguments_cannot_open_an_unlaunched_desktop() {
     let dir = tempfile::tempdir().unwrap();
     let socket = dir.path().join("host.grpc");
     for name in [None, Some("window-1")] {
-        let output = std::process::Command::new(env!("CARGO_BIN_EXE_qrouton-gpui"))
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_qrouton-window"))
             .arg(&socket)
             .args(name)
             .output()
@@ -2258,21 +2237,21 @@ fn raw_socket_arguments_cannot_open_an_unlaunched_desktop() {
         assert!(!output.status.success());
         assert_eq!(
             String::from_utf8_lossy(&output.stderr).trim(),
-            qrouton_gpui::strings::USAGE
+            qrouton_window::strings::USAGE
         );
     }
     // Catches a host that is dropped, which would open this computer's daemon.
     for host in [&["--host"][..], &["--host", ""], &["--hots", "forge"]] {
-        let output = std::process::Command::new(env!("CARGO_BIN_EXE_qrouton-gpui"))
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_qrouton-window"))
             .arg(&socket)
-            .args(["window-1", "--start", ""])
+            .args(["window-1", "--start", "", "--launcher", "/bin/qrouton"])
             .args(host)
             .output()
             .unwrap();
         assert_eq!(output.status.code(), Some(1));
         assert_eq!(
             String::from_utf8_lossy(&output.stderr).trim(),
-            qrouton_gpui::strings::USAGE
+            qrouton_window::strings::USAGE
         );
     }
 }
@@ -2285,9 +2264,9 @@ fn startup_with_full_stderr_returns_failure_without_panicking() {
         .write(true)
         .open("/dev/full")
         .unwrap();
-    let status = std::process::Command::new(env!("CARGO_BIN_EXE_qrouton-gpui"))
+    let status = std::process::Command::new(env!("CARGO_BIN_EXE_qrouton-window"))
         .arg(dir.path().join("host.grpc"))
-        .args(["window-1", "--start", ""])
+        .args(["window-1", "--start", "", "--launcher", "/bin/qrouton"])
         .stderr(full)
         .status()
         .unwrap();
@@ -2298,7 +2277,7 @@ fn startup_with_full_stderr_returns_failure_without_panicking() {
 #[gpui::test]
 fn dragging_a_session_asks_the_daemon_to_move_it(cx: &mut gpui::TestAppContext) {
     use gpui::{Modifiers, MouseButton::Left, point, px};
-    use qrouton_gpui::window::Workbench;
+    use qrouton_window::window::Workbench;
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -2356,7 +2335,7 @@ fn dragging_a_session_asks_the_daemon_to_move_it(cx: &mut gpui::TestAppContext) 
 #[gpui::test]
 fn clean_up_after_a_failed_check_spares_files_it_then_finds(cx: &mut gpui::TestAppContext) {
     use gpui::{Modifiers, MouseButton};
-    use qrouton_gpui::{strings, window::Workbench};
+    use qrouton_window::{strings, window::Workbench};
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -2441,7 +2420,7 @@ fn clean_up_after_a_failed_check_spares_files_it_then_finds(cx: &mut gpui::TestA
 // Catches a report whose text changes on its way here, and a cancel that never reaches the daemon.
 #[gpui::test]
 fn a_queued_bug_report_can_be_read_and_cancelled(cx: &mut gpui::TestAppContext) {
-    use qrouton_gpui::window::Workbench;
+    use qrouton_window::window::Workbench;
     const SOCKET: &str = "QROUTON_GPUI_REPORT";
     const TITLE: &str = "Reload leaves a closed tab on screen";
     const BODY: &str = "First line.\n\n![shot](https://example.com/shot.png)\n\t<b>“quoted”</b>\n";
@@ -2509,7 +2488,7 @@ fn a_queued_bug_report_can_be_read_and_cancelled(cx: &mut gpui::TestAppContext) 
 /// Ends turns in "harbour" while "orchard" is on screen, and checks what the stand-in player was given.
 #[cfg(target_os = "linux")]
 fn chimes_play(cx: &mut gpui::TestAppContext, turns: usize, line: &str, state: &str, file: &str) {
-    use qrouton_gpui::window::Workbench;
+    use qrouton_window::window::Workbench;
     // The client runs on its own threads, as in the app. Sharing this one slows it until the daemon always wins.
     cx.executor().allow_parking();
     let rt = tokio::runtime::Builder::new_multi_thread()
@@ -2608,7 +2587,7 @@ fn an_agent_that_calls_notify_off_screen_plays_the_needs_you_sound_once(
 
 #[gpui::test]
 fn picker_enter_replaces_query_and_retains_role_after_resize(cx: &mut gpui::TestAppContext) {
-    use qrouton_gpui::window::Workbench;
+    use qrouton_window::window::Workbench;
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -2659,7 +2638,7 @@ fn picker_enter_replaces_query_and_retains_role_after_resize(cx: &mut gpui::Test
         rt.block_on(async { tokio::time::sleep(Duration::from_millis(5)).await });
         cx.run_until_parked();
     };
-    assert!(refused.contains(qrouton_gpui::strings::CHOOSE_AGENT));
+    assert!(refused.contains(qrouton_window::strings::CHOOSE_AGENT));
     assert_eq!(
         cx.debug_bounds("search").unwrap().size.height,
         gpui::px(34.)
@@ -2716,7 +2695,7 @@ fn settings_preserves_cross_page_drafts_and_close_focus_while_managing_profiles_
     cx: &mut gpui::TestAppContext,
 ) {
     use gpui::{VisualTestContext, px, size};
-    use qrouton_gpui::{platform, window::Workbench};
+    use qrouton_window::{platform, window::Workbench};
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -2740,7 +2719,7 @@ fn settings_preserves_cross_page_drafts_and_close_focus_while_managing_profiles_
     let window = main
         .windows()
         .into_iter()
-        .find(|w| w.downcast::<qrouton_gpui::settings::Settings>().is_some())
+        .find(|w| w.downcast::<qrouton_window::settings::Settings>().is_some())
         .expect("Settings window");
     let cx = &mut VisualTestContext::from_window(window, main);
     cx.simulate_accessibility_activation();
@@ -3105,7 +3084,7 @@ async fn gallery_updates_host_without_selecting_another_view_and_reopens_with_fr
 // The daemon guards the session's folder. The client only decides what to ask for.
 #[tokio::test]
 async fn deck_media_checks_type_size_path_and_deck_flag() {
-    use qrouton_gpui::slides::{Deck, Probe};
+    use qrouton_window::slides::{Deck, Probe};
     use serde_json::json;
     const SOCKET: &str = "QROUTON_GPUI_DECK";
     let path = PathBuf::from(env::var_os(SOCKET).unwrap());
@@ -3217,7 +3196,7 @@ async fn a_window_opens_on_its_session_and_an_unknown_one_opens_the_dashboard() 
     use qrouton_rpc::v1::update_service_client::UpdateServiceClient;
     for (slug, shown) in [("harbour", "harbour"), ("missing", "")] {
         let socket = PathBuf::from(env::var_os("QROUTON_GPUI_SESSION").unwrap());
-        let endpoint = Endpoint::launched(socket, Some("not reopened".into())).unwrap();
+        let endpoint = Endpoint::published(socket, launcher(), Some("not reopened".into()));
         let (_commands, mut views, task) =
             channels(endpoint.opening_on(Some(slug.into())), Mode::Normal);
         let worker = tokio::spawn(task);

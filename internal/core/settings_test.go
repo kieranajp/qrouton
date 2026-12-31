@@ -10,7 +10,6 @@ import (
 	"reflect"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -550,13 +549,7 @@ func TestSettingsSaveDoesNotWakeChromeWhenConfigWriteFails(t *testing.T) {
 	cfg := &config.Config{Orgs: []string{"acme"}, Root: root}
 	s := testSettings(t, cfg, nil, nil, nil)
 	wakes := 0
-	orgEvents := 0
 	s.wakeChrome = func() { wakes++ }
-	s.events = emitFunc(func(event string, _ any) {
-		if event == orgsChangedName {
-			orgEvents++
-		}
-	})
 
 	stickers := defaultStickers()
 	stickers[0].Label = "Priority"
@@ -567,9 +560,6 @@ func TestSettingsSaveDoesNotWakeChromeWhenConfigWriteFails(t *testing.T) {
 	}
 	if wakes != 0 {
 		t.Fatalf("failed config write woke chrome %d times", wakes)
-	}
-	if orgEvents != 0 {
-		t.Fatalf("failed config write emitted %d org events", orgEvents)
 	}
 	if cfg.Stickers != nil {
 		t.Fatalf("failed config write changed live stickers to %#v", cfg.Stickers)
@@ -742,122 +732,6 @@ func TestSettingsSaveRestartRequiredComparesNormalisedRootsAndClearsOnRevert(t *
 	}
 	if result.RestartRequired {
 		t.Fatal("typing the live root back did not clear the restart flag")
-	}
-}
-
-func TestSettingsSaveAnnouncesOrgsThatChanged(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	cfg := &config.Config{Orgs: []string{"acme"}, Root: t.TempDir()}
-	var announced [][]string
-	s := testSettings(t, cfg, nil, nil, nil)
-	s.events = emitFunc(func(event string, payload any) {
-		if event == orgsChangedName {
-			announced = append(announced, payload.([]string))
-		}
-	})
-
-	if _, err := s.Save(&qroutonv1.SettingsInput{
-		Orgs: []string{"acme", "other"}, Root: cfg.Root, Stickers: stickerMessages(defaultStickers()),
-	}); err != nil {
-		t.Fatalf("Save: %v", err)
-	}
-	if _, err := s.Save(&qroutonv1.SettingsInput{
-		Orgs: []string{"acme", "other"}, Root: cfg.Root, Stickers: stickerMessages(defaultStickers()),
-	}); err != nil {
-		t.Fatalf("Save: %v", err)
-	}
-
-	want := [][]string{{"acme", "other"}}
-	if !reflect.DeepEqual(announced, want) {
-		t.Fatalf("announced = %#v, want %#v — once, for the save that changed them", announced, want)
-	}
-}
-
-func TestOverlappingSettingsSavesAnnounceOrgsInCommitOrder(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	root := t.TempDir()
-	cfg := &config.Config{Orgs: []string{"initial"}, Root: root}
-	var mu sync.Mutex
-	var announced [][]string
-	firstEmitting := make(chan struct{})
-	releaseFirst := make(chan struct{})
-	first := testSettings(t, cfg, nil, nil, nil)
-	first.events = emitFunc(func(event string, payload any) {
-		if event != orgsChangedName {
-			return
-		}
-		mu.Lock()
-		announced = append(announced, append([]string(nil), payload.([]string)...))
-		mu.Unlock()
-		close(firstEmitting)
-		<-releaseFirst
-	})
-	secondStarted := make(chan struct{})
-	second := testSettings(t, cfg, nil, nil, nil)
-	second.events = emitFunc(func(event string, payload any) {
-		if event != orgsChangedName {
-			return
-		}
-		mu.Lock()
-		announced = append(announced, append([]string(nil), payload.([]string)...))
-		mu.Unlock()
-	})
-
-	firstDone := make(chan error, 1)
-	go func() {
-		_, err := first.Save(&qroutonv1.SettingsInput{
-			Orgs: []string{"first"}, Root: root,
-			Stickers: stickerMessages(defaultStickers()),
-		})
-		firstDone <- err
-	}()
-	<-firstEmitting
-	secondDone := make(chan error, 1)
-	go func() {
-		close(secondStarted)
-		_, err := second.Save(&qroutonv1.SettingsInput{
-			Orgs: []string{"second"}, Root: root, Editor: "code",
-			Stickers: stickerMessages(defaultStickers()),
-		})
-		secondDone <- err
-	}()
-	<-secondStarted
-	requireBlocked(t, secondDone, "second Settings save")
-	mu.Lock()
-	beforeRelease := append([][]string(nil), announced...)
-	mu.Unlock()
-	if !reflect.DeepEqual(beforeRelease, [][]string{{"first"}}) {
-		t.Fatalf("announced before first notification completed = %#v", beforeRelease)
-	}
-
-	close(releaseFirst)
-	if err := <-firstDone; err != nil {
-		t.Fatal(err)
-	}
-	if err := <-secondDone; err != nil {
-		t.Fatal(err)
-	}
-	mu.Lock()
-	got := append([][]string(nil), announced...)
-	mu.Unlock()
-	want := [][]string{{"first"}, {"second"}}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("announced = %#v, want commit order %#v", got, want)
-	}
-	live := cfg.Snapshot()
-	raw, err := os.ReadFile(config.Path())
-	if err != nil {
-		t.Fatal(err)
-	}
-	var disk config.Config
-	if err := json.Unmarshal(raw, &disk); err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(live.Orgs, []string{"second"}) || !reflect.DeepEqual(disk.Orgs, live.Orgs) || !reflect.DeepEqual(got[len(got)-1], live.Orgs) {
-		t.Fatalf("last event/disk/live orgs = %#v / %#v / %#v", got[len(got)-1], disk.Orgs, live.Orgs)
-	}
-	if !reflect.DeepEqual(disk.Editor, []string{"code"}) || !reflect.DeepEqual(live.Editor, disk.Editor) {
-		t.Fatalf("final disk/live editor = %#v / %#v", disk.Editor, live.Editor)
 	}
 }
 
@@ -1651,15 +1525,14 @@ func TestConcurrentSettingsMergeDisjointAndIdenticalEditsButRefuseConflictsAtomi
 				if want.Editor == "zed   {path}" {
 					want.Editor = "zed {path}"
 				}
-				expected := []string{orgsChangedName, uiScaleName}
-				if reverse {
-					slices.Reverse(expected)
-				}
+				expected := []string{uiScaleName}
 				if kind == "conflict" {
 					if !errors.Is(err, ErrSettingsChanged) {
 						t.Fatalf("conflict = %v", err)
 					}
-					expected = expected[:1]
+					if !reverse {
+						expected = nil
+					}
 				} else {
 					if err != nil {
 						t.Fatal(err)

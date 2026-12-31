@@ -271,8 +271,7 @@ func (w *Windows) ReportViewport(id string, report ViewportReport) error {
 	return w.documents.report(id, report)
 }
 
-// Close serves the agent's window tool and the tab strip's close control. Wails
-// binds exported methods only, so unexporting this silently breaks the tab.
+// Close serves the agent's window tool and the tab strip's close control.
 func (w *Windows) Close(id string) error {
 	window, ok := w.window(id)
 	if !ok {

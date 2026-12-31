@@ -1,11 +1,11 @@
 use gpui::{AnyWindowHandle, Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext};
-use qrouton_gpui::{
+use qrouton_rpc::v1::{Document, SessionRow, Tab};
+use qrouton_window::{
     commands::Destination,
     session::{self, Mode, State, View},
     terminal::{Size, Terminal},
     window::Workbench,
 };
-use qrouton_rpc::v1::{Document, SessionRow, Tab};
 use std::{path::PathBuf, sync::Arc, time::Duration};
 use tokio::sync::watch;
 

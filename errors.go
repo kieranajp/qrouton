@@ -7,16 +7,14 @@ import (
 )
 
 var (
-	errDesktop         = errors.New("unknown desktop, use --desktop gpui or --desktop wails")
-	errGPUIUnsupported = errors.New("unexpected arguments for the GPUI desktop")
-	errGPUIHost        = errors.New("--host needs --desktop gpui and accepts no other options")
-	errGPUISession     = errors.New("--session and --notice need --desktop gpui")
-	errGPUIResolve     = errors.New("--gpui-endpoint and --gpui-revive accept no other options")
-	errGPUIAbsent      = errors.New("no workbench is running, start qrouton first")
-	errGPUILegacy      = errors.New("this workbench has no published gRPC endpoint, use qrouton --desktop wails")
-	errGPUIMissing     = errors.New("qrouton-gpui is not installed beside qrouton")
-	errGPUIBinary      = errors.New("the qrouton-gpui beside qrouton must be an executable file that only you or root can change")
-	errNoDisplay       = errors.New("there is no display to open a window on, because WAYLAND_DISPLAY and DISPLAY are both unset and no desktop answers on wayland-0; qrouton possess leaves a daemon running here without one")
+	errWindowHost    = errors.New("--host accepts no other options")
+	errWindowResolve = errors.New("--window-endpoint and --window-revive accept no other options")
+	errWindowAbsent  = errors.New("no workbench is running, start qrouton first")
+	errWindowLegacy  = errors.New("the qrouton that is running is too old for this window; quit it, then open qrouton again")
+	errWindowMissing = errors.New("this qrouton has no window installed; qrouton possess leaves a daemon running here without one")
+	errWindowBinary  = errors.New("the window installed with qrouton must be an executable file that only you or root can change")
+	errNoDisplay     = errors.New("there is no display to open a window on, because WAYLAND_DISPLAY and DISPLAY are both unset and no desktop answers on wayland-0; qrouton possess leaves a daemon running here without one")
+	errOldWindow     = errors.New("This window is from an older qrouton. Close it and run qrouton again")
 )
 
 var (
@@ -45,7 +43,7 @@ var (
 	errRestartRootMoves = errors.New("the sessions folder has changed in the settings, and the new daemon would not find the running sessions there; finish or unload them first")
 	errRestartUnread    = errors.New("the list of sessions to reopen did not reach the new daemon")
 	errCannotReopen     = errors.New("it is too old to reopen your sessions; finish or unload them first")
-	errUnfinished       = errors.New("the qrouton-gpui beside it is of another build; finish the install, then try again")
+	errUnfinished       = errors.New("the window installed with it is of another build; finish the install, then try again")
 	errRestartStarting  = errors.New("a session is still being started or opened; try again in a moment")
 	errTooOldToRestart  = errors.New("the running daemon is too old to restart with its sessions, so nothing was stopped; finish or unload its work, then run qrouton possess")
 	errOldDaemonStays   = errors.New("the old daemon has not stopped, so its agent may still be running")

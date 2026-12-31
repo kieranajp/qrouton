@@ -44,20 +44,18 @@ type install struct {
 	ports         workbenchPorts
 	sockets, root string
 	records       string
-	// wails is where a stand-in for the Wails window writes the spec it was given.
-	wails string
 }
 
 func newInstall(t *testing.T) *install {
 	t.Helper()
 	sockets := filepath.Dir(fixtureSocket(t))
 	previous := workbench.SetSocketRootForTest(sockets)
-	in := &install{sockets: sockets, root: t.TempDir(), records: t.TempDir(), wails: filepath.Join(t.TempDir(), "wails")}
+	in := &install{sockets: sockets, root: t.TempDir(), records: t.TempDir()}
 	for name, value := range map[string]string{
 		"HOME": t.TempDir(), "XDG_CONFIG_HOME": t.TempDir(), "XDG_CACHE_HOME": t.TempDir(), "QROUTON_ROOT": "", "QROUTON_ORGS": "",
 		"GITHUB_TOKEN": "", runMainEnvVar: "1", socketRootEnvVar: sockets,
 		// A display that no window can reach.
-		"WAYLAND_DISPLAY": "qrouton-test", "DISPLAY": "", wailsEnvVar: in.wails,
+		"WAYLAND_DISPLAY": "qrouton-test", "DISPLAY": "",
 	} {
 		t.Setenv(name, value)
 	}
@@ -75,7 +73,7 @@ func newInstall(t *testing.T) *install {
 	}
 	in.ports = workbenchPorts{bin: bin, env: os.Environ()}
 	t.Cleanup(func() {
-		if socket, ok := in.ports.Find(); ok {
+		if socket, ok := daemonSocket(); ok {
 			in.signal(t, syscall.SIGTERM)
 			eventually(t, "the last daemon to stop", func() bool { return !workbench.Answered(socket) })
 		}
@@ -98,6 +96,12 @@ func (in *install) start(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return socket
+}
+
+// daemonSocket names the control socket of a daemon that is up.
+func daemonSocket() (string, bool) {
+	d := workbench.Discover()
+	return d.Socket, d.GRPC != ""
 }
 
 func (in *install) descriptor() string {
@@ -206,13 +210,13 @@ func TestRevivingFindsTheRunningDaemonOrStartsOne(t *testing.T) {
 		t.Fatalf("reviving beside a live daemon gave %s, want %s", again, first)
 	}
 	in.signal(t, syscall.SIGKILL)
-	eventually(t, "the daemon to die", func() bool { _, ok := in.ports.Find(); return !ok })
+	eventually(t, "the daemon to die", func() bool { _, ok := daemonSocket(); return !ok })
 	in.ports.spec.Runner = "codex"
 	next := in.start(t)
 	if answer := in.present(t, next, api.Build("")); answer.Runner != "codex" {
 		t.Fatalf("the revived daemon launches %q by default, want the window's codex", answer.Runner)
 	}
-	if found, ok := in.ports.Find(); next == first || !ok || found != next {
+	if found, ok := daemonSocket(); next == first || !ok || found != next {
 		t.Fatalf("revived %s after %s, and found %s, %v", next, first, found, ok)
 	}
 }
@@ -252,7 +256,7 @@ func TestANewBuildReplacesOnlyAnIdleDaemon(t *testing.T) {
 		t.Fatalf("an idle daemon answered %+v", answer)
 	}
 	eventually(t, "the old daemon to go", func() bool { return !workbench.Answered(old) })
-	next, ok := in.ports.Find()
+	next, ok := daemonSocket()
 	if !ok || next == old || in.pid(t) == retired {
 		t.Fatalf("after the handover %s, %v is published", next, ok)
 	}
@@ -263,7 +267,7 @@ func TestANewBuildReplacesOnlyAnIdleDaemon(t *testing.T) {
 	if answer.Replaced || !slices.Contains(answer.Notes, olderBuildNotice) {
 		t.Fatalf("a busy daemon answered %+v", answer)
 	}
-	if found, ok := in.ports.Find(); !ok || found != next {
+	if found, ok := daemonSocket(); !ok || found != next {
 		t.Fatalf("the busy daemon gave way to %s, %v", found, ok)
 	}
 }
@@ -327,7 +331,7 @@ func TestSavedRootsReplaceOnlyAnIdleDaemon(t *testing.T) {
 		t.Fatalf("relaunching an idle daemon = %v", err)
 	}
 	eventually(t, "the old daemon to go", func() bool { return !workbench.Answered(first) })
-	if next, ok := in.ports.Find(); !ok || next == first {
+	if next, ok := daemonSocket(); !ok || next == first {
 		t.Fatalf("after the relaunch %s, %v is published", next, ok)
 	}
 }
@@ -569,10 +573,10 @@ func TestTheLauncherFollowsTheDaemonsAnswer(t *testing.T) {
 		return nil
 	}
 	version = "newer"
-	if err := open(rootContext(t)); err != nil {
+	if err := launchHere(t); err != nil {
 		t.Fatal(err)
 	}
-	next, ok := in.ports.Find()
+	next, ok := daemonSocket()
 	if !ok || next == old || len(opened) != 1 || opened[0].Daemon || opened[0].Socket != next || opened[0].Runner != "codex" {
 		t.Fatalf("the launcher opened %+v with %s published in place of %s", opened, next, old)
 	}
@@ -581,10 +585,10 @@ func TestTheLauncherFollowsTheDaemonsAnswer(t *testing.T) {
 		windows, err := daemonWindows(workbench.GRPCPath(next))
 		return err == nil && windows == 1
 	})
-	if err := open(rootContext(t, "--"+ticketFlag, "https://linear.app/acme/issue/LIF-2841")); err != nil {
+	if err := launchHere(t, "--"+ticketFlag, "https://linear.app/acme/issue/LIF-2841"); err != nil {
 		t.Fatal(err)
 	}
-	last, ok := in.ports.Find()
+	last, ok := daemonSocket()
 	if !ok || last == next || len(opened) != 1 {
 		t.Fatalf("a ticket over an open window opened %+v with %s published", opened, last)
 	}

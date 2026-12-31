@@ -1,5 +1,3 @@
-//go:build !headless
-
 package main
 
 import (
@@ -12,33 +10,8 @@ import (
 	"testing"
 
 	v1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
-	"github.com/kieranajp/qrouton/internal/config"
-	"github.com/kieranajp/qrouton/internal/launch"
 	"github.com/kieranajp/qrouton/internal/workbench"
 )
-
-// Catches a host's window that could open one of the host's paths on this
-// machine, or restart or revive the daemon here.
-func TestARemoteWindowRunsNothingHere(t *testing.T) {
-	for _, host := range []string{"", farHost} {
-		opts := testPorts(&config.Config{}, "", launch.EditorCommand{}).withHost(host).windowOptions()
-		here := host == ""
-		if (opts.Relauncher != nil) != here || (opts.Reviver != nil) != here || opts.Opener == nil || opts.Host != host {
-			t.Errorf("host %q: relauncher %v, reviver %v, opener %v", host, opts.Relauncher != nil, opts.Reviver != nil, opts.Opener != nil)
-		}
-		if opened := len(opts.Launcher.Reveal("/p")) + len(opts.Launcher.OpenText("/p")); (opened > 0) != here {
-			t.Errorf("host %q: a window's opening commands hold %d words", host, opened)
-		}
-		if copied := len(opts.Launcher.CopyImage("/p.png")) + len(opts.Launcher.CopyFile("/p.mp4")); !here && copied > 0 {
-			t.Errorf("host %q: a window's copying commands hold %d words", host, copied)
-		}
-	}
-}
-
-func (p workbenchPorts) withHost(host string) workbenchPorts {
-	p.spec.Host = host
-	return p
-}
 
 // Catches a launch from ssh or a console that leaves a daemon behind for a window
 // that cannot open, and one that loses its ticket or stops possess.
@@ -59,7 +32,6 @@ func TestNoDisplayStartsNothingButStillDeliversATicket(t *testing.T) {
 		}
 	}
 	refused()
-	refused("--desktop", "gpui")
 	if err := os.Unsetenv("WAYLAND_DISPLAY"); err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +72,7 @@ func TestNoDisplayStillFindsADesktopOnTheDefaultSocket(t *testing.T) {
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	t.Setenv("WAYLAND_DISPLAY", "")
 	launch := func() (string, error) {
-		out, err := exec.CommandContext(t.Context(), bin, "--desktop", "gpui").CombinedOutput()
+		out, err := exec.CommandContext(t.Context(), bin).CombinedOutput()
 		return string(out), err
 	}
 	refused := func(where, runtimeDir string) {

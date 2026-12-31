@@ -493,7 +493,7 @@ func gpuiTestBinary(t *testing.T, name string) string {
 func TestGPUIIntegration(t *testing.T) {
 	mode := os.Getenv("QROUTON_TEST_GPUI")
 	if mode == "" {
-		t.Skip("use make gpui-check or make gpui-run")
+		t.Skip("use make window-check or make window-run")
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	t.Cleanup(cancel)
@@ -505,7 +505,7 @@ func TestGPUIIntegration(t *testing.T) {
 		ctx, stop = context.WithTimeout(ctx, 180*time.Second)
 		t.Cleanup(stop)
 	case "run":
-		binary = "desktop/target/debug/qrouton-gpui"
+		binary = "desktop/target/debug/qrouton-window"
 	default:
 		t.Fatalf("unknown GPUI mode %q", mode)
 	}
@@ -554,12 +554,12 @@ func TestGPUIIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	client := filepath.Join(dir, gpuiName)
+	client := filepath.Join(dir, windowName)
 	if err := os.Link(binary, client); err != nil {
 		t.Fatal(err)
 	}
 	resolver := `#!/bin/sh
-[ "$#" = 1 ] && [ "$1" = --gpui-endpoint ] || exit 1
+[ "$#" = 1 ] && [ "$1" = --window-endpoint ] || exit 1
 printf '%s' "$QROUTON_GPUI_REPLACE.next.grpc"
 `
 	if err := os.WriteFile(filepath.Join(dir, appName), []byte(resolver), 0700); err != nil {
@@ -742,7 +742,7 @@ func gpuiRemote(t *testing.T, ctx context.Context, binary string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	client := filepath.Join(dir, gpuiName)
+	client := filepath.Join(dir, windowName)
 	if err := os.Link(binary, client); err != nil {
 		t.Fatal(err)
 	}
@@ -800,11 +800,11 @@ func gpuiRoundTrip(t *testing.T, ctx context.Context, binary string) {
 	}
 	const swaps = gpuiRemotePrefix + "swaps_there_and_back"
 	client, log := filepath.Join(dir, "window"), filepath.Join(dir, "log")
-	// This build opens no windows, so a script stands in for that part of the launcher.
+	// A script stands in for the part of the launcher that opens a window.
 	launcher := fmt.Sprintf(`#!/bin/sh
-[ "$1" = --desktop ] || exec %q "$@"
+case "$1" in ""|--host=*) ;; *) exec %q "$@" ;; esac
 export QROUTON_TRIP_HOST= QROUTON_TRIP_ENDPOINT=%q QROUTON_TRIP_READY="$0.ready.$$"
-if [ -n "$3" ]; then QROUTON_TRIP_HOST="${3#--host=}" QROUTON_TRIP_ENDPOINT=%q; fi
+if [ -n "$1" ]; then QROUTON_TRIP_HOST="${1#--host=}" QROUTON_TRIP_ENDPOINT=%q; fi
 %q --format pretty --nocapture --exact %s > "$0.log.$$" 2>&1 &
 echo $! >> "$0.pids"
 while [ ! -e "$QROUTON_TRIP_READY" ]; do kill -0 $! || exit 1; sleep 0.02; done

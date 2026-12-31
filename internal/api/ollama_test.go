@@ -2,14 +2,10 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"testing"
 	"time"
 
 	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
-	"github.com/kieranajp/qrouton/internal/api/pagejson"
-	"github.com/kieranajp/qrouton/internal/api/pagetest"
-	"github.com/kieranajp/qrouton/internal/core"
 	"github.com/kieranajp/qrouton/internal/vault"
 )
 
@@ -40,16 +36,4 @@ func TestEachOllamaRPCReachesItsOwnCoreMethod(t *testing.T) {
 		t.Fatal(err)
 	}
 	arrives(t, ollama.ended, "CancelPull left the pull running")
-}
-
-// Catches a mapper or schema edit that changes a key or a value the page reads
-// from Ollama.Check, such as a 64-bit count protojson would quote.
-func TestOllamaStatusPageJSONMatchesTheCoreType(t *testing.T) {
-	var status core.OllamaStatus
-	pagetest.FillGo(&status)
-	want, err := json.Marshal(status)
-	if err != nil {
-		t.Fatal(err)
-	}
-	pagetest.Same(t, pagejson.Marshal(ollamaStatus(status)), want)
 }

@@ -8,21 +8,23 @@ checking=Sandbox
 . "$(dirname -- "$0")/../common.sh"
 live=/tmp/qrouton-sock
 bin=/sandbox/bin
+# A build from before the window was renamed has qrouton-gpui.
+programs='qrouton qrouton-window qrouton-gpui'
 
 usage() {
 	printf 'usage: %s OLD NEW | --self-test\n\n' "${0##*/}"
-	printf 'OLD and NEW are folders holding qrouton, and qrouton-gpui if that build has one.\n'
+	printf 'OLD and NEW are folders holding qrouton, and the window if that build has one.\n'
 	printf 'Inside, install-new replaces OLD with NEW as a package manager would.\n'
 }
 
 # replace swaps in the programs from $1, one atomic rename each, as dpkg does.
 replace() {
-	for name in qrouton qrouton-gpui; do
+	for name in $programs; do
 		if [ -f "$1/$name" ]; then
 			install -m 755 "$1/$name" "$bin/.$name.new"
 		fi
 	done
-	for name in qrouton qrouton-gpui; do
+	for name in $programs; do
 		if [ -f "$bin/.$name.new" ]; then
 			mv -f "$bin/.$name.new" "$bin/$name"
 		else

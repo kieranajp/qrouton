@@ -10,7 +10,6 @@ const (
 	clientFileMode     = 0o600
 	cacheFileName      = "repos.json"
 	pullsCacheFileName = "pulls.json"
-	webglLogFileName   = "webgl.jsonl"
 
 	browserTokenFileName = "browser-token"
 	browserTokenFileMode = 0o600

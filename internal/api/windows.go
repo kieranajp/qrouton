@@ -252,17 +252,6 @@ func (w *windowService) SendAuditTriage(ctx context.Context, req *qroutonv1.Wind
 	return &qroutonv1.WindowServiceSendAuditTriageResponse{}, w.windows.SendAuditTriage(req.GetWindowId(), w.terminals.fixedLine(ctx, req))
 }
 
-func (w *windowService) OpenDocumentAt(ctx context.Context, req *qroutonv1.WindowServiceOpenDocumentAtRequest) (*qroutonv1.WindowServiceOpenDocumentAtResponse, error) {
-	if req.GetLine() < 1 {
-		return nil, ErrInvalidLine
-	}
-	id, err := w.openDocument(ctx, req.GetSession(), req.GetName(), req.GetLine())
-	if err != nil {
-		return nil, err
-	}
-	return &qroutonv1.WindowServiceOpenDocumentAtResponse{WindowId: id}, nil
-}
-
 func (w *windowService) SendTodoUpdate(ctx context.Context, req *qroutonv1.WindowServiceSendTodoUpdateRequest) (*qroutonv1.WindowServiceSendTodoUpdateResponse, error) {
 	return &qroutonv1.WindowServiceSendTodoUpdateResponse{}, w.windows.SendTodoUpdate(req.GetWindowId(), w.terminals.fixedLine(ctx, req))
 }
