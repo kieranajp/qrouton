@@ -288,6 +288,37 @@ pub const SESSIONS_FOLDER: &str = "Sessions folder";
 pub const THOUGHTS_FOLDER: &str = "Thoughts folder";
 pub const USE_DEFAULT_FOLDER: &str = "Use the default folder";
 pub const ORG_NAME: &str = "Org or account name";
+pub const ADD_ANOTHER: &str = "Add another…";
+pub const FIRST_SESSION: &str = "Start your first session";
+pub fn signed_in_to_github(login: &str) -> String {
+    format!("Signed in to GitHub as {login}")
+}
+pub fn repositories(count: i32) -> String {
+    if count == 1 {
+        "1 repository".into()
+    } else {
+        format!("{count} repositories")
+    }
+}
+/// What stops first run listing accounts, how to fix it, and the command that does.
+pub fn setup_github(
+    status: &qrouton_rpc::v1::GitHubStatus,
+    machine: &Machine,
+) -> (String, String, Option<&'static str>) {
+    if status.check.is_empty() && status.state == "signed-out" {
+        return (
+            "You’re not signed in to GitHub".into(),
+            repair("Run this in a terminal, then check again.".into(), machine),
+            Some("gh auth login"),
+        );
+    }
+    let source = if status.state == "cli" {
+        prefs::CLI
+    } else {
+        &status.variable
+    };
+    prefs::github_repair(status, source, machine)
+}
 pub const CHECKING_GITHUB: &str = "Checking GitHub…";
 pub const OPEN_CONFIG: &str = "Open config.json";
 pub const SETTINGS_EDITOR: &str = "Open files in";

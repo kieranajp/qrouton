@@ -86,6 +86,8 @@ pub struct Workbench {
     pub(crate) setup: Option<gpui::Entity<crate::setup::Setup>>,
     pub(crate) settings: Option<gpui::WindowHandle<crate::settings::Settings>>,
     pub(crate) ticket: Option<String>,
+    /// This window finished the tour, and has yet to open New session.
+    pub(crate) first_session: bool,
     pub(crate) todo_session: Option<String>,
     #[cfg(target_os = "macos")]
     last_rem: Pixels,
@@ -278,6 +280,7 @@ impl Workbench {
             setup: None,
             settings: None,
             ticket: None,
+            first_session: false,
             todo_session: None,
             frame: Default::default(),
             draws,
@@ -693,6 +696,7 @@ impl Workbench {
         if self.setup.is_none() && connected {
             self.offer_ticket(cx);
             self.assembly_sync(cx);
+            self.open_first_session(cx);
         }
         if self.switching.is_none()
             && let Some(slug) = self.todo_session.take()

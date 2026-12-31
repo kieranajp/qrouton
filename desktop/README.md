@@ -13,8 +13,14 @@ You can also run `make install` and launch with `qrouton`
 when the install directory is on your `PATH`.
 See [Install from source](../docs/development.md#install-from-source).
 
-The launcher starts the daemon if needed. You can finish setup without
-GitHub or an agent. Choose **New session** to start with a name or ticket
+The launcher starts the daemon if needed. The tour lists your GitHub account
+and organisations, and you turn off any you don’t want. If you aren’t signed
+in, it gives the command to run. If GitHub can’t list them, type the names
+instead. You can finish without GitHub or an agent.
+
+**Start your first session** ends the tour and opens New session. If no
+repositories are saved yet, New session fetches them once by itself.
+Choose **New session** to start with a name or ticket
 and at least one repository to edit. You can add more later. Right-click
 a session for **Show files**, **Reload**, account switching when
 supported, and **Clean up**. Cleanup shows which repositories have

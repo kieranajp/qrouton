@@ -2087,6 +2087,32 @@ fn first_run() {
             this.setup = Some(cx.new(|cx| Setup::sample_without_agents(rpc.clone(), cx)));
         },
     );
+    for (name, state, check) in [
+        ("signed-out", "signed-out", ""),
+        ("no-cli", "missing", ""),
+        ("typed", "cli", "valid"),
+    ] {
+        window(
+            &format!("first-run-{name}"),
+            || View {
+                rpc: Some(rpc.clone()),
+                ..base()
+            },
+            |this, _, cx| {
+                this.setup = Some(cx.new(|cx| Setup::sample_github(rpc.clone(), state, check, cx)));
+            },
+        );
+    }
+    window(
+        "first-run-landing",
+        || View {
+            rpc: Some(rpc.clone()),
+            ..base()
+        },
+        |this, _, cx| {
+            this.setup = Some(cx.new(|cx| Setup::sample_landing(rpc.clone(), 570, cx)));
+        },
+    );
 }
 
 fn away(machine: &Machine, view: View) -> View {

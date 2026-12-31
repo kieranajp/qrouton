@@ -715,6 +715,7 @@ The orange square from the logo plays the agent. It hops from block to block, sq
 | 6 Thoughts | Documents drop into the folder. A later session starts, and its agent hops up and brings back the old research | 5 s |
 
 - **Landing** is the same press as a key: the block goes down onto its crust and comes back up. Blocks fall for about 300 ms and settle in 170.
+- **Blocks don’t tilt** as they fall, though the boards draw it. GPUI 0.3 can only rotate icons.
 - **Text types out** at 13 to 17 ms a character, only in the terminal blocks.
 - **Every scene ends on the still picture** drawn on its board, so stopping at any point loses nothing.
 - **Next works at any point.** It stops the scene and starts the next one. Back shows the finished picture without playing it.
