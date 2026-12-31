@@ -23,6 +23,8 @@ The Go daemon owns live sessions. Closing a desktop leaves them running.
   launch requests or environments. They can contain credentials.
 - Replace a daemon only through `Core.Replace`. It blocks new starts before
   checking for live agents, tab processes and starts already in flight.
+  `core.StopWork` skips the check for work, only for a user who chose that.
+  Agents then stop after the successor has published, never before.
   Never force-stop a shared daemon to test a build.
 - One window drives each terminal’s input and size. Opening a tab must
   leave the keyboard where the user put it. Never replay uncertain input.

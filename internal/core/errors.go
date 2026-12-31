@@ -65,6 +65,7 @@ var (
 	ErrNoTicket               = errors.New("open ticket request carries no ticket URL")
 	ErrNoLaunch               = errors.New("this process takes no launches")
 	ErrNoStop                 = errors.New("this process cannot be asked to stop")
+	ErrNoRestart              = errors.New("this process cannot be asked to restart")
 	ErrNoStatus               = errors.New("this process does not report its status")
 	ErrProcessIngressOnly     = errors.New("open ticket is available only on the published process socket")
 	ErrNoRunnerGeneration     = errors.New("runner generation request carries no generation")
@@ -92,6 +93,7 @@ var (
 	ErrUnknownRepository      = errors.New("qrouton does not list that repository; add its owner in Settings or refresh the repository list")
 	ErrSessionExists          = errors.New("a session already holds every folder name tried for this start")
 	ErrStartBusy              = errors.New("too many session starts are already waiting")
+	ErrReopening              = errors.New("this session is about to reopen after a restart; try again in a moment")
 	ErrShuttingDown           = errors.New("qrouton is shutting down")
 	ErrDraftRefused           = errors.New("the draft has a field to fix")
 	ErrSettingsRefused        = errors.New("the settings have a field to fix")
@@ -137,7 +139,7 @@ func UnknownSession(slug string) error {
 // agentAlreadyRunning is a supervisor that outlived its workbench, which the one
 // workbench at a time means cannot happen — so it is reported rather than shown.
 func agentAlreadyRunning(slug string, pid int) error {
-	return fmt.Errorf("session %q already has an agent running as pid %d", slug, pid)
+	return fmt.Errorf("session %q already has an agent running as pid %d, or programs that it left in that process group", slug, pid)
 }
 
 func unknownOperation(op string) error {

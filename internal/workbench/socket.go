@@ -66,6 +66,7 @@ type Request struct {
 	Ticket           *TicketRequest             `json:"ticket,omitempty"`
 	Launch           *LaunchRequest             `json:"launch,omitempty"`
 	Stop             *StopRequest               `json:"stop,omitempty"`
+	Restart          *RestartRequest            `json:"restart,omitempty"`
 	RunnerGeneration *RunnerGenerationRequest   `json:"runner_generation,omitempty"`
 	Lifecycle        *DelegatedLifecycleRequest `json:"lifecycle,omitempty"`
 	AgentEvent       *AgentEventRequest         `json:"agent_event,omitempty"`
@@ -88,6 +89,7 @@ type Response struct {
 	Outcome        string            `json:"outcome,omitempty"`
 	Launch         *LaunchAnswer     `json:"launch,omitempty"`
 	Stop           *StopAnswer       `json:"stop,omitempty"`
+	Restart        *RestartAnswer    `json:"restart,omitempty"`
 	Status         *StatusAnswer     `json:"status,omitempty"`
 	Error          string            `json:"error,omitempty"`
 	// Then runs once the answer has been sent.
@@ -135,6 +137,20 @@ type StopAnswer struct {
 	Windows uint32 `json:"windows,omitempty"`
 }
 
+// RestartRequest asks the daemon to give way to the installed build. Force ends
+// whatever is running, whose sessions the new daemon reopens.
+type RestartRequest struct {
+	Force bool `json:"force,omitempty"`
+}
+
+// RestartAnswer is sent before any agent stops. Result is one of the Restart
+// values, Reason says why nothing was restarted, and Build is the installed one.
+type RestartAnswer struct {
+	Result string `json:"result"`
+	Reason string `json:"reason,omitempty"`
+	Build  string `json:"build,omitempty"`
+}
+
 // StatusAnswer describes the daemon as it stands. Working means an agent, a tab
 // process or a session start is running.
 type StatusAnswer struct {
@@ -145,6 +161,10 @@ type StatusAnswer struct {
 	// is why it cannot start.
 	Installed string `json:"installed,omitempty"`
 	Problem   string `json:"problem,omitempty"`
+	// Reopening says that sessions from before a restart have yet to reopen, and
+	// Unopened names those that could not, with why.
+	Reopening bool     `json:"reopening,omitempty"`
+	Unopened  []string `json:"unopened,omitempty"`
 }
 
 // TicketRequest is the canonical ticket URL and the user-level request the
@@ -819,6 +839,19 @@ func Stop(ctx context.Context, socket string, force bool) (StopAnswer, error) {
 		return StopAnswer{}, ErrNoStopAnswer
 	}
 	return *res.Stop, nil
+}
+
+// Restart asks the daemon behind socket to give way to the installed build. An
+// older one refuses.
+func Restart(ctx context.Context, socket string, force bool) (RestartAnswer, error) {
+	res, err := (&client{socket: socket}).call(ctx, Request{Op: OpRestart, Restart: &RestartRequest{Force: force}})
+	if err != nil {
+		return RestartAnswer{}, err
+	}
+	if res.Restart == nil {
+		return RestartAnswer{}, ErrNoRestartAnswer
+	}
+	return *res.Restart, nil
 }
 
 // Status asks the daemon behind socket how it stands. An older one refuses.

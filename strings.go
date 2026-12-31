@@ -47,6 +47,14 @@ const (
 	forceFlag        = "force"
 	forceFlagUsage   = "stop even with work running, which ends every agent and tab"
 
+	possessRestartName        = "restart"
+	possessRestartUsage       = "move the daemon to the installed build, reopening its sessions"
+	possessRestartDescription = "restart does nothing if the daemon already runs the build that is installed, and\n" +
+		"stops nothing until the new build has started. Agents come back at their prompt with\n" +
+		"their conversations. What they were doing ends, and so does everything in the tabs."
+	restartForceUsage = "restart even with work running"
+	restartJSONUsage  = "print only the result, as JSON"
+
 	possessEnableName        = "enable"
 	possessEnableUsage       = "have systemd start the daemon at login and after a crash"
 	possessEnableDescription = "enable has the systemd user service run this qrouton, then does as possess does. An\n" +
@@ -154,6 +162,11 @@ const (
 
 	nothingToStop        = "no qrouton daemon is running"
 	stoppedText          = "stopped the qrouton daemon"
+	restartedFormat      = "the daemon now runs build %s\n"
+	reopenedText         = "every session that was running has been started again; an agent that could not resume says so in its terminal"
+	unopenedFormat       = "not reopened: %s\n"
+	reopenUnknownFormat  = "the new daemon did not say whether every session reopened; its log names them: %s\n"
+	unusableFormat       = "nothing was stopped, because the installed build cannot take over: %s"
 	stoppedWindowsFormat = "windows still open: %d. Run qrouton or qrouton possess to start a new daemon, which they will follow\n"
 
 	faultFormat          = logPrefix + " %s\n  fix: %s\n"
@@ -242,6 +255,9 @@ var (
 
 const (
 	browserStartLogFormat  = "browser start: not serving: %v"
+	reopenListLogFormat    = "daemon: cannot read which sessions to reopen: %v"
+	reopeningLogFormat     = "daemon: sessions to reopen after the restart: %s"
+	dropListLogFormat      = "daemon: cannot forget the sessions to reopen: %v"
 	restoreFailedLogFormat = "daemon: cannot publish its descriptor again: %v"
 	installedLogFormat     = "daemon: installed build %s is waiting"
 	unfitLogFormat         = "daemon: installed build %q cannot start: %v"

@@ -118,6 +118,11 @@ so headless builds and tests can run without desktop libraries.
   it. During replacement, close admission before checking for work and
   wait for the successor to publish. A failed replacement must reopen
   admission on the old daemon.
+- A [restart over running work](../restart.go) stops the agents only once the
+  new daemon has published, so a build that cannot start costs nothing. That
+  daemon starts no session until the old one’s control socket closes, which
+  comes after every runner has gone. Until then a window may not start one
+  either, because two runners would write one conversation.
 - A daemon that [systemd runs](../daemon_managed.go) and one that a launcher
   starts never displace each other. A login start takes no launch lock, so
   whichever [claims the endpoint](../internal/workbench/socket.go) first keeps

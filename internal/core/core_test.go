@@ -1551,7 +1551,7 @@ func TestAFailedReloadSkipsDeadAndObsoleteHistoryFallbacks(t *testing.T) {
 				t.Fatal(err)
 			}
 			obsolete := reg.Current()
-			t.Cleanup(obsolete.stop)
+			t.Cleanup(func() { _ = obsolete.stop() })
 			reg.mu.Lock()
 			delete(reg.slugs, obsolete.Slug())
 			delete(reg.terms, obsolete.terminal)
@@ -3027,7 +3027,7 @@ func exitedPTY(t *testing.T) *PTY {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(process.Stop)
+	t.Cleanup(func() { _ = process.Stop() })
 	waitFor(t, "the process to exit", process.Done)
 	return process
 }

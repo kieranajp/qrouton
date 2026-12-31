@@ -151,6 +151,7 @@ func (d *daemon) bareOptions(launcher core.Launcher) core.Options {
 		ReplaceHost:       d.replaceHost,
 		Launched:          d.launched,
 		Stopped:           d.stopping,
+		Restarted:         d.restart,
 		Status:            d.status,
 	}
 }
@@ -178,6 +179,10 @@ func (d *daemon) serve(ctx context.Context, opts core.Options, publish func(sock
 		return publish(socket, func() error {
 			if ctx.Err() != nil {
 				return ctx.Err()
+			}
+			// Before a window can find this daemon and start one of them.
+			if err := d.reopen(); err != nil {
+				return err
 			}
 			if spec := d.ports.spec; spec.Ticket != "" {
 				if _, err := workbench.OpenTicket(ctx, socket, spec.Ticket, spec.TicketPrompt); err != nil {
@@ -268,6 +273,8 @@ func (d *daemon) stopping(req workbench.StopRequest) (workbench.StopAnswer, func
 		if err := d.core.HandOver(func(func() (string, string)) error { return nil }); err != nil {
 			return workbench.StopAnswer{Refused: err.Error()}, nil
 		}
+	} else if err := workbench.DropReopen(); err != nil {
+		log.Printf(dropListLogFormat, err)
 	}
 	return answer, d.stop
 }
@@ -284,8 +291,9 @@ func (d *daemon) wasStopped() bool {
 // status takes no lock a launch holds, so it answers during one.
 func (d *daemon) status() workbench.StatusAnswer {
 	update := d.core.Updates.State()
+	reopening, unopened := d.core.Reopened()
 	return workbench.StatusAnswer{Build: d.build, Windows: d.remote.Windows(), Working: d.core.Working(),
-		Installed: update.Installed, Problem: update.Problem}
+		Installed: update.Installed, Problem: update.Problem, Reopening: reopening, Unopened: unopened}
 }
 
 func (d *daemon) takeUp(req workbench.LaunchRequest) (workbench.LaunchAnswer, func()) {
@@ -322,7 +330,7 @@ func (d *daemon) takeUp(req workbench.LaunchRequest) (workbench.LaunchAnswer, fu
 			d.remote.Raise()
 		}
 		d.ticketLost = false
-		err := d.core.Replace(func(offer func() (string, string)) error { return d.succeed(next, offer) })
+		err := d.core.Replace(core.KeepWork, func(offer func() (string, string)) error { return d.succeed(next, offer) })
 		if err == nil {
 			answer.Replaced, answer.Managed = true, d.managed
 			if d.ticketLost {
@@ -370,13 +378,13 @@ func (d *daemon) succeed(next successor, offer func() (string, string)) error {
 	case next.move:
 		return d.moveToService(next, offer)
 	default:
-		return d.detachSuccessor(next.bin, next.env, offer)
+		return d.detachSuccessor(next.bin, next.env, "", offer)
 	}
 }
 
 // detachSuccessor starts a detached daemon and waits for it to publish. This one
 // keeps its descriptor if the successor never does.
-func (d *daemon) detachSuccessor(bin string, env []string, offer func() (string, string)) error {
+func (d *daemon) detachSuccessor(bin string, env []string, reopens string, offer func() (string, string)) error {
 	if !filepath.IsAbs(bin) {
 		bin = d.ports.bin
 	}
@@ -385,7 +393,7 @@ func (d *daemon) detachSuccessor(bin string, env []string, offer func() (string,
 		return err
 	}
 	next := launch.WorkbenchSpec{Daemon: true, Socket: socket, Runner: d.ports.spec.Runner,
-		Scoped: d.ports.spec.Scoped, Interactive: d.interactive.Load()}
+		Scoped: d.ports.spec.Scoped, Interactive: d.interactive.Load(), Reopens: reopens}
 	next.Ticket, next.TicketPrompt = offer()
 	return startDetached(context.Background(), bin, next, env)
 }

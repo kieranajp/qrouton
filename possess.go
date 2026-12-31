@@ -40,6 +40,13 @@ var possessCommand = &cli.Command{
 		Usage:  possessStopUsage,
 		Flags:  []cli.Flag{&cli.BoolFlag{Name: forceFlag, Usage: forceFlagUsage}},
 		Action: possessStop,
+	}, {
+		Name:        possessRestartName,
+		Usage:       possessRestartUsage,
+		Description: possessRestartDescription,
+		Flags: []cli.Flag{&cli.BoolFlag{Name: forceFlag, Usage: restartForceUsage},
+			&cli.BoolFlag{Name: jsonFlag, Usage: restartJSONUsage}},
+		Action: possessRestart,
 	}}, onlyWithService(&cli.Command{
 		Name:        possessEnableName,
 		Usage:       possessEnableUsage,

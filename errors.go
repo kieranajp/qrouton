@@ -34,6 +34,22 @@ var (
 	errTerminated       = errors.New("ended by a signal")
 )
 
+// These reach the user as the reason in a restart's answer.
+var (
+	errRestartManaged   = errors.New("systemd runs this daemon, which cannot restart with work running yet; finish the work, then run qrouton possess")
+	errRestartedAlready = errors.New("another daemon has already taken over")
+	errSameBuild        = errors.New("the daemon already runs the installed build")
+	errUnopened         = errors.New("macOS has not let it run yet; open it once, then try again")
+	errRestartBusy      = errors.New("work is still running; finish or unload it, or use --force to stop the agents and reopen their sessions")
+	errRestartRootMoves = errors.New("the sessions folder has changed in the settings, and the new daemon would not find the running sessions there; finish or unload them first")
+	errRestartUnread    = errors.New("the list of sessions to reopen did not reach the new daemon")
+	errCannotReopen     = errors.New("it is too old to reopen your sessions; finish or unload them first")
+	errUnfinished       = errors.New("the qrouton-gpui beside it is of another build; finish the install, then try again")
+	errRestartStarting  = errors.New("a session is still being started or opened; try again in a moment")
+	errTooOldToRestart  = errors.New("the running daemon is too old to restart with its sessions, so nothing was stopped; finish or unload its work, then run qrouton possess")
+	errOldDaemonStays   = errors.New("the old daemon has not stopped, so its agent may still be running")
+)
+
 // exitError is a reason systemd reads from the exit code.
 type exitError struct {
 	code int

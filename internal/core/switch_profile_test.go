@@ -233,8 +233,8 @@ func TestSwitchProfileCopiesOnlyOnceTheRunnerHasExited(t *testing.T) {
 }
 
 // Catches a switch copying the conversation while a runner it could not kill
-// may still be writing it.
-func TestSwitchProfileWhoseDrainFailsBootsBackWithoutCopying(t *testing.T) {
+// may still be writing it, or booting a second one beside it.
+func TestSwitchProfileWhoseRunnerWillNotDieLeavesTheSessionClosed(t *testing.T) {
 	t.Parallel()
 	marker := filepath.Join(t.TempDir(), "runner.pid")
 	f := newSwitchFixture(t, "claude", deafGrandchild(marker)...)
@@ -251,9 +251,8 @@ func TestSwitchProfileWhoseDrainFailsBootsBackWithoutCopying(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(f.profiles["b"], "projects")); !os.IsNotExist(err) {
 		t.Fatalf("the conversation was copied: %v", err)
 	}
-	if agents, _ := f.boot.counts(); agents != 2 || f.manifestProfile(t) != "a" || f.boot.profiles[f.root] != "a" || !f.boot.resumed(t, f.root) {
-		t.Fatalf("asked for %d supervisors, last on %q, manifest on %q; want one resumed reboot on a",
-			agents, f.boot.profiles[f.root], f.manifestProfile(t))
+	if agents, _ := f.boot.counts(); agents != 1 || f.manifestProfile(t) != "a" || f.reg.BySlug("octopus") != nil {
+		t.Fatalf("asked for %d supervisors with the manifest on %q; want the session closed on a", agents, f.manifestProfile(t))
 	}
 }
 
@@ -426,4 +425,17 @@ func TestSwitchProfileCopiesFromTheCommittedProfile(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(f.profiles["c"], "projects", "-octopus", switchID+".jsonl")); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// Catches a switch that meets a restart stopping the agent before there is a
+// daemon to take it over.
+func TestSwitchProfileDuringARestartStopsNothing(t *testing.T) {
+	t.Parallel()
+	f := newSwitchFixture(t, "claude")
+	f.record(t)
+	f.reg.retiring.Store(true)
+	if err := f.reg.SwitchProfile("octopus", "b"); !errors.Is(err, ErrShuttingDown) {
+		t.Fatalf("SwitchProfile = %v, want %v", err, ErrShuttingDown)
+	}
+	f.untouched(t)
 }

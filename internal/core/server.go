@@ -34,6 +34,7 @@ type controlHooks struct {
 	focus      func()
 	launch     func(workbench.LaunchRequest) (workbench.LaunchAnswer, func())
 	stop       func(workbench.StopRequest) (workbench.StopAnswer, func())
+	restart    func(workbench.RestartRequest) (workbench.RestartAnswer, func())
 	status     func() workbench.StatusAnswer
 }
 
@@ -298,6 +299,13 @@ var handlers = map[string]handler{
 			return workbench.Response{Stop: &answer, Then: then}, nil
 		},
 	},
+	workbench.OpRestart: {
+		guards: []guard{needsProcessIngress, needsRestart},
+		run: func(c *control, req workbench.Request) (workbench.Response, error) {
+			answer, then := c.hooks.restart(*req.Restart)
+			return workbench.Response{Restart: &answer, Then: then}, nil
+		},
+	},
 	workbench.OpStatus: {
 		guards: []guard{needsProcessIngress},
 		run: func(c *control, _ workbench.Request) (workbench.Response, error) {
@@ -313,6 +321,13 @@ var handlers = map[string]handler{
 func needsStop(c *control, req workbench.Request) error {
 	if c.hooks.stop == nil || req.Stop == nil {
 		return ErrNoStop
+	}
+	return nil
+}
+
+func needsRestart(c *control, req workbench.Request) error {
+	if c.hooks.restart == nil || req.Restart == nil {
+		return ErrNoRestart
 	}
 	return nil
 }
