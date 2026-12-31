@@ -996,16 +996,20 @@ impl Workbench {
     // The platform can lose a release that happens outside the window.
     pub(crate) fn release_missed(&mut self, e: &gpui::MouseMoveEvent, cx: &mut Context<Self>) {
         if e.pressed_button.is_none() && self.grids.pressed(cx) {
-            self.release_grids(e.position, e.modifiers, cx);
+            self.release_grids(None, e.position, e.modifiers, cx);
         }
+    }
+    fn button_up(&mut self, e: &gpui::MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.release_grids(Some(e.button), e.position, e.modifiers, cx);
     }
     pub(crate) fn release_grids(
         &mut self,
+        up: Option<MouseButton>,
         position: Point<Pixels>,
         modifiers: gpui::Modifiers,
         cx: &mut Context<Self>,
     ) {
-        if let Some((target, report)) = self.grids.release(position, modifiers, cx) {
+        if let Some((target, report)) = self.grids.release(up, position, modifiers, cx) {
             self.report(target, report, cx);
         }
     }
@@ -1480,7 +1484,7 @@ impl Render for Workbench {
                 MouseButton::Left,
                 cx.listener(|this, e: &gpui::MouseUpEvent, _, cx| {
                     this.panes.end();
-                    this.release_grids(e.position, e.modifiers, cx);
+                    this.release_grids(Some(e.button), e.position, e.modifiers, cx);
                 }),
             )
             .on_mouse_up(
@@ -1504,13 +1508,18 @@ impl Render for Workbench {
                         .detach();
                     }
                     this.panes.end();
-                    this.release_grids(e.position, e.modifiers, cx);
+                    this.release_grids(Some(e.button), e.position, e.modifiers, cx);
                     if let Some(input) = this.editor.field_mut() {
                         input.field.dragging = false;
                     }
                     this.reader.update(cx, |pane, _| pane.workspace.end_drag());
                 }),
             );
+        for button in [MouseButton::Right, MouseButton::Middle] {
+            root = root
+                .on_mouse_up(button, cx.listener(Self::button_up))
+                .on_mouse_up_out(button, cx.listener(Self::button_up));
+        }
         if cx.has_global::<crate::platform::NativeMenus>() {
             root = self.native_actions(root, cx);
         }

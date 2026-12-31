@@ -2141,7 +2141,7 @@ read -r end"#,
                 "pane" => mice.cx.simulate_mouse_up(above, Left, none),
                 "window" => mice.cx.simulate_mouse_up(outside, Left, none),
                 "menu" => {
-                    mice.cx.simulate_mouse_down(start, Right, none);
+                    mice.cx.simulate_mouse_down(start, Right, SHIFT);
                     mice.cx.update(|window, cx| window.draw(cx).clear(cx));
                     assert!(mice.root.read_with(mice.cx, |w, _| w.popup.is_some()));
                 }
@@ -2256,6 +2256,139 @@ read -r end"#,
                 "provider <0;3;2m"
             ]
         );
+    }
+
+    // Catches a lost menu, and one press that does two things.
+    #[gpui::test]
+    fn mouse_right_and_middle_reach_a_program_and_shift_opens_the_menu(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use alacritty_terminal::grid::Scroll;
+        use gpui::MouseButton::{Left, Middle, Right};
+        let mut mice = mice(cx, b"\x1b[?1002h\x1b[?1006h", 10);
+        let none = gpui::Modifiers::default();
+        let from = mice.cell("grid-provider", 2, 1);
+        let to = mice.cell("grid-provider", 6, 3);
+        let shell = mice.cell("grid-shell", 4, 2);
+        let screen = mice.agent.pane.screen.clone();
+        mice.cx.simulate_mouse_down(from, Left, SHIFT);
+        mice.cx.simulate_mouse_move(to, Some(Left), SHIFT);
+        mice.cx.simulate_mouse_up(to, Left, SHIFT);
+        assert!(mice.selected());
+        let menu = |mice: &mut Mice| {
+            mice.cx.update(|window, cx| window.draw(cx).clear(cx));
+            let open = mice.root.read_with(mice.cx, |w, _| w.popup.is_some());
+            if open {
+                mice.cx.simulate_keystrokes("escape");
+                mice.cx.update(|window, cx| window.draw(cx).clear(cx));
+            }
+            open
+        };
+        let click = |mice: &mut Mice, button, modifiers| {
+            mice.cx.simulate_mouse_down(from, button, modifiers);
+            mice.cx.simulate_mouse_up(from, button, modifiers);
+            menu(mice)
+        };
+
+        for (button, code) in [(Middle, 1), (Right, 2)] {
+            mice.cx.simulate_mouse_down(from, button, none);
+            mice.cx.simulate_mouse_move(to, Some(button), none);
+            mice.cx.simulate_mouse_up(to, button, none);
+            let drag = code + 32;
+            assert_eq!(
+                mice.reports(),
+                [
+                    format!("provider <{code};3;2M"),
+                    format!("provider <{drag};7;4M"),
+                    format!("provider <{code};7;4m"),
+                ]
+            );
+            assert!(!menu(&mut mice), "{button:?}");
+            assert!(mice.selected(), "{button:?}");
+            assert_eq!(click(&mut mice, button, SHIFT), button == Right);
+            assert!(mice.reports().is_empty(), "{button:?} with Shift");
+        }
+
+        mice.cx.simulate_mouse_down(shell, Right, SHIFT);
+        assert!(menu(&mut mice));
+        assert!(mice.reports().is_empty());
+        mice.cx.simulate_mouse_down(shell, Right, none);
+        mice.cx.simulate_mouse_up(shell, Right, none);
+        assert_eq!(
+            mice.reports(),
+            ["shell activate", "shell <2;5;3M", "shell <2;5;3m"]
+        );
+
+        screen.lock().unwrap().scroll(Scroll::Delta(2));
+        for button in [Middle, Right] {
+            assert_eq!(click(&mut mice, button, none), button == Right);
+        }
+        screen.lock().unwrap().scroll(Scroll::Bottom);
+        mice.sender.send_modify(|view| {
+            let target = &mut Arc::make_mut(view).panes[0].target;
+            target.generation = 0;
+            target.revision += 1;
+        });
+        mice.cx.run_until_parked();
+        mice.cx.update(|window, cx| window.draw(cx).clear(cx));
+        for button in [Middle, Right] {
+            assert_eq!(click(&mut mice, button, none), button == Right);
+        }
+        assert!(mice.reports().is_empty());
+    }
+
+    // Catches a program left holding a button.
+    #[gpui::test]
+    fn mouse_second_button_releases_the_first_once(cx: &mut gpui::TestAppContext) {
+        use gpui::{
+            MouseButton::{Left, Middle, Right},
+            point, px,
+        };
+        let mut mice = mice(cx, b"\x1b[?1002h\x1b[?1006h", 10);
+        let none = gpui::Modifiers::default();
+        let at = mice.cell("grid-provider", 2, 1);
+        let to = mice.cell("grid-provider", 6, 3);
+        for (first, a, second, b) in [
+            (Left, 0, Right, 2),
+            (Middle, 1, Left, 0),
+            (Middle, 1, Right, 2),
+        ] {
+            mice.cx.simulate_mouse_down(at, first, none);
+            mice.cx.simulate_mouse_down(at, second, none);
+            mice.cx.simulate_mouse_up(at, first, none);
+            mice.cx.simulate_mouse_up(at, second, none);
+            mice.cx.simulate_mouse_up(at, second, none);
+            assert_eq!(
+                mice.reports(),
+                [
+                    format!("provider <{a};3;2M"),
+                    format!("provider <{a};3;2m"),
+                    format!("provider <{b};3;2M"),
+                    format!("provider <{b};3;2m"),
+                ],
+                "{first:?} then {second:?}"
+            );
+        }
+
+        for button in [Right, Middle] {
+            mice.cx.simulate_mouse_down(at, button, none);
+            mice.cx
+                .simulate_mouse_up(point(px(-4.), px(-4.)), button, none);
+            assert_eq!(mice.reports().len(), 2, "{button:?} let go outside");
+        }
+
+        // A Mac reports Ctrl+click as a right press whose drags and release can name the left button.
+        mice.cx.simulate_mouse_down(at, Right, none);
+        mice.cx.simulate_mouse_move(to, Some(Left), none);
+        assert_eq!(mice.reports(), ["provider <2;3;2M", "provider <34;7;4M"]);
+        mice.cx.simulate_mouse_up(to, Left, none);
+        let released = ["provider <2;7;4m"];
+        assert_eq!(mice.reports() == released, cfg!(target_os = "macos"));
+        mice.cx.simulate_mouse_up(to, Right, none);
+        assert_eq!(mice.reports() == released, !cfg!(target_os = "macos"));
+        assert!(crate::grid::ends(Right, Left, true));
+        assert!(!crate::grid::ends(Right, Left, false));
+        assert!(!crate::grid::ends(Left, Right, true));
     }
 
     // Catches a release for a press that never left the window.

@@ -40,8 +40,9 @@ control of either terminal independently.
 A plain click takes control on release. Double-click selects a word or a web
 address, and triple-click a line. Drag to select, copy, scroll or
 hold a modifier while clicking to leave the other window in control.
-In a terminal you control, a program that asks for the mouse receives left
-clicks, drags and hover. Hold Shift while dragging to select text locally.
+In a terminal you control, a program that asks for the mouse receives left,
+middle and right clicks, drags and hover. Hold Shift while dragging to select
+text locally, and use Shift+right-click for the terminal’s menu.
 While you are scrolled back, the mouse and wheel stay local.
 Confirming **Send** also takes control of the active provider and presses
 Enter. Clear any unfinished terminal input first.
