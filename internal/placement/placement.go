@@ -192,7 +192,9 @@ func (p placer) moveOne(slug string) Outcome {
 		o.Result = ResultMoved
 	case item.Reason == ReasonConflict:
 		o.Result = ResultConflict
-	case item.State == StatePlaced || item.State == StateFinished:
+	case item.State == StatePlaced:
+		o.Result, o.Detail = ResultMoved, detailNotMisplaced
+	case item.State == StateFinished:
 		o.Detail = detailNotMisplaced
 	}
 	return o
@@ -270,7 +272,8 @@ func (p placer) inspect(dir string, m session.Manifest) (Item, func() error) {
 	case exists(source) && exists(to):
 		item.Reason, item.Detail = ReasonConflict, fmt.Sprintf(detailExistsFormat, to)
 	case !exists(source) && isDir(to) && !marked(to, mark):
-		item.Reason, item.Detail = ReasonConflict, fmt.Sprintf(detailUnmarkedFormat, to)
+		// Not a conflict, whose advice is to rename the folder that may hold the documents.
+		item.Reason, item.Detail = ReasonLinkBroken, fmt.Sprintf(detailUnmarkedFormat, to)
 	case !exists(source) && isDir(to):
 		item.State = StateFinished
 		return item, func() error { return p.relink(dir, home, routed.ID) }

@@ -460,7 +460,7 @@ func TestASecondMoveFindsNothingLeftToDo(t *testing.T) {
 		t.Fatalf("scan after the move: %v", items)
 	}
 	before := f.snapshot()
-	expectOutcome(t, f.move("routed"), "routed", ResultRefused)
+	expectOutcome(t, f.move("routed"), "routed", ResultMoved)
 	if after := f.snapshot(); !reflect.DeepEqual(before, after) {
 		t.Fatal("a second pass changed the tree")
 	}
@@ -512,7 +512,7 @@ func TestAnUnmarkedDestinationIsNeverAdopted(t *testing.T) {
 			mustWrite(t, filepath.Join(f.work, "borrowed", moveMarker), mark)
 		}
 		before := f.snapshot()
-		if item := expectItem(t, f.scan(), "borrowed", StateSkipped); item.Reason != ReasonConflict {
+		if item := expectItem(t, f.scan(), "borrowed", StateSkipped); item.Reason != ReasonLinkBroken {
 			t.Fatalf("marker %q: reason %s", mark, item.Reason)
 		}
 		if after := f.snapshot(); !reflect.DeepEqual(before, after) {
