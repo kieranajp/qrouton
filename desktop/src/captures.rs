@@ -1875,16 +1875,65 @@ fn forms() {
             this.sample_pick("harbour/ledger", cx);
         },
     );
-    window("switch-to-guided", view, |this, _, cx| {
-        this.switch_guided(cx);
-        this.sample_picker(repositories(), session(), cx);
-    });
     window("move-documents", view, |this, _, cx| {
         this.setup = Some(cx.new(|cx| Setup::sample_move(rpc.clone(), false, cx)));
     });
     window("move-documents-left", view, |this, _, cx| {
         this.setup = Some(cx.new(|cx| Setup::sample_move(rpc.clone(), true, cx)));
     });
+}
+
+#[test]
+#[ignore]
+fn switch_to_guided() {
+    let (_runtime, rpc) = offline();
+    let sizes = [(760., 874., 100), (1440., 874., 100)];
+    let phase = |phase: &'static str, error: &'static str| {
+        let rpc = rpc.clone();
+        move || {
+            let mut view = View {
+                rpc: Some(rpc.clone()),
+                ..overview_view()
+            };
+            view.chrome.mode = "ASSISTANT".into();
+            view.chrome.guided = (!phase.is_empty()).then(|| v1::GuidedSwitch {
+                phase: phase.into(),
+                error: error.into(),
+            });
+            view
+        }
+    };
+    let held = |id: &str, role: &str| v1::HeldRepo {
+        id: id.into(),
+        role: role.into(),
+        ..Default::default()
+    };
+    let refusal = "The agent is still working. Wait for it to finish, then try again.";
+    for (name, error) in [("dialog", ""), ("refused", refusal)] {
+        let name = format!("guided-{name}");
+        draw(&name, &sizes, None, phase("", ""), |this, _, cx| {
+            this.switch_guided(cx);
+            let held = vec![
+                held("harbour/payments-api", "editing"),
+                held("harbour/webhooks", "reference"),
+            ];
+            this.sample_picker(repositories(), held, cx);
+            this.sample_refusal(error, cx);
+        });
+    }
+    for (name, view) in [
+        ("writing", phase("writing", "")),
+        ("switching", phase("switching", "")),
+        (
+            "failed",
+            phase(
+                "failed",
+                "git clone: Permission denied (publickey). Could not read from the remote repository.",
+            ),
+        ),
+    ] {
+        draw(&format!("guided-{name}"), &sizes, None, view, |_, _, _| ());
+    }
 }
 
 #[test]

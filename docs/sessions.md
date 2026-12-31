@@ -9,10 +9,10 @@ Desktop. Opening a ticket opens a window if
 none is attached.
 
 Choose **Open-ended** for a conversation or **Guided (RPI)** for Research →
-Plan → Implement. You can ask the agent to switch to guided later.
-Switching starts a fresh conversation from a written handoff. Save what
-matters before you switch. The [GPUI instructions](../desktop/README.md)
-cover its manual handoff and matching build requirement.
+Plan → Implement. To switch later, press **Switch to guided** above the
+agent’s terminal, or ask the agent. The agent writes a summary first, and a
+fresh conversation starts from it. The [GPUI instructions](../desktop/README.md)
+cover what is sent to the agent and the matching build it needs.
 
 ## Add repositories as you go
 

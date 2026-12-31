@@ -44,9 +44,18 @@ With an older daemon, Clean up shows repository names only. The window checks th
 again before it deletes, and can’t tell if files changed within a repository
 already named.
 
-**Switch to guided** needs a matching, identified build and a fresh summary
-from the outgoing agent. Copy the request into the provider terminal and
-submit it yourself. GPUI will not submit unfinished terminal input for you.
+**Switch to guided** opens the session’s repositories. Add any you need, or
+none. When you confirm, qrouton sends the agent one line asking for a summary
+and presses Enter, so send or clear unfinished text in its terminal first.
+It sends nothing while the agent is working or needs you. For Codex and
+OpenCode it can only tell whether they are drawing, not whether they are asking
+something.
+
+The header says **Writing a summary…** until the agent has finished. You can
+answer the agent meanwhile. The wait carries on if you close the window.
+**Cancel**, a stopped or reloaded agent, or 30 minutes ends it and leaves the
+session as it was. If a repository can’t be cloned, the header says why and
+offers **Try again**. The desktop and daemon must be the same identified build.
 
 Choose a saved session to resume its configured provider. If it is already running, you rejoin the same process.
 Type, paste or click the terminal to take control from another window.

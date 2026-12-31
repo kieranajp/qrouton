@@ -785,6 +785,125 @@ fn switch_to_guided_sits_below_documents_at_every_width(cx: &mut TestAppContext)
     }
 }
 
+fn guided(phase: &str, error: &str) -> Option<v1::GuidedSwitch> {
+    Some(v1::GuidedSwitch {
+        phase: phase.into(),
+        error: error.into(),
+    })
+}
+
+impl Bench {
+    /// The dialog that the header's key opens, on a daemon of the same release.
+    fn guide(&self, cx: &mut VisualTestContext) -> Entity<Dialog> {
+        self.change(cx, |view| view.chrome.mode = "Open-ended".into());
+        click(cx, "guide");
+        self.draw(cx);
+        let dialog = self.dialog(cx);
+        dialog.update(cx, |d, cx| {
+            d.busy = None;
+            d.ready = true;
+            d.rpc.identity.build = "1.2.3".into();
+            d.repos.available = repositories(3);
+            cx.notify();
+        });
+        self.draw(cx);
+        dialog
+    }
+}
+
+// Catches the copy step coming back, a switch that needs a repository, and a second press asking twice.
+#[gpui::test]
+fn switch_to_guided_opens_on_repositories_and_asks_once_with_none_picked(cx: &mut TestAppContext) {
+    let (mut bench, cx) = Bench::open(cx);
+    cx.simulate_accessibility_activation();
+    let dialog = bench.guide(cx);
+    let shown = tree(cx).to_string();
+    assert!(shown.contains("repo-00") && !shown.contains("Copy request"));
+    assert!(cx.debug_bounds("guided-warning").is_some());
+    bench.sent.take();
+    dialog.update(cx, |d, cx| {
+        d.ask("1.2.3", cx);
+        d.next(cx);
+    });
+    bench.draw(cx);
+    assert_eq!(bench.sent.take(), ["first guide"]);
+}
+
+// Catches the agent's terminal being taken from another window for a switch that can't happen.
+#[gpui::test]
+fn a_mismatched_build_is_refused_before_control_is_taken(cx: &mut TestAppContext) {
+    let (mut bench, cx) = Bench::open(cx);
+    let dialog = bench.guide(cx);
+    bench.sent.take();
+    dialog.update(cx, |d, cx| d.ask("1.2.4", cx));
+    bench.draw(cx);
+    assert_eq!(bench.sent.take(), Vec::<String>::new());
+    assert!(dialog.read_with(cx, |d, _| d.busy.is_none() && d.error.contains("matching")));
+}
+
+// Catches a refusal that loses the picks, and a lost reply that reads as nothing sent.
+#[gpui::test]
+fn a_refused_switch_keeps_its_picks_and_a_lost_reply_says_so(cx: &mut TestAppContext) {
+    let (bench, cx) = Bench::open(cx);
+    let dialog = bench.guide(cx);
+    let refused = "The agent is still working.";
+    for (answer, says) in [
+        (Some(Err(Status::failed_precondition(refused))), refused),
+        (Some(Err(Status::unavailable("gone"))), strings::MAYBE_ASKED),
+        (
+            Some(Err(Status::deadline_exceeded("slow"))),
+            strings::MAYBE_ASKED,
+        ),
+        (None, strings::MAYBE_ASKED),
+    ] {
+        dialog.update(cx, |d, cx| {
+            d.repos.input = Default::default();
+            d.repos.toggle("harbour/repo-01".into());
+            d.busy = Some(Busy::Asking);
+            d.answered(answer, cx);
+            assert_eq!(d.error, says);
+            d.busy = None;
+            assert_eq!(d.repos.input.repos[0].id, "harbour/repo-01");
+        });
+    }
+    dialog.update(cx, |d, cx| {
+        d.busy = Some(Busy::Asking);
+        d.answered(Some(Ok(())), cx);
+    });
+    bench.draw(cx);
+    assert!(!bench.root.read_with(cx, |w, _| w.form_open()));
+}
+
+// Catches a window that can't see or stop a switch, or hides why one failed.
+#[gpui::test]
+fn the_header_follows_a_switch_and_closes_a_dialog_for_the_same_one(cx: &mut TestAppContext) {
+    use crate::session_menu::Operation;
+    let (bench, cx) = Bench::open(cx);
+    cx.simulate_accessibility_activation();
+    bench.guide(cx);
+    bench.change(cx, |view| view.chrome.guided = guided("writing", ""));
+    assert!(!bench.root.read_with(cx, |w, _| w.form_open()));
+    assert!(cx.debug_bounds("guide").is_none());
+    click(cx, "stop-switch");
+    let asked = |w: &Workbench, _: &gpui::App| w.asked.last().cloned();
+    let stop = Some(("first".to_owned(), Operation::StopSwitch));
+    assert!(bench.root.read_with(cx, asked) == stop);
+
+    bench.change(cx, |view| view.chrome.guided = guided("switching", ""));
+    assert!(cx.debug_bounds("stop-switch").is_none() && cx.debug_bounds("guide").is_none());
+
+    bench.root.update(cx, |w, _| w.asked.clear());
+    bench.change(cx, |view| {
+        view.chrome.guided = guided("failed", "Couldn’t clone")
+    });
+    assert!(tree(cx).to_string().contains("Couldn’t clone"));
+    click(cx, "switch-again");
+    bench.draw(cx);
+    let dialog = bench.dialog(cx);
+    assert!(dialog.read_with(cx, |d, _| d.asks && d.error == "Couldn’t clone"));
+    assert!(bench.root.read_with(cx, asked) == stop);
+}
+
 fn account(id: &str, profile: &str) -> v1::Runner {
     v1::Runner {
         id: id.into(),

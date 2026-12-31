@@ -1,4 +1,5 @@
 use crate::{
+    assembly::FAILED,
     commands::{Copied, Intent, Layer, Popup},
     document::{self, DocumentPane, Editing, Edits},
     field::Editor,
@@ -10,6 +11,7 @@ use crate::{
     overview::{self, Panel},
     pane::{Controls, Draws, LinkTargets, Sink, Stamp},
     session::{Action, Choice, ChoiceResult, Commands, Mode, State, View},
+    session_menu::Operation,
     strings,
     terminal::Target,
     theme::*,
@@ -1143,6 +1145,9 @@ impl Workbench {
             .unwrap_or_else(|| c.slug.clone().into());
         let controls_width = if c.mode == "RPI" { 320. } else { 170. };
         let open_ended = !matches!(c.mode.as_str(), "" | "RPI");
+        let failed = (c.guided.as_ref())
+            .filter(|switch| open_ended && switch.phase == FAILED)
+            .map(|switch| switch.error.clone());
         let named = if self.view.machine.host().is_some() {
             190.
         } else {
@@ -1263,16 +1268,22 @@ impl Workbench {
                 );
             }
         } else {
-            workflow = workflow.child(LABEL.apply(mono(small())).child("Open-ended"));
-            if self.view.mode == Mode::Normal {
-                workflow = workflow.child(
-                    self.bind(
-                        Control::button("guide", "Switch to guided", Button::Neutral)
-                            .size(ui::KeySize::Small),
-                        Intent::Session(c.slug.clone(), crate::session_menu::Operation::Guided),
-                        cx,
-                    ),
-                );
+            let step = match c.guided.as_ref().map_or("", |switch| &switch.phase) {
+                "" | FAILED => "Open-ended",
+                "writing" => strings::WRITING_SUMMARY,
+                _ => strings::SWITCHING,
+            };
+            workflow = workflow.child(LABEL.apply(mono(small())).child(step));
+            let key = match step {
+                strings::SWITCHING => None,
+                strings::WRITING_SUMMARY => {
+                    Some(("stop-switch", strings::CANCEL, Operation::StopSwitch))
+                }
+                _ if failed.is_some() => None,
+                _ => Some(("guide", strings::SWITCH_GUIDED, Operation::Guided)),
+            };
+            if let Some((id, label, operation)) = key.filter(|_| self.view.mode == Mode::Normal) {
+                workflow = workflow.child(self.switch_key(id, label, operation, cx));
             }
         }
         let provider = self.provider().to_owned();
@@ -1322,6 +1333,34 @@ impl Workbench {
                 crate::frame::header(bar)
             })
             .children(second)
+            .children(failed.map(|why| {
+                row()
+                    .flex_none()
+                    .debug_selector(|| "switch-failed".to_owned())
+                    .pl(units(AGENT_MARGIN))
+                    .pr(units(14.))
+                    .pt(units(6.))
+                    .pb(units(10.))
+                    .gap(units(18.))
+                    .child(
+                        small()
+                            .id("switch-failure")
+                            .role(gpui::Role::Status)
+                            .aria_label(why.clone())
+                            .min_w_0()
+                            .flex_1()
+                            .line_clamp(3)
+                            .text_color(rgb(GOLD))
+                            .tip(why.clone())
+                            .child(why),
+                    )
+                    .child(self.switch_key(
+                        "switch-again",
+                        strings::TRY_AGAIN,
+                        Operation::Guided,
+                        cx,
+                    ))
+            }))
             .children(self.report_label().map(|label| {
                 let key = Control::button("review-bug-report", label.to_owned(), Button::Neutral)
                     .size(ui::KeySize::Small);
@@ -1345,6 +1384,19 @@ impl Workbench {
             left = left.child(div().p_4().child(info));
         }
         left
+    }
+    fn switch_key(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        operation: Operation,
+        cx: &mut Context<Self>,
+    ) -> ui::Action {
+        self.bind(
+            Control::button(id, label, Button::Neutral).size(ui::KeySize::Small),
+            Intent::Session(self.view.chrome.slug.clone(), operation),
+            cx,
+        )
     }
     pub(crate) fn provider(&self) -> &str {
         let tree = &self.view.tree;

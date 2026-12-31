@@ -8,7 +8,9 @@ use crate::{
     window::Workbench,
 };
 use gpui::{Context, Div, Window, div, prelude::*};
-use qrouton_rpc::v1::{self, session_service_client::SessionServiceClient};
+use qrouton_rpc::v1::{
+    self, picker_service_client::PickerServiceClient, session_service_client::SessionServiceClient,
+};
 
 pub(crate) mod clean_up;
 
@@ -26,6 +28,8 @@ pub(crate) enum Operation {
     MoveTo(String),
     Add,
     Guided,
+    /// Ends the wait for a summary, or puts away a failed switch.
+    StopSwitch,
 }
 
 pub(crate) struct Request {
@@ -132,6 +136,15 @@ impl Rpc {
             Operation::ShowFiles => {
                 client
                     .reveal(id.request(v1::SessionServiceRevealRequest { slug }))
+                    .await?;
+            }
+            Operation::StopSwitch => {
+                PickerServiceClient::new(self.channel.clone())
+                    .cancel(id.request(v1::PickerServiceCancelRequest {
+                        slug,
+                        guided: true,
+                        ..Default::default()
+                    }))
                     .await?;
             }
             _ => (),
@@ -318,7 +331,10 @@ impl Workbench {
         let mut request = Request::new(slug.clone(), operation.clone());
         if matches!(
             operation,
-            Operation::Sticker | Operation::ShowFiles | Operation::MoveTo(_)
+            Operation::Sticker
+                | Operation::ShowFiles
+                | Operation::MoveTo(_)
+                | Operation::StopSwitch
         ) {
             self.apply_session(request, cx);
             return;

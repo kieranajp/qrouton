@@ -184,11 +184,30 @@ impl Dialog {
             .gap(units(9.))
             .child(title(self.label()))
             .child(secondary().mb(units(9.)).child(self.session_name.clone()));
-        if self.ask_for_summary {
-            return form.child(strings::COPY_GUIDED);
-        }
         if self.guiding() {
-            form = form.child(div().mb(units(12.)).child(strings::SWITCH_DETAIL));
+            form = form.child(
+                PROSE
+                    .apply(div())
+                    .text_color(rgb(DIM))
+                    .child(strings::SWITCH_DETAIL),
+            );
+            if self.asks {
+                form = form.child(
+                    secondary()
+                        .debug_selector(|| "guided-warning".into())
+                        .text_color(rgb(GOLD))
+                        .child(strings::SWITCH_WARNING),
+                );
+            }
+            if !(self.repos.held.is_empty() && self.repos.input.repos.is_empty()) {
+                form = form.child(
+                    BODY.apply(div())
+                        .mt(units(22. - 9.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(BRIGHT))
+                        .child(strings::REPOSITORIES),
+                );
+            }
         }
         let held = self
             .repos
