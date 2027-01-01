@@ -1,59 +1,133 @@
 <p align="center">
-  <img src="docs/brand/logo-lockup-descriptor.png" width="424" alt="qrouton — multi-repo agent workspaces">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/logo-lockup-dark.svg">
+    <img src="docs/brand/logo-lockup-light.svg" width="280" alt="qrouton">
+  </picture>
 </p>
 
-# One conversation across all the repos a change touches
+<p align="center">
+  <a href="https://github.com/kieranajp/qrouton/releases/latest"><img src="https://img.shields.io/github/v/release/kieranajp/qrouton" alt="Latest release"></a>
+  <a href="https://github.com/kieranajp/qrouton/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://github.com/kieranajp/qrouton/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI on main"></a>
+  <a href="https://github.com/kieranajp/qrouton/actions/workflows/coverage.yml"><img src="https://raw.githubusercontent.com/kieranajp/qrouton/badges/coverage.svg" alt="Go test coverage"></a>
+</p>
 
-A customer taps **Refund** twice. You start in the app, where the button
-should disable after the first tap. Then you find the app retries on a
-timeout. Now you need to change the payments service and check what the
-payment provider’s SDK does with a repeated request.
+# Finally, a harness for your harness
 
-**qrouton** is a desktop workbench for your coding agent. Add the service
-to the same conversation and bring in the SDK for reference. qrouton
-creates a Git worktree for each repo, with branches for the app and
-service and a pinned commit for the SDK.
+qrouton is a desktop app for giving a coding agent work that touches more
+than one repo. You pick the repos for a task, and it checks them out
+together and starts your agent there. The agent runs in its normal CLI,
+and it can open plans, diffs and test runs in tabs beside the chat.
 
-[Install qrouton](docs/install.md) for macOS or Ubuntu ·
-[Download a release](https://github.com/kieranajp/qrouton/releases/latest)
+It works with Claude Code, Codex CLI, OpenCode and Antigravity CLI, on
+macOS and Ubuntu.
 
-![The session list on the left, Claude Code fixing a duplicate refund in the centre and the plan on the right with two of its four checks ticked](docs/images/workbench.png)
+[Install qrouton](#install) ·
+[Download the latest release](https://github.com/kieranajp/qrouton/releases/latest)
 
-## Try it with your own agent
+![qrouton with its list of sessions on the left, a Claude Code chat in the middle and a plan open in a tab on the right](docs/images/workbench.png)
 
-Choose **New session**, give the change a name and pick Claude Code,
-Codex CLI, OpenCode or Antigravity CLI. You use the CLI itself, with its
-usual commands and keyboard shortcuts. Check the [launch permissions](docs/install.md#before-your-first-session)
-before starting.
+## Every repo the task touches
 
-Pick at least one repo to edit. In **Overview**, choose **Add repos** to
-bring in more as you discover what you need. Each repo you edit gets a
-session branch, so you can leave your everyday checkout exactly as it is.
+You start a session by choosing at least one repo to edit. Each repo you
+edit gets its own Git worktree and branch, so your usual checkout stays as
+it is and several sessions can work on the same repo at once.
 
-## See the failure for yourself
+You can also add repos that the agent only needs to read. Those are pinned
+to a commit. If the agent is changing your frontend, for example, it can
+look at the API’s code to see what it sends back.
 
-> Run the refund test in a tab. Show me what happens when the first
-> request succeeds but the response times out.
+If you find out later that you need another repo, open **Overview**, choose
+**Add repos** and carry on in the same chat.
 
-Watch the requests go out beside the conversation. You can interrupt
-the command or open your own shell. Keep typing while the agent opens
-a diff across the app and the service, then review both halves of the
-fix together.
+## The agent shows you things
 
-## Come back to a plan
+qrouton gives the agent tools to open things for you to look at: plans,
+diffs, screenshots, test runs, dev servers. They open in tabs and don’t take
+the keyboard, so you can keep typing. When a command finishes, its tab stays
+open and shows whether it passed.
 
-Choose **Open-ended** for a quick investigation. If the work grows, you
-can switch to **Guided (RPI)**. The agent writes down what it found during
-**Research**, proposes a **Plan** you can review, then works through the
-checks when you ask it to **Implement**.
+You can read a plan one phase at a time. If the agent has questions about a
+design, you can answer them in the document and send them back. You can open
+your own shell in a tab too.
 
-Close the window and the tests keep running. Come back next week and the
-plan is still a Markdown file in the session. Even a fresh conversation
-can pick up at the first unchecked step.
+The sidebar shows which sessions are working and which are waiting for you.
+If you close the window, the agents and shells keep running, and they’re
+there when you open qrouton again.
 
-Working on another machine? `qrouton connect <host>` reaches its daemon
-from a [terminal or script](docs/sessions.md#connect-from-a-terminal-or-script).
+## Research, plan, implement
 
-[Share research, reconnect or work over SSH](docs/sessions.md) ·
-[Build from source](docs/development.md) ·
-[Contribute](AGENTS.md)
+When you start a session you choose how it runs:
+
+- **Open-ended** is a normal chat with your agent, with the repos and tabs
+  set up for you.
+- **Guided** takes the work through research, a plan and then
+  implementation. It’s meant for bigger changes to code that already exists.
+
+In a guided session, the agent works out what it needs to know and sends
+other agents to read the code. They aren’t shown the ticket, so that they
+report what the code does today without being steered by the change you want.
+The agent then writes a plan for you to review. Unless you tell it to do the
+whole plan, it stops after each phase and waits for you to say go.
+
+The research and plans are saved as Markdown files. You can clear the chat,
+or come back next week, and the agent can carry on from the files. It can
+also search the research from your earlier sessions, and you can
+[share those files with your team](docs/sessions.md#share-research-with-a-team).
+
+## Install
+
+**macOS 26 Tahoe or later**, with Homebrew:
+
+```sh
+brew tap kieranajp/qrouton https://github.com/kieranajp/qrouton
+brew trust --tap kieranajp/qrouton
+brew install --cask qrouton
+```
+
+**Ubuntu 24.04 (amd64)**: download the `.deb` from the
+[latest release](https://github.com/kieranajp/qrouton/releases/latest) and
+run this in the same folder:
+
+```sh
+sudo apt install ./qrouton_*_amd64.deb
+```
+
+You also need Git, and an agent CLI that you’ve already signed in to. To
+pick from your GitHub repos, run `gh auth login` and set up Git over SSH.
+
+**By default, agents can run commands without asking you first, and Codex
+runs without its sandbox.** Use a machine and repos you trust, or
+[change the permissions](docs/install.md#before-your-first-session) before
+you start.
+
+The [install guide](docs/install.md) covers older versions of macOS and Linux
+servers with no desktop.
+
+## Find out more
+
+- [Working with sessions](docs/sessions.md): tickets from Linear, Asana and
+  GitHub, updates, and running agents on another machine over SSH
+- [Build from source](docs/development.md)
+- [Design decisions](docs/decisions.md)
+- [Contribute](AGENTS.md)
+
+## Support qrouton
+
+qrouton is free. If you find it useful, you can
+[buy me a coffee on Ko-fi](https://ko-fi.com/kieranajp).
+
+## Licence
+
+Copyright © 2026 Kieran Patel.
+
+qrouton is free software under the [GNU GPL](LICENSE), version 3 or later.
+You can use it, change it and share it. If you share a changed version, you
+have to share its source under the GPL too.
+
+The bundled fonts have [their own licences](desktop/assets/fonts/).
+
+## Why “qrouton”?
+
+It’s based on a workflow called QRSPI, which stands for questions, research,
+spec, plan, implement and is pronounced “crispy”. Croutons are small and
+crispy.

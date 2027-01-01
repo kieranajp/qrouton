@@ -1,0 +1,61 @@
+name: Coverage
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - Casks/qrouton.rb
+  workflow_dispatch:
+
+# Only the newest badge matters.
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  badge:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/cache@v4
+        id: go-mod-cache
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-v2-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          restore-keys: go-mod-v2-${{ runner.os }}-
+      - if: steps.go-mod-cache.outputs.cache-hit != 'true'
+        run: go mod download
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/go-build
+          key: go-build-coverage-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: go-build-coverage-${{ runner.os }}-
+      - run: go test -coverprofile=cover.out ./...
+      - run: |
+          mkdir "$RUNNER_TEMP/badges"
+          go run github.com/vladopajic/go-test-coverage/v2@v2.23.1 \
+            --config=.testcoverage.yml --badge-file-name="$RUNNER_TEMP/badges/coverage.svg"
+      # The badges branch holds one commit, replaced each time.
+      - name: Save the badge
+        working-directory: ${{ runner.temp }}/badges
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git init -q -b badges
+          git add coverage.svg
+          git -c user.name='github-actions[bot]' \
+            -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -q -m "Coverage of $GITHUB_SHA"
+          git push -q --force "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY" badges
