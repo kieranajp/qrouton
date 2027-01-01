@@ -431,15 +431,9 @@ impl Workbench {
             crate::platform::offer_restart(next.restart_waits(), cx);
         }
         if let Some(Popup::Docs(child)) = &mut self.popup
-            && child.as_ref().is_some_and(|child| {
-                !next.chrome.repository_documents.iter().any(|r| {
-                    crate::commands::SubmenuKind::Repository(
-                        crate::documents::repository_key(&next.chrome.repository_documents, r)
-                            .into(),
-                    ) == child.kind
-                        && !r.documents.is_empty()
-                })
-            })
+            && child
+                .as_ref()
+                .is_some_and(|child| !crate::documents::has_submenu(&next.chrome, &child.kind))
         {
             *child = None;
         }
@@ -1505,7 +1499,7 @@ impl Render for Workbench {
         };
         self.layout_strip(tab_width, window);
         if matches!(self.popup, Some(Popup::More)) && self.strip.hidden(&self.view) == 0
-            || matches!(self.popup, Some(Popup::Docs(_))) && self.document_count() == 0
+            || matches!(self.popup, Some(Popup::Docs(_))) && self.listed_count() == 0
         {
             self.close_popup(window, cx);
         }

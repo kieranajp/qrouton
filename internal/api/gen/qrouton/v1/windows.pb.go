@@ -771,6 +771,102 @@ func (x *WindowServiceOpenDocumentResponse) GetWindowId() string {
 	return ""
 }
 
+type WindowServiceOpenGalleryRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Session       string                 `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
+	Folder        string                 `protobuf:"bytes,2,opt,name=folder,proto3" json:"folder,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WindowServiceOpenGalleryRequest) Reset() {
+	*x = WindowServiceOpenGalleryRequest{}
+	mi := &file_qrouton_v1_windows_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WindowServiceOpenGalleryRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WindowServiceOpenGalleryRequest) ProtoMessage() {}
+
+func (x *WindowServiceOpenGalleryRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_qrouton_v1_windows_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WindowServiceOpenGalleryRequest.ProtoReflect.Descriptor instead.
+func (*WindowServiceOpenGalleryRequest) Descriptor() ([]byte, []int) {
+	return file_qrouton_v1_windows_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *WindowServiceOpenGalleryRequest) GetSession() string {
+	if x != nil {
+		return x.Session
+	}
+	return ""
+}
+
+func (x *WindowServiceOpenGalleryRequest) GetFolder() string {
+	if x != nil {
+		return x.Folder
+	}
+	return ""
+}
+
+type WindowServiceOpenGalleryResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	WindowId      string                 `protobuf:"bytes,1,opt,name=window_id,json=windowId,proto3" json:"window_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WindowServiceOpenGalleryResponse) Reset() {
+	*x = WindowServiceOpenGalleryResponse{}
+	mi := &file_qrouton_v1_windows_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WindowServiceOpenGalleryResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WindowServiceOpenGalleryResponse) ProtoMessage() {}
+
+func (x *WindowServiceOpenGalleryResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_qrouton_v1_windows_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WindowServiceOpenGalleryResponse.ProtoReflect.Descriptor instead.
+func (*WindowServiceOpenGalleryResponse) Descriptor() ([]byte, []int) {
+	return file_qrouton_v1_windows_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *WindowServiceOpenGalleryResponse) GetWindowId() string {
+	if x != nil {
+		return x.WindowId
+	}
+	return ""
+}
+
 type WindowServiceSelectRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Session       string                 `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
@@ -781,7 +877,7 @@ type WindowServiceSelectRequest struct {
 
 func (x *WindowServiceSelectRequest) Reset() {
 	*x = WindowServiceSelectRequest{}
-	mi := &file_qrouton_v1_windows_proto_msgTypes[12]
+	mi := &file_qrouton_v1_windows_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -793,7 +889,7 @@ func (x *WindowServiceSelectRequest) String() string {
 func (*WindowServiceSelectRequest) ProtoMessage() {}
 
 func (x *WindowServiceSelectRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_windows_proto_msgTypes[12]
+	mi := &file_qrouton_v1_windows_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -806,7 +902,7 @@ func (x *WindowServiceSelectRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WindowServiceSelectRequest.ProtoReflect.Descriptor instead.
 func (*WindowServiceSelectRequest) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_windows_proto_rawDescGZIP(), []int{12}
+	return file_qrouton_v1_windows_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *WindowServiceSelectRequest) GetSession() string {
@@ -831,7 +927,7 @@ type WindowServiceSelectResponse struct {
 
 func (x *WindowServiceSelectResponse) Reset() {
 	*x = WindowServiceSelectResponse{}
-	mi := &file_qrouton_v1_windows_proto_msgTypes[13]
+	mi := &file_qrouton_v1_windows_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -843,7 +939,7 @@ func (x *WindowServiceSelectResponse) String() string {
 func (*WindowServiceSelectResponse) ProtoMessage() {}
 
 func (x *WindowServiceSelectResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_windows_proto_msgTypes[13]
+	mi := &file_qrouton_v1_windows_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -856,7 +952,7 @@ func (x *WindowServiceSelectResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WindowServiceSelectResponse.ProtoReflect.Descriptor instead.
 func (*WindowServiceSelectResponse) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_windows_proto_rawDescGZIP(), []int{13}
+	return file_qrouton_v1_windows_proto_rawDescGZIP(), []int{15}
 }
 
 type WindowServiceReorderRequest struct {
@@ -870,7 +966,7 @@ type WindowServiceReorderRequest struct {
 
 func (x *WindowServiceReorderRequest) Reset() {
 	*x = WindowServiceReorderRequest{}
-	mi := &file_qrouton_v1_windows_proto_msgTypes[14]
+	mi := &file_qrouton_v1_windows_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -882,7 +978,7 @@ func (x *WindowServiceReorderRequest) String() string {
 func (*WindowServiceReorderRequest) ProtoMessage() {}
 
 func (x *WindowServiceReorderRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_windows_proto_msgTypes[14]
+	mi := &file_qrouton_v1_windows_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -895,7 +991,7 @@ func (x *WindowServiceReorderRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WindowServiceReorderRequest.ProtoReflect.Descriptor instead.
 func (*WindowServiceReorderRequest) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_windows_proto_rawDescGZIP(), []int{14}
+	return file_qrouton_v1_windows_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *WindowServiceReorderRequest) GetSession() string {
@@ -927,7 +1023,7 @@ type WindowServiceReorderResponse struct {
 
 func (x *WindowServiceReorderResponse) Reset() {
 	*x = WindowServiceReorderResponse{}
-	mi := &file_qrouton_v1_windows_proto_msgTypes[15]
+	mi := &file_qrouton_v1_windows_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -939,7 +1035,7 @@ func (x *WindowServiceReorderResponse) String() string {
 func (*WindowServiceReorderResponse) ProtoMessage() {}
 
 func (x *WindowServiceReorderResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_windows_proto_msgTypes[15]
+	mi := &file_qrouton_v1_windows_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -952,7 +1048,7 @@ func (x *WindowServiceReorderResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WindowServiceReorderResponse.ProtoReflect.Descriptor instead.
 func (*WindowServiceReorderResponse) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_windows_proto_rawDescGZIP(), []int{15}
+	return file_qrouton_v1_windows_proto_rawDescGZIP(), []int{17}
 }
 
 type WindowServiceContentRequest struct {
@@ -964,7 +1060,7 @@ type WindowServiceContentRequest struct {
 
 func (x *WindowServiceContentRequest) Reset() {
 	*x = WindowServiceContentRequest{}
-	mi := &file_qrouton_v1_windows_proto_msgTypes[16]
+	mi := &file_qrouton_v1_windows_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -976,7 +1072,7 @@ func (x *WindowServiceContentRequest) String() string {
 func (*WindowServiceContentRequest) ProtoMessage() {}
 
 func (x *WindowServiceContentRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_windows_proto_msgTypes[16]
+	mi := &file_qrouton_v1_windows_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -989,7 +1085,7 @@ func (x *WindowServiceContentRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WindowServiceContentRequest.ProtoReflect.Descriptor instead.
 func (*WindowServiceContentRequest) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_windows_proto_rawDescGZIP(), []int{16}
+	return file_qrouton_v1_windows_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *WindowServiceContentRequest) GetWindowId() string {
@@ -1008,7 +1104,7 @@ type WindowServiceContentResponse struct {
 
 func (x *WindowServiceContentResponse) Reset() {
 	*x = WindowServiceContentResponse{}
-	mi := &file_qrouton_v1_windows_proto_msgTypes[17]
+	mi := &file_qrouton_v1_windows_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1020,7 +1116,7 @@ func (x *WindowServiceContentResponse) String() string {
 func (*WindowServiceContentResponse) ProtoMessage() {}
 
 func (x *WindowServiceContentResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_windows_proto_msgTypes[17]
+	mi := &file_qrouton_v1_windows_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1033,7 +1129,7 @@ func (x *WindowServiceContentResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WindowServiceContentResponse.ProtoReflect.Descriptor instead.
 func (*WindowServiceContentResponse) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_windows_proto_rawDescGZIP(), []int{17}
+	return file_qrouton_v1_windows_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *WindowServiceContentResponse) GetDocument() *Document {
@@ -1053,7 +1149,7 @@ type WindowServiceRenderDiagramsRequest struct {
 
 func (x *WindowServiceRenderDiagramsRequest) Reset() {
 	*x = WindowServiceRenderDiagramsRequest{}
-	mi := &file_qrouton_v1_windows_proto_msgTypes[18]
+	mi := &file_qrouton_v1_windows_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1065,7 +1161,7 @@ func (x *WindowServiceRenderDiagramsRequest) String() string {
 func (*WindowServiceRenderDiagramsRequest) ProtoMessage() {}
 
 func (x *WindowServiceRenderDiagramsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_windows_proto_msgTypes[18]
+	mi := &file_qrouton_v1_windows_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1078,7 +1174,7 @@ func (x *WindowServiceRenderDiagramsRequest) ProtoReflect() protoreflect.Message
 
 // Deprecated: Use WindowServiceRenderDiagramsRequest.ProtoReflect.Descriptor instead.
 func (*WindowServiceRenderDiagramsRequest) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_windows_proto_rawDescGZIP(), []int{18}
+	return file_qrouton_v1_windows_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *WindowServiceRenderDiagramsRequest) GetWindowId() string {
@@ -1104,7 +1200,7 @@ type WindowServiceRenderDiagramsResponse struct {
 
 func (x *WindowServiceRenderDiagramsResponse) Reset() {
 	*x = WindowServiceRenderDiagramsResponse{}
-	mi := &file_qrouton_v1_windows_proto_msgTypes[19]
+	mi := &file_qrouton_v1_windows_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1116,7 +1212,7 @@ func (x *WindowServiceRenderDiagramsResponse) String() string {
 func (*WindowServiceRenderDiagramsResponse) ProtoMessage() {}
 
 func (x *WindowServiceRenderDiagramsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_windows_proto_msgTypes[19]
+	mi := &file_qrouton_v1_windows_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1129,7 +1225,7 @@ func (x *WindowServiceRenderDiagramsResponse) ProtoReflect() protoreflect.Messag
 
 // Deprecated: Use WindowServiceRenderDiagramsResponse.ProtoReflect.Descriptor instead.
 func (*WindowServiceRenderDiagramsResponse) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_windows_proto_rawDescGZIP(), []int{19}
+	return file_qrouton_v1_windows_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *WindowServiceRenderDiagramsResponse) GetDiagrams() []*RenderedDiagram {
@@ -1149,7 +1245,7 @@ type WindowServiceReportViewportRequest struct {
 
 func (x *WindowServiceReportViewportRequest) Reset() {
 	*x = WindowServiceReportViewportRequest{}
-	mi := &file_qrouton_v1_windows_proto_msgTypes[20]
+	mi := &file_qrouton_v1_windows_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1161,7 +1257,7 @@ func (x *WindowServiceReportViewportRequest) String() string {
 func (*WindowServiceReportViewportRequest) ProtoMessage() {}
 
 func (x *WindowServiceReportViewportRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_windows_proto_msgTypes[20]
+	mi := &file_qrouton_v1_windows_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1174,7 +1270,7 @@ func (x *WindowServiceReportViewportRequest) ProtoReflect() protoreflect.Message
 
 // Deprecated: Use WindowServiceReportViewportRequest.ProtoReflect.Descriptor instead.
 func (*WindowServiceReportViewportRequest) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_windows_proto_rawDescGZIP(), []int{20}
+	return file_qrouton_v1_windows_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *WindowServiceReportViewportRequest) GetWindowId() string {
@@ -1199,7 +1295,7 @@ type WindowServiceReportViewportResponse struct {
 
 func (x *WindowServiceReportViewportResponse) Reset() {
 	*x = WindowServiceReportViewportResponse{}
-	mi := &file_qrouton_v1_windows_proto_msgTypes[21]
+	mi := &file_qrouton_v1_windows_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1211,7 +1307,7 @@ func (x *WindowServiceReportViewportResponse) String() string {
 func (*WindowServiceReportViewportResponse) ProtoMessage() {}
 
 func (x *WindowServiceReportViewportResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_windows_proto_msgTypes[21]
+	mi := &file_qrouton_v1_windows_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1224,7 +1320,7 @@ func (x *WindowServiceReportViewportResponse) ProtoReflect() protoreflect.Messag
 
 // Deprecated: Use WindowServiceReportViewportResponse.ProtoReflect.Descriptor instead.
 func (*WindowServiceReportViewportResponse) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_windows_proto_rawDescGZIP(), []int{21}
+	return file_qrouton_v1_windows_proto_rawDescGZIP(), []int{23}
 }
 
 type WindowServiceCloseRequest struct {
@@ -1236,7 +1332,7 @@ type WindowServiceCloseRequest struct {
 
 func (x *WindowServiceCloseRequest) Reset() {
 	*x = WindowServiceCloseRequest{}
-	mi := &file_qrouton_v1_windows_proto_msgTypes[22]
+	mi := &file_qrouton_v1_windows_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1248,7 +1344,7 @@ func (x *WindowServiceCloseRequest) String() string {
 func (*WindowServiceCloseRequest) ProtoMessage() {}
 
 func (x *WindowServiceCloseRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_windows_proto_msgTypes[22]
+	mi := &file_qrouton_v1_windows_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1261,7 +1357,7 @@ func (x *WindowServiceCloseRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WindowServiceCloseRequest.ProtoReflect.Descriptor instead.
 func (*WindowServiceCloseRequest) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_windows_proto_rawDescGZIP(), []int{22}
+	return file_qrouton_v1_windows_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *WindowServiceCloseRequest) GetWindowId() string {
@@ -1279,7 +1375,7 @@ type WindowServiceCloseResponse struct {
 
 func (x *WindowServiceCloseResponse) Reset() {
 	*x = WindowServiceCloseResponse{}
-	mi := &file_qrouton_v1_windows_proto_msgTypes[23]
+	mi := &file_qrouton_v1_windows_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1291,7 +1387,7 @@ func (x *WindowServiceCloseResponse) String() string {
 func (*WindowServiceCloseResponse) ProtoMessage() {}
 
 func (x *WindowServiceCloseResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_windows_proto_msgTypes[23]
+	mi := &file_qrouton_v1_windows_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1304,7 +1400,7 @@ func (x *WindowServiceCloseResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WindowServiceCloseResponse.ProtoReflect.Descriptor instead.
 func (*WindowServiceCloseResponse) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_windows_proto_rawDescGZIP(), []int{23}
+	return file_qrouton_v1_windows_proto_rawDescGZIP(), []int{25}
 }
 
 type WindowServiceSurfacesRequest struct {
@@ -1316,7 +1412,7 @@ type WindowServiceSurfacesRequest struct {
 
 func (x *WindowServiceSurfacesRequest) Reset() {
 	*x = WindowServiceSurfacesRequest{}
-	mi := &file_qrouton_v1_windows_proto_msgTypes[24]
+	mi := &file_qrouton_v1_windows_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1328,7 +1424,7 @@ func (x *WindowServiceSurfacesRequest) String() string {
 func (*WindowServiceSurfacesRequest) ProtoMessage() {}
 
 func (x *WindowServiceSurfacesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_windows_proto_msgTypes[24]
+	mi := &file_qrouton_v1_windows_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1341,7 +1437,7 @@ func (x *WindowServiceSurfacesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WindowServiceSurfacesRequest.ProtoReflect.Descriptor instead.
 func (*WindowServiceSurfacesRequest) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_windows_proto_rawDescGZIP(), []int{24}
+	return file_qrouton_v1_windows_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *WindowServiceSurfacesRequest) GetSession() string {
@@ -1360,7 +1456,7 @@ type WindowServiceSurfacesResponse struct {
 
 func (x *WindowServiceSurfacesResponse) Reset() {
 	*x = WindowServiceSurfacesResponse{}
-	mi := &file_qrouton_v1_windows_proto_msgTypes[25]
+	mi := &file_qrouton_v1_windows_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1372,7 +1468,7 @@ func (x *WindowServiceSurfacesResponse) String() string {
 func (*WindowServiceSurfacesResponse) ProtoMessage() {}
 
 func (x *WindowServiceSurfacesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_windows_proto_msgTypes[25]
+	mi := &file_qrouton_v1_windows_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1385,7 +1481,7 @@ func (x *WindowServiceSurfacesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WindowServiceSurfacesResponse.ProtoReflect.Descriptor instead.
 func (*WindowServiceSurfacesResponse) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_windows_proto_rawDescGZIP(), []int{25}
+	return file_qrouton_v1_windows_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *WindowServiceSurfacesResponse) GetSurfaces() *Surfaces {
@@ -1406,7 +1502,7 @@ type WindowServiceFocusAssetRequest struct {
 
 func (x *WindowServiceFocusAssetRequest) Reset() {
 	*x = WindowServiceFocusAssetRequest{}
-	mi := &file_qrouton_v1_windows_proto_msgTypes[26]
+	mi := &file_qrouton_v1_windows_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1418,7 +1514,7 @@ func (x *WindowServiceFocusAssetRequest) String() string {
 func (*WindowServiceFocusAssetRequest) ProtoMessage() {}
 
 func (x *WindowServiceFocusAssetRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_windows_proto_msgTypes[26]
+	mi := &file_qrouton_v1_windows_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1431,7 +1527,7 @@ func (x *WindowServiceFocusAssetRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WindowServiceFocusAssetRequest.ProtoReflect.Descriptor instead.
 func (*WindowServiceFocusAssetRequest) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_windows_proto_rawDescGZIP(), []int{26}
+	return file_qrouton_v1_windows_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *WindowServiceFocusAssetRequest) GetSession() string {
@@ -1464,7 +1560,7 @@ type WindowServiceFocusAssetResponse struct {
 
 func (x *WindowServiceFocusAssetResponse) Reset() {
 	*x = WindowServiceFocusAssetResponse{}
-	mi := &file_qrouton_v1_windows_proto_msgTypes[27]
+	mi := &file_qrouton_v1_windows_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1476,7 +1572,7 @@ func (x *WindowServiceFocusAssetResponse) String() string {
 func (*WindowServiceFocusAssetResponse) ProtoMessage() {}
 
 func (x *WindowServiceFocusAssetResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_windows_proto_msgTypes[27]
+	mi := &file_qrouton_v1_windows_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1489,7 +1585,7 @@ func (x *WindowServiceFocusAssetResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WindowServiceFocusAssetResponse.ProtoReflect.Descriptor instead.
 func (*WindowServiceFocusAssetResponse) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_windows_proto_rawDescGZIP(), []int{27}
+	return file_qrouton_v1_windows_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *WindowServiceFocusAssetResponse) GetSelection() *AssetSelection {
@@ -1510,7 +1606,7 @@ type WindowServiceSaveAnswersRequest struct {
 
 func (x *WindowServiceSaveAnswersRequest) Reset() {
 	*x = WindowServiceSaveAnswersRequest{}
-	mi := &file_qrouton_v1_windows_proto_msgTypes[28]
+	mi := &file_qrouton_v1_windows_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1522,7 +1618,7 @@ func (x *WindowServiceSaveAnswersRequest) String() string {
 func (*WindowServiceSaveAnswersRequest) ProtoMessage() {}
 
 func (x *WindowServiceSaveAnswersRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_windows_proto_msgTypes[28]
+	mi := &file_qrouton_v1_windows_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1535,7 +1631,7 @@ func (x *WindowServiceSaveAnswersRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WindowServiceSaveAnswersRequest.ProtoReflect.Descriptor instead.
 func (*WindowServiceSaveAnswersRequest) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_windows_proto_rawDescGZIP(), []int{28}
+	return file_qrouton_v1_windows_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *WindowServiceSaveAnswersRequest) GetWindowId() string {
@@ -1568,7 +1664,7 @@ type WindowServiceSaveAnswersResponse struct {
 
 func (x *WindowServiceSaveAnswersResponse) Reset() {
 	*x = WindowServiceSaveAnswersResponse{}
-	mi := &file_qrouton_v1_windows_proto_msgTypes[29]
+	mi := &file_qrouton_v1_windows_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1580,7 +1676,7 @@ func (x *WindowServiceSaveAnswersResponse) String() string {
 func (*WindowServiceSaveAnswersResponse) ProtoMessage() {}
 
 func (x *WindowServiceSaveAnswersResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_windows_proto_msgTypes[29]
+	mi := &file_qrouton_v1_windows_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1593,7 +1689,7 @@ func (x *WindowServiceSaveAnswersResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WindowServiceSaveAnswersResponse.ProtoReflect.Descriptor instead.
 func (*WindowServiceSaveAnswersResponse) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_windows_proto_rawDescGZIP(), []int{29}
+	return file_qrouton_v1_windows_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *WindowServiceSaveAnswersResponse) GetHash() string {
@@ -1615,7 +1711,7 @@ type WindowServiceSendSpecAnswersRequest struct {
 
 func (x *WindowServiceSendSpecAnswersRequest) Reset() {
 	*x = WindowServiceSendSpecAnswersRequest{}
-	mi := &file_qrouton_v1_windows_proto_msgTypes[30]
+	mi := &file_qrouton_v1_windows_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1627,7 +1723,7 @@ func (x *WindowServiceSendSpecAnswersRequest) String() string {
 func (*WindowServiceSendSpecAnswersRequest) ProtoMessage() {}
 
 func (x *WindowServiceSendSpecAnswersRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_windows_proto_msgTypes[30]
+	mi := &file_qrouton_v1_windows_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1640,7 +1736,7 @@ func (x *WindowServiceSendSpecAnswersRequest) ProtoReflect() protoreflect.Messag
 
 // Deprecated: Use WindowServiceSendSpecAnswersRequest.ProtoReflect.Descriptor instead.
 func (*WindowServiceSendSpecAnswersRequest) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_windows_proto_rawDescGZIP(), []int{30}
+	return file_qrouton_v1_windows_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *WindowServiceSendSpecAnswersRequest) GetWindowId() string {
@@ -1679,7 +1775,7 @@ type WindowServiceSendSpecAnswersResponse struct {
 
 func (x *WindowServiceSendSpecAnswersResponse) Reset() {
 	*x = WindowServiceSendSpecAnswersResponse{}
-	mi := &file_qrouton_v1_windows_proto_msgTypes[31]
+	mi := &file_qrouton_v1_windows_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1691,7 +1787,7 @@ func (x *WindowServiceSendSpecAnswersResponse) String() string {
 func (*WindowServiceSendSpecAnswersResponse) ProtoMessage() {}
 
 func (x *WindowServiceSendSpecAnswersResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_windows_proto_msgTypes[31]
+	mi := &file_qrouton_v1_windows_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1704,7 +1800,7 @@ func (x *WindowServiceSendSpecAnswersResponse) ProtoReflect() protoreflect.Messa
 
 // Deprecated: Use WindowServiceSendSpecAnswersResponse.ProtoReflect.Descriptor instead.
 func (*WindowServiceSendSpecAnswersResponse) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_windows_proto_rawDescGZIP(), []int{31}
+	return file_qrouton_v1_windows_proto_rawDescGZIP(), []int{33}
 }
 
 type WindowServiceSendAuditTriageRequest struct {
@@ -1719,7 +1815,7 @@ type WindowServiceSendAuditTriageRequest struct {
 
 func (x *WindowServiceSendAuditTriageRequest) Reset() {
 	*x = WindowServiceSendAuditTriageRequest{}
-	mi := &file_qrouton_v1_windows_proto_msgTypes[32]
+	mi := &file_qrouton_v1_windows_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1731,7 +1827,7 @@ func (x *WindowServiceSendAuditTriageRequest) String() string {
 func (*WindowServiceSendAuditTriageRequest) ProtoMessage() {}
 
 func (x *WindowServiceSendAuditTriageRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_windows_proto_msgTypes[32]
+	mi := &file_qrouton_v1_windows_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1744,7 +1840,7 @@ func (x *WindowServiceSendAuditTriageRequest) ProtoReflect() protoreflect.Messag
 
 // Deprecated: Use WindowServiceSendAuditTriageRequest.ProtoReflect.Descriptor instead.
 func (*WindowServiceSendAuditTriageRequest) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_windows_proto_rawDescGZIP(), []int{32}
+	return file_qrouton_v1_windows_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *WindowServiceSendAuditTriageRequest) GetWindowId() string {
@@ -1783,7 +1879,7 @@ type WindowServiceSendAuditTriageResponse struct {
 
 func (x *WindowServiceSendAuditTriageResponse) Reset() {
 	*x = WindowServiceSendAuditTriageResponse{}
-	mi := &file_qrouton_v1_windows_proto_msgTypes[33]
+	mi := &file_qrouton_v1_windows_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1795,7 +1891,7 @@ func (x *WindowServiceSendAuditTriageResponse) String() string {
 func (*WindowServiceSendAuditTriageResponse) ProtoMessage() {}
 
 func (x *WindowServiceSendAuditTriageResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_windows_proto_msgTypes[33]
+	mi := &file_qrouton_v1_windows_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1808,7 +1904,7 @@ func (x *WindowServiceSendAuditTriageResponse) ProtoReflect() protoreflect.Messa
 
 // Deprecated: Use WindowServiceSendAuditTriageResponse.ProtoReflect.Descriptor instead.
 func (*WindowServiceSendAuditTriageResponse) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_windows_proto_rawDescGZIP(), []int{33}
+	return file_qrouton_v1_windows_proto_rawDescGZIP(), []int{35}
 }
 
 type WindowServiceSendTodoUpdateRequest struct {
@@ -1823,7 +1919,7 @@ type WindowServiceSendTodoUpdateRequest struct {
 
 func (x *WindowServiceSendTodoUpdateRequest) Reset() {
 	*x = WindowServiceSendTodoUpdateRequest{}
-	mi := &file_qrouton_v1_windows_proto_msgTypes[34]
+	mi := &file_qrouton_v1_windows_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1835,7 +1931,7 @@ func (x *WindowServiceSendTodoUpdateRequest) String() string {
 func (*WindowServiceSendTodoUpdateRequest) ProtoMessage() {}
 
 func (x *WindowServiceSendTodoUpdateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_windows_proto_msgTypes[34]
+	mi := &file_qrouton_v1_windows_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1848,7 +1944,7 @@ func (x *WindowServiceSendTodoUpdateRequest) ProtoReflect() protoreflect.Message
 
 // Deprecated: Use WindowServiceSendTodoUpdateRequest.ProtoReflect.Descriptor instead.
 func (*WindowServiceSendTodoUpdateRequest) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_windows_proto_rawDescGZIP(), []int{34}
+	return file_qrouton_v1_windows_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *WindowServiceSendTodoUpdateRequest) GetWindowId() string {
@@ -1887,7 +1983,7 @@ type WindowServiceSendTodoUpdateResponse struct {
 
 func (x *WindowServiceSendTodoUpdateResponse) Reset() {
 	*x = WindowServiceSendTodoUpdateResponse{}
-	mi := &file_qrouton_v1_windows_proto_msgTypes[35]
+	mi := &file_qrouton_v1_windows_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1899,7 +1995,7 @@ func (x *WindowServiceSendTodoUpdateResponse) String() string {
 func (*WindowServiceSendTodoUpdateResponse) ProtoMessage() {}
 
 func (x *WindowServiceSendTodoUpdateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_windows_proto_msgTypes[35]
+	mi := &file_qrouton_v1_windows_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1912,7 +2008,7 @@ func (x *WindowServiceSendTodoUpdateResponse) ProtoReflect() protoreflect.Messag
 
 // Deprecated: Use WindowServiceSendTodoUpdateResponse.ProtoReflect.Descriptor instead.
 func (*WindowServiceSendTodoUpdateResponse) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_windows_proto_rawDescGZIP(), []int{35}
+	return file_qrouton_v1_windows_proto_rawDescGZIP(), []int{37}
 }
 
 var File_qrouton_v1_windows_proto protoreflect.FileDescriptor
@@ -1976,6 +2072,11 @@ const file_qrouton_v1_windows_proto_rawDesc = "" +
 	"\x04line\x18\x03 \x01(\x05H\x00R\x04line\x88\x01\x01B\a\n" +
 	"\x05_line\"@\n" +
 	"!WindowServiceOpenDocumentResponse\x12\x1b\n" +
+	"\twindow_id\x18\x01 \x01(\tR\bwindowId\"S\n" +
+	"\x1fWindowServiceOpenGalleryRequest\x12\x18\n" +
+	"\asession\x18\x01 \x01(\tR\asession\x12\x16\n" +
+	"\x06folder\x18\x02 \x01(\tR\x06folder\"?\n" +
+	" WindowServiceOpenGalleryResponse\x12\x1b\n" +
 	"\twindow_id\x18\x01 \x01(\tR\bwindowId\"S\n" +
 	"\x1aWindowServiceSelectRequest\x12\x18\n" +
 	"\asession\x18\x01 \x01(\tR\asession\x12\x1b\n" +
@@ -2044,11 +2145,12 @@ const file_qrouton_v1_windows_proto_rawDesc = "" +
 	"\n" +
 	"generation\x18\x04 \x01(\x04R\n" +
 	"generation\"%\n" +
-	"#WindowServiceSendTodoUpdateResponse2\x9c\f\n" +
+	"#WindowServiceSendTodoUpdateResponse2\x86\r\n" +
 	"\rWindowService\x12T\n" +
 	"\rListTerminals\x12 .qrouton.v1.ListTerminalsRequest\x1a!.qrouton.v1.ListTerminalsResponse\x12b\n" +
 	"\tOpenShell\x12).qrouton.v1.WindowServiceOpenShellRequest\x1a*.qrouton.v1.WindowServiceOpenShellResponse\x12k\n" +
-	"\fOpenDocument\x12,.qrouton.v1.WindowServiceOpenDocumentRequest\x1a-.qrouton.v1.WindowServiceOpenDocumentResponse\x12Y\n" +
+	"\fOpenDocument\x12,.qrouton.v1.WindowServiceOpenDocumentRequest\x1a-.qrouton.v1.WindowServiceOpenDocumentResponse\x12h\n" +
+	"\vOpenGallery\x12+.qrouton.v1.WindowServiceOpenGalleryRequest\x1a,.qrouton.v1.WindowServiceOpenGalleryResponse\x12Y\n" +
 	"\x06Select\x12&.qrouton.v1.WindowServiceSelectRequest\x1a'.qrouton.v1.WindowServiceSelectResponse\x12\\\n" +
 	"\aReorder\x12'.qrouton.v1.WindowServiceReorderRequest\x1a(.qrouton.v1.WindowServiceReorderResponse\x12\\\n" +
 	"\aContent\x12'.qrouton.v1.WindowServiceContentRequest\x1a(.qrouton.v1.WindowServiceContentResponse\x12q\n" +
@@ -2075,7 +2177,7 @@ func file_qrouton_v1_windows_proto_rawDescGZIP() []byte {
 	return file_qrouton_v1_windows_proto_rawDescData
 }
 
-var file_qrouton_v1_windows_proto_msgTypes = make([]protoimpl.MessageInfo, 36)
+var file_qrouton_v1_windows_proto_msgTypes = make([]protoimpl.MessageInfo, 38)
 var file_qrouton_v1_windows_proto_goTypes = []any{
 	(*Surfaces)(nil),                             // 0: qrouton.v1.Surfaces
 	(*Tab)(nil),                                  // 1: qrouton.v1.Tab
@@ -2089,78 +2191,82 @@ var file_qrouton_v1_windows_proto_goTypes = []any{
 	(*WindowServiceOpenShellResponse)(nil),       // 9: qrouton.v1.WindowServiceOpenShellResponse
 	(*WindowServiceOpenDocumentRequest)(nil),     // 10: qrouton.v1.WindowServiceOpenDocumentRequest
 	(*WindowServiceOpenDocumentResponse)(nil),    // 11: qrouton.v1.WindowServiceOpenDocumentResponse
-	(*WindowServiceSelectRequest)(nil),           // 12: qrouton.v1.WindowServiceSelectRequest
-	(*WindowServiceSelectResponse)(nil),          // 13: qrouton.v1.WindowServiceSelectResponse
-	(*WindowServiceReorderRequest)(nil),          // 14: qrouton.v1.WindowServiceReorderRequest
-	(*WindowServiceReorderResponse)(nil),         // 15: qrouton.v1.WindowServiceReorderResponse
-	(*WindowServiceContentRequest)(nil),          // 16: qrouton.v1.WindowServiceContentRequest
-	(*WindowServiceContentResponse)(nil),         // 17: qrouton.v1.WindowServiceContentResponse
-	(*WindowServiceRenderDiagramsRequest)(nil),   // 18: qrouton.v1.WindowServiceRenderDiagramsRequest
-	(*WindowServiceRenderDiagramsResponse)(nil),  // 19: qrouton.v1.WindowServiceRenderDiagramsResponse
-	(*WindowServiceReportViewportRequest)(nil),   // 20: qrouton.v1.WindowServiceReportViewportRequest
-	(*WindowServiceReportViewportResponse)(nil),  // 21: qrouton.v1.WindowServiceReportViewportResponse
-	(*WindowServiceCloseRequest)(nil),            // 22: qrouton.v1.WindowServiceCloseRequest
-	(*WindowServiceCloseResponse)(nil),           // 23: qrouton.v1.WindowServiceCloseResponse
-	(*WindowServiceSurfacesRequest)(nil),         // 24: qrouton.v1.WindowServiceSurfacesRequest
-	(*WindowServiceSurfacesResponse)(nil),        // 25: qrouton.v1.WindowServiceSurfacesResponse
-	(*WindowServiceFocusAssetRequest)(nil),       // 26: qrouton.v1.WindowServiceFocusAssetRequest
-	(*WindowServiceFocusAssetResponse)(nil),      // 27: qrouton.v1.WindowServiceFocusAssetResponse
-	(*WindowServiceSaveAnswersRequest)(nil),      // 28: qrouton.v1.WindowServiceSaveAnswersRequest
-	(*WindowServiceSaveAnswersResponse)(nil),     // 29: qrouton.v1.WindowServiceSaveAnswersResponse
-	(*WindowServiceSendSpecAnswersRequest)(nil),  // 30: qrouton.v1.WindowServiceSendSpecAnswersRequest
-	(*WindowServiceSendSpecAnswersResponse)(nil), // 31: qrouton.v1.WindowServiceSendSpecAnswersResponse
-	(*WindowServiceSendAuditTriageRequest)(nil),  // 32: qrouton.v1.WindowServiceSendAuditTriageRequest
-	(*WindowServiceSendAuditTriageResponse)(nil), // 33: qrouton.v1.WindowServiceSendAuditTriageResponse
-	(*WindowServiceSendTodoUpdateRequest)(nil),   // 34: qrouton.v1.WindowServiceSendTodoUpdateRequest
-	(*WindowServiceSendTodoUpdateResponse)(nil),  // 35: qrouton.v1.WindowServiceSendTodoUpdateResponse
-	(TerminalKind)(0),                            // 36: qrouton.v1.TerminalKind
-	(*TerminalSize)(nil),                         // 37: qrouton.v1.TerminalSize
-	(*Document)(nil),                             // 38: qrouton.v1.Document
-	(*RenderedDiagram)(nil),                      // 39: qrouton.v1.RenderedDiagram
+	(*WindowServiceOpenGalleryRequest)(nil),      // 12: qrouton.v1.WindowServiceOpenGalleryRequest
+	(*WindowServiceOpenGalleryResponse)(nil),     // 13: qrouton.v1.WindowServiceOpenGalleryResponse
+	(*WindowServiceSelectRequest)(nil),           // 14: qrouton.v1.WindowServiceSelectRequest
+	(*WindowServiceSelectResponse)(nil),          // 15: qrouton.v1.WindowServiceSelectResponse
+	(*WindowServiceReorderRequest)(nil),          // 16: qrouton.v1.WindowServiceReorderRequest
+	(*WindowServiceReorderResponse)(nil),         // 17: qrouton.v1.WindowServiceReorderResponse
+	(*WindowServiceContentRequest)(nil),          // 18: qrouton.v1.WindowServiceContentRequest
+	(*WindowServiceContentResponse)(nil),         // 19: qrouton.v1.WindowServiceContentResponse
+	(*WindowServiceRenderDiagramsRequest)(nil),   // 20: qrouton.v1.WindowServiceRenderDiagramsRequest
+	(*WindowServiceRenderDiagramsResponse)(nil),  // 21: qrouton.v1.WindowServiceRenderDiagramsResponse
+	(*WindowServiceReportViewportRequest)(nil),   // 22: qrouton.v1.WindowServiceReportViewportRequest
+	(*WindowServiceReportViewportResponse)(nil),  // 23: qrouton.v1.WindowServiceReportViewportResponse
+	(*WindowServiceCloseRequest)(nil),            // 24: qrouton.v1.WindowServiceCloseRequest
+	(*WindowServiceCloseResponse)(nil),           // 25: qrouton.v1.WindowServiceCloseResponse
+	(*WindowServiceSurfacesRequest)(nil),         // 26: qrouton.v1.WindowServiceSurfacesRequest
+	(*WindowServiceSurfacesResponse)(nil),        // 27: qrouton.v1.WindowServiceSurfacesResponse
+	(*WindowServiceFocusAssetRequest)(nil),       // 28: qrouton.v1.WindowServiceFocusAssetRequest
+	(*WindowServiceFocusAssetResponse)(nil),      // 29: qrouton.v1.WindowServiceFocusAssetResponse
+	(*WindowServiceSaveAnswersRequest)(nil),      // 30: qrouton.v1.WindowServiceSaveAnswersRequest
+	(*WindowServiceSaveAnswersResponse)(nil),     // 31: qrouton.v1.WindowServiceSaveAnswersResponse
+	(*WindowServiceSendSpecAnswersRequest)(nil),  // 32: qrouton.v1.WindowServiceSendSpecAnswersRequest
+	(*WindowServiceSendSpecAnswersResponse)(nil), // 33: qrouton.v1.WindowServiceSendSpecAnswersResponse
+	(*WindowServiceSendAuditTriageRequest)(nil),  // 34: qrouton.v1.WindowServiceSendAuditTriageRequest
+	(*WindowServiceSendAuditTriageResponse)(nil), // 35: qrouton.v1.WindowServiceSendAuditTriageResponse
+	(*WindowServiceSendTodoUpdateRequest)(nil),   // 36: qrouton.v1.WindowServiceSendTodoUpdateRequest
+	(*WindowServiceSendTodoUpdateResponse)(nil),  // 37: qrouton.v1.WindowServiceSendTodoUpdateResponse
+	(TerminalKind)(0),                            // 38: qrouton.v1.TerminalKind
+	(*TerminalSize)(nil),                         // 39: qrouton.v1.TerminalSize
+	(*Document)(nil),                             // 40: qrouton.v1.Document
+	(*RenderedDiagram)(nil),                      // 41: qrouton.v1.RenderedDiagram
 }
 var file_qrouton_v1_windows_proto_depIdxs = []int32{
 	1,  // 0: qrouton.v1.Surfaces.tabs:type_name -> qrouton.v1.Tab
 	4,  // 1: qrouton.v1.ListTerminalsResponse.terminals:type_name -> qrouton.v1.SessionTerminal
-	36, // 2: qrouton.v1.SessionTerminal.kind:type_name -> qrouton.v1.TerminalKind
-	37, // 3: qrouton.v1.SessionTerminal.size:type_name -> qrouton.v1.TerminalSize
+	38, // 2: qrouton.v1.SessionTerminal.kind:type_name -> qrouton.v1.TerminalKind
+	39, // 3: qrouton.v1.SessionTerminal.size:type_name -> qrouton.v1.TerminalSize
 	6,  // 4: qrouton.v1.ViewportReport.intervals:type_name -> qrouton.v1.LineInterval
-	38, // 5: qrouton.v1.WindowServiceContentResponse.document:type_name -> qrouton.v1.Document
-	39, // 6: qrouton.v1.WindowServiceRenderDiagramsResponse.diagrams:type_name -> qrouton.v1.RenderedDiagram
+	40, // 5: qrouton.v1.WindowServiceContentResponse.document:type_name -> qrouton.v1.Document
+	41, // 6: qrouton.v1.WindowServiceRenderDiagramsResponse.diagrams:type_name -> qrouton.v1.RenderedDiagram
 	5,  // 7: qrouton.v1.WindowServiceReportViewportRequest.report:type_name -> qrouton.v1.ViewportReport
 	0,  // 8: qrouton.v1.WindowServiceSurfacesResponse.surfaces:type_name -> qrouton.v1.Surfaces
 	7,  // 9: qrouton.v1.WindowServiceFocusAssetResponse.selection:type_name -> qrouton.v1.AssetSelection
 	2,  // 10: qrouton.v1.WindowService.ListTerminals:input_type -> qrouton.v1.ListTerminalsRequest
 	8,  // 11: qrouton.v1.WindowService.OpenShell:input_type -> qrouton.v1.WindowServiceOpenShellRequest
 	10, // 12: qrouton.v1.WindowService.OpenDocument:input_type -> qrouton.v1.WindowServiceOpenDocumentRequest
-	12, // 13: qrouton.v1.WindowService.Select:input_type -> qrouton.v1.WindowServiceSelectRequest
-	14, // 14: qrouton.v1.WindowService.Reorder:input_type -> qrouton.v1.WindowServiceReorderRequest
-	16, // 15: qrouton.v1.WindowService.Content:input_type -> qrouton.v1.WindowServiceContentRequest
-	18, // 16: qrouton.v1.WindowService.RenderDiagrams:input_type -> qrouton.v1.WindowServiceRenderDiagramsRequest
-	20, // 17: qrouton.v1.WindowService.ReportViewport:input_type -> qrouton.v1.WindowServiceReportViewportRequest
-	22, // 18: qrouton.v1.WindowService.Close:input_type -> qrouton.v1.WindowServiceCloseRequest
-	24, // 19: qrouton.v1.WindowService.Surfaces:input_type -> qrouton.v1.WindowServiceSurfacesRequest
-	26, // 20: qrouton.v1.WindowService.FocusAsset:input_type -> qrouton.v1.WindowServiceFocusAssetRequest
-	28, // 21: qrouton.v1.WindowService.SaveAnswers:input_type -> qrouton.v1.WindowServiceSaveAnswersRequest
-	30, // 22: qrouton.v1.WindowService.SendSpecAnswers:input_type -> qrouton.v1.WindowServiceSendSpecAnswersRequest
-	32, // 23: qrouton.v1.WindowService.SendAuditTriage:input_type -> qrouton.v1.WindowServiceSendAuditTriageRequest
-	34, // 24: qrouton.v1.WindowService.SendTodoUpdate:input_type -> qrouton.v1.WindowServiceSendTodoUpdateRequest
-	3,  // 25: qrouton.v1.WindowService.ListTerminals:output_type -> qrouton.v1.ListTerminalsResponse
-	9,  // 26: qrouton.v1.WindowService.OpenShell:output_type -> qrouton.v1.WindowServiceOpenShellResponse
-	11, // 27: qrouton.v1.WindowService.OpenDocument:output_type -> qrouton.v1.WindowServiceOpenDocumentResponse
-	13, // 28: qrouton.v1.WindowService.Select:output_type -> qrouton.v1.WindowServiceSelectResponse
-	15, // 29: qrouton.v1.WindowService.Reorder:output_type -> qrouton.v1.WindowServiceReorderResponse
-	17, // 30: qrouton.v1.WindowService.Content:output_type -> qrouton.v1.WindowServiceContentResponse
-	19, // 31: qrouton.v1.WindowService.RenderDiagrams:output_type -> qrouton.v1.WindowServiceRenderDiagramsResponse
-	21, // 32: qrouton.v1.WindowService.ReportViewport:output_type -> qrouton.v1.WindowServiceReportViewportResponse
-	23, // 33: qrouton.v1.WindowService.Close:output_type -> qrouton.v1.WindowServiceCloseResponse
-	25, // 34: qrouton.v1.WindowService.Surfaces:output_type -> qrouton.v1.WindowServiceSurfacesResponse
-	27, // 35: qrouton.v1.WindowService.FocusAsset:output_type -> qrouton.v1.WindowServiceFocusAssetResponse
-	29, // 36: qrouton.v1.WindowService.SaveAnswers:output_type -> qrouton.v1.WindowServiceSaveAnswersResponse
-	31, // 37: qrouton.v1.WindowService.SendSpecAnswers:output_type -> qrouton.v1.WindowServiceSendSpecAnswersResponse
-	33, // 38: qrouton.v1.WindowService.SendAuditTriage:output_type -> qrouton.v1.WindowServiceSendAuditTriageResponse
-	35, // 39: qrouton.v1.WindowService.SendTodoUpdate:output_type -> qrouton.v1.WindowServiceSendTodoUpdateResponse
-	25, // [25:40] is the sub-list for method output_type
-	10, // [10:25] is the sub-list for method input_type
+	12, // 13: qrouton.v1.WindowService.OpenGallery:input_type -> qrouton.v1.WindowServiceOpenGalleryRequest
+	14, // 14: qrouton.v1.WindowService.Select:input_type -> qrouton.v1.WindowServiceSelectRequest
+	16, // 15: qrouton.v1.WindowService.Reorder:input_type -> qrouton.v1.WindowServiceReorderRequest
+	18, // 16: qrouton.v1.WindowService.Content:input_type -> qrouton.v1.WindowServiceContentRequest
+	20, // 17: qrouton.v1.WindowService.RenderDiagrams:input_type -> qrouton.v1.WindowServiceRenderDiagramsRequest
+	22, // 18: qrouton.v1.WindowService.ReportViewport:input_type -> qrouton.v1.WindowServiceReportViewportRequest
+	24, // 19: qrouton.v1.WindowService.Close:input_type -> qrouton.v1.WindowServiceCloseRequest
+	26, // 20: qrouton.v1.WindowService.Surfaces:input_type -> qrouton.v1.WindowServiceSurfacesRequest
+	28, // 21: qrouton.v1.WindowService.FocusAsset:input_type -> qrouton.v1.WindowServiceFocusAssetRequest
+	30, // 22: qrouton.v1.WindowService.SaveAnswers:input_type -> qrouton.v1.WindowServiceSaveAnswersRequest
+	32, // 23: qrouton.v1.WindowService.SendSpecAnswers:input_type -> qrouton.v1.WindowServiceSendSpecAnswersRequest
+	34, // 24: qrouton.v1.WindowService.SendAuditTriage:input_type -> qrouton.v1.WindowServiceSendAuditTriageRequest
+	36, // 25: qrouton.v1.WindowService.SendTodoUpdate:input_type -> qrouton.v1.WindowServiceSendTodoUpdateRequest
+	3,  // 26: qrouton.v1.WindowService.ListTerminals:output_type -> qrouton.v1.ListTerminalsResponse
+	9,  // 27: qrouton.v1.WindowService.OpenShell:output_type -> qrouton.v1.WindowServiceOpenShellResponse
+	11, // 28: qrouton.v1.WindowService.OpenDocument:output_type -> qrouton.v1.WindowServiceOpenDocumentResponse
+	13, // 29: qrouton.v1.WindowService.OpenGallery:output_type -> qrouton.v1.WindowServiceOpenGalleryResponse
+	15, // 30: qrouton.v1.WindowService.Select:output_type -> qrouton.v1.WindowServiceSelectResponse
+	17, // 31: qrouton.v1.WindowService.Reorder:output_type -> qrouton.v1.WindowServiceReorderResponse
+	19, // 32: qrouton.v1.WindowService.Content:output_type -> qrouton.v1.WindowServiceContentResponse
+	21, // 33: qrouton.v1.WindowService.RenderDiagrams:output_type -> qrouton.v1.WindowServiceRenderDiagramsResponse
+	23, // 34: qrouton.v1.WindowService.ReportViewport:output_type -> qrouton.v1.WindowServiceReportViewportResponse
+	25, // 35: qrouton.v1.WindowService.Close:output_type -> qrouton.v1.WindowServiceCloseResponse
+	27, // 36: qrouton.v1.WindowService.Surfaces:output_type -> qrouton.v1.WindowServiceSurfacesResponse
+	29, // 37: qrouton.v1.WindowService.FocusAsset:output_type -> qrouton.v1.WindowServiceFocusAssetResponse
+	31, // 38: qrouton.v1.WindowService.SaveAnswers:output_type -> qrouton.v1.WindowServiceSaveAnswersResponse
+	33, // 39: qrouton.v1.WindowService.SendSpecAnswers:output_type -> qrouton.v1.WindowServiceSendSpecAnswersResponse
+	35, // 40: qrouton.v1.WindowService.SendAuditTriage:output_type -> qrouton.v1.WindowServiceSendAuditTriageResponse
+	37, // 41: qrouton.v1.WindowService.SendTodoUpdate:output_type -> qrouton.v1.WindowServiceSendTodoUpdateResponse
+	26, // [26:42] is the sub-list for method output_type
+	10, // [10:26] is the sub-list for method input_type
 	10, // [10:10] is the sub-list for extension type_name
 	10, // [10:10] is the sub-list for extension extendee
 	0,  // [0:10] is the sub-list for field type_name
@@ -2181,7 +2287,7 @@ func file_qrouton_v1_windows_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_qrouton_v1_windows_proto_rawDesc), len(file_qrouton_v1_windows_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   36,
+			NumMessages:   38,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

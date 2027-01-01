@@ -2,9 +2,11 @@ package core
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/kieranajp/qrouton/internal/launch"
+	"github.com/kieranajp/qrouton/internal/status"
 	"github.com/kieranajp/qrouton/internal/workbench"
 )
 
@@ -30,6 +32,68 @@ func admittedWindowOptions(owner *SessionState, opts workbench.WindowOptions) (w
 	}
 	opts.Assets = refs
 	return opts, nil
+}
+
+// OpenGallery selects the tab showing a folder's current media, or opens one.
+// The folder is session-relative.
+func (w *Windows) OpenGallery(slug, folder string) (string, error) {
+	return w.showGallery(slug, folder, w.selectWindow)
+}
+
+// OpenGalleryInView shares the tab, leaving the choice to the caller.
+func (w *Windows) OpenGalleryInView(slug, folder string, show func(string) error) (string, error) {
+	return w.showGallery(slug, folder, func(_ *SessionState, id string) error { return show(id) })
+}
+
+func (w *Windows) showGallery(slug, folder string, choose func(*SessionState, string) error) (string, error) {
+	owner := w.sessions.BySlug(slug)
+	if owner == nil {
+		return "", UnknownSession(slug)
+	}
+	w.sourceMu.Lock()
+	defer w.sourceMu.Unlock()
+	files, err := status.GalleryFiles(owner.Root(), folder)
+	if err != nil {
+		return "", err
+	}
+	opts := workbench.WindowOptions{
+		Kind: workbench.KindDocument, Label: status.GalleryName(folder), Format: workbench.FormatAssets,
+		Assets: make([]workbench.AssetRef, len(files)),
+	}
+	for i, file := range files {
+		opts.Assets[i].Source = file
+	}
+	if opts, err = admittedWindowOptions(owner, opts); err != nil {
+		return "", err
+	}
+	opts.Source = folder
+	old, replaces := w.showing(owner, folder)
+	if replaces && w.holdsAssets(old, opts.Assets) {
+		return old, choose(owner, old)
+	}
+	id, err := w.spawn(owner, opts, false, false)
+	if err != nil {
+		return "", err
+	}
+	if err := choose(owner, id); err != nil {
+		w.discard(id)
+		return "", err
+	}
+	// A window caches a gallery's pictures by position, so changed files need a new tab.
+	if replaces {
+		w.discard(old)
+	}
+	return id, nil
+}
+
+func (r *registry) holdsAssets(id string, assets []workbench.AssetRef) bool {
+	var same bool
+	_ = r.with(id, func(window *agentWindow) error {
+		rendered, ok := window.document()
+		same = ok && slices.Equal(rendered.assets, assets)
+		return nil
+	})
+	return same
 }
 
 func assetManifest(refs []workbench.AssetRef, current int) string {

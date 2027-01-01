@@ -47,6 +47,7 @@ func TestReadScratchAssistant(t *testing.T) {
 		Sessions:            []SessionRow{},
 		Documents:           []Document{},
 		RepositoryDocuments: []RepositoryDocuments{},
+		Galleries:           []Gallery{},
 		Repos:               []RepoStat{},
 		Stickers:            []Sticker{},
 		Profiles:            []RunnerProfiles{},
@@ -85,7 +86,7 @@ func TestReadEscalatedShowsModeNameBranchAndRepos(t *testing.T) {
 // to be told something, and no slice in it may be nil.
 func TestReadWithoutManifest(t *testing.T) {
 	want := Fields{
-		Sessions: []SessionRow{}, Documents: []Document{}, RepositoryDocuments: []RepositoryDocuments{}, Repos: []RepoStat{},
+		Sessions: []SessionRow{}, Documents: []Document{}, RepositoryDocuments: []RepositoryDocuments{}, Galleries: []Gallery{}, Repos: []RepoStat{},
 		Stickers: []Sticker{}, Profiles: []RunnerProfiles{}, PullRequests: PullRequestList{Items: []PullRequest{}},
 		Todos: []TodoItem{}, TodoDocuments: []TodoDocument{},
 	}
@@ -434,7 +435,7 @@ func sessionDoc(t *testing.T, dir, name string, at time.Time) {
 }
 
 // Catches the rail count drifting from the document menu: both must list the
-// same files, so a count that only saw newer or kinded files would disagree.
+// same files, so a count that only saw newer, kinded or shared files would disagree.
 func TestDocumentCountsMatchTheDocumentListPerSession(t *testing.T) {
 	root := t.TempDir()
 	stamp := time.Now().Add(-time.Hour)
@@ -447,10 +448,12 @@ func TestDocumentCountsMatchTheDocumentListPerSession(t *testing.T) {
 	sessionDoc(t, busy, "plans/P1-rollout.md", stamp.Add(time.Minute))
 	sessionDoc(t, busy, "notes/scratch.md", stamp.Add(2*time.Minute))
 	sessionDoc(t, busy, "scratch.txt", stamp.Add(3*time.Minute))
+	sessionDoc(t, busy, "../assets/retry/notes.md", stamp)
+	sessionDoc(t, busy, "../top.md", stamp)
 
 	counts := DocumentCounts(root)
-	if got, want := counts["busy"], len(Read(busy).Documents); got != want || got != 3 {
-		t.Fatalf("busy count = %d, menu lists %d, want both 3 whatever the stamp says", got, want)
+	if got, want := counts["busy"], len(Read(busy).Documents); got != want || got != 5 {
+		t.Fatalf("busy count = %d, menu lists %d, want both 5 whatever the stamp says", got, want)
 	}
 	if got, measured := counts["empty"]; !measured || got != 0 {
 		t.Fatalf("empty count = %d, measured %v; want a measured zero", got, measured)

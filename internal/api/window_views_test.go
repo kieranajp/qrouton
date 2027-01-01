@@ -5,7 +5,9 @@ import (
 	"path/filepath"
 	"testing"
 
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 
 	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/config"
@@ -114,6 +116,52 @@ func TestViewsShareTabsAndChooseTheirOwnDocumentAndLine(t *testing.T) {
 	}
 	if selected(a) == second || selected(b) != first {
 		t.Fatal("closing a tab left a stale selection or moved the other client")
+	}
+	const folder = "thoughts/assets/retry"
+	if err := os.MkdirAll(filepath.Join(dir, folder), 0700); err != nil {
+		t.Fatal(err)
+	}
+	var opened string
+	for _, picture := range []string{"02.png", "01.png"} {
+		if err := os.WriteFile(filepath.Join(dir, folder, picture), []byte("picture"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		gallery, err := a.OpenGallery(ctx, &qroutonv1.WindowServiceOpenGalleryRequest{Session: slug, Folder: folder})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if selected(a) != gallery.GetWindowId() || selected(b) != first || p.core.Windows.Surfaces(slug).Selected != legacy {
+			t.Fatal("opening a gallery did not select it for the caller alone")
+		}
+		opened = gallery.GetWindowId()
+	}
+	// Catches a refreshed gallery throwing out the other windows that show it.
+	if err := p.core.Windows.Select(slug, opened); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, folder, "03.png"), []byte("picture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range []qroutonv1.WindowServiceClient{b, a} {
+		if _, err := w.Select(ctx, &qroutonv1.WindowServiceSelectRequest{Session: slug, WindowId: opened}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gallery, err := a.OpenGallery(ctx, &qroutonv1.WindowServiceOpenGalleryRequest{Session: slug, Folder: folder})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fresh := gallery.GetWindowId()
+	if fresh == opened || selected(a) != fresh || selected(b) != fresh || p.core.Windows.Surfaces(slug).Selected != fresh {
+		t.Fatalf("after %s replaced %s, the windows show %s, %s and %s", fresh, opened, selected(a), selected(b), p.core.Windows.Surfaces(slug).Selected)
+	}
+	legacy = fresh
+	if _, err := b.Select(ctx, &qroutonv1.WindowServiceSelectRequest{Session: slug, WindowId: first}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = a.OpenGallery(ctx, &qroutonv1.WindowServiceOpenGalleryRequest{Session: slug, Folder: "thoughts/shared"})
+	if status.Code(err) != codes.NotFound {
+		t.Fatalf("a folder that is no gallery failed with %v", err)
 	}
 	login, err := profiles.SignIn(ctx, &qroutonv1.ProfileServiceSignInRequest{Session: &slug, Runner: "claude"})
 	if err != nil {

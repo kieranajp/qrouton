@@ -1,5 +1,5 @@
 use crate::{
-    commands::{Intent, Popup},
+    commands::{Intent, Popup, SubmenuKind},
     document::Op,
     link,
     machine::Machine,
@@ -1598,6 +1598,37 @@ fn gallery_menu() {
             this.context_menu(at, Popup::Gallery(generation, 3), window, cx);
         },
     );
+}
+
+#[test]
+#[ignore]
+fn galleries_submenu() {
+    let view = || {
+        let mut view = overview_view();
+        let folders = [
+            ("checkout-errors", 12),
+            ("header-parity", 48),
+            ("platform", 7),
+        ];
+        let mut galleries: Vec<_> = folders
+            .map(|(name, count)| v1::Gallery {
+                name: name.into(),
+                folder: format!("thoughts/assets/{name}"),
+                count,
+            })
+            .into();
+        galleries.push(v1::Gallery {
+            name: "Unsorted".into(),
+            folder: "thoughts/assets".into(),
+            count: 3,
+        });
+        view.chrome.galleries = galleries;
+        view
+    };
+    window("documents-galleries", view, |this, window, cx| {
+        this.run(Intent::Documents, window, cx);
+        this.show_submenu(Some(SubmenuKind::Galleries), cx);
+    });
 }
 
 #[test]

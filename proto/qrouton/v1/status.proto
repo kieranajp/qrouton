@@ -36,6 +36,7 @@ message ChromeFields {
   repeated TodoItem todos = 26;
   repeated TodoDocument todo_documents = 27;
   GuidedSwitch guided = 28;
+  repeated Gallery galleries = 29;
 }
 
 // GuidedSwitch is a person's request to switch the session to guided. It is absent when nobody asked.
@@ -155,7 +156,7 @@ message SessionRepo {
   string role = 2;
 }
 
-// SessionDocument is one durable artifact under thoughts/shared.
+// SessionDocument is one Markdown file under a thoughts folder.
 message SessionDocument {
   string name = 1;
   string path = 2;
@@ -163,6 +164,13 @@ message SessionDocument {
   string id = 4;
   google.protobuf.Timestamp at = 5;
   string title = 6;
+}
+
+// Gallery is a folder of media. folder is its session-relative path, which OpenGallery takes.
+message Gallery {
+  string name = 1;
+  string folder = 2;
+  int32 count = 3;
 }
 
 message RepositoryDocuments {

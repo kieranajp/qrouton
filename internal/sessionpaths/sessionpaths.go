@@ -24,6 +24,9 @@ const (
 	ThoughtsDirName = "thoughts"
 	SharedDirName   = "shared"
 
+	// AssetsFolder holds the session's asset galleries, one in each direct subfolder.
+	AssetsFolder = ThoughtsDirName + "/assets"
+
 	// canonicalPromptsDirName holds the stamped prompt assets that the runner
 	// discovery files link to.
 	canonicalPromptsDirName = "prompts"

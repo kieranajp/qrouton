@@ -6321,6 +6321,103 @@ fn documents_autofocus_at_thirteen_and_search_titles_and_ids_across_same_named_r
     assert!(cx.debug_bounds("popover").is_none());
 }
 
+// Catches a session with only galleries that cannot open the menu or loses it, and galleries
+// counted as documents.
+#[gpui::test]
+fn galleries_alone_keep_the_documents_menu_open_and_out_of_its_count(cx: &mut TestAppContext) {
+    use gpui::{px, size};
+    use qrouton_rpc::v1::Gallery;
+    let (_, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(size(px(1908.), px(1030.)));
+    let count = |cx: &mut VisualTestContext| {
+        accessible(&tree(cx), "Button", "Documents")["description"].clone()
+    };
+    assert_eq!(count(cx), qrouton_window::strings::UNAVAILABLE);
+    sender.send_modify(|view| {
+        view.chrome.galleries = ["header-parity", "platform"]
+            .map(|name| Gallery {
+                name: name.into(),
+                folder: format!("thoughts/assets/{name}"),
+                count: 7,
+            })
+            .to_vec()
+    });
+    cx.run_until_parked();
+    assert_eq!(count(cx), "0");
+    click(cx, "documents");
+    tree(cx);
+    assert!(cx.debug_bounds("menu-search").is_none());
+    let row = cx.debug_bounds("galleries").unwrap();
+    cx.simulate_mouse_move(row.center(), None, Default::default());
+    let submenu = tree(cx);
+    assert_eq!(
+        accessible(&submenu, "MenuItem", "platform")["description"],
+        "7"
+    );
+    sender.send_modify(|view| view.chrome.galleries.truncate(1));
+    cx.run_until_parked();
+    tree(cx);
+    assert!(cx.debug_bounds("submenu").is_some());
+    sender.send_modify(|view| {
+        view.chrome.galleries.clear();
+        view.chrome.documents.push(Default::default());
+    });
+    cx.run_until_parked();
+    tree(cx);
+    assert!(cx.debug_bounds("popover").is_some());
+    assert!(cx.debug_bounds("submenu").is_none());
+    sender.send_modify(|view| view.chrome.documents.clear());
+    cx.run_until_parked();
+    tree(cx);
+    tree(cx);
+    assert!(cx.debug_bounds("popover").is_none());
+}
+
+// Catches a gallery that a search finds being left out, or drawn under "No documents match".
+#[gpui::test]
+fn documents_search_lists_galleries_below_the_documents(cx: &mut TestAppContext) {
+    use gpui::{px, size};
+    use qrouton_rpc::v1::{Gallery, SessionDocument};
+    let (_, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(size(px(1908.), px(1030.)));
+    sender.send_modify(|view| {
+        view.chrome.documents = (0..11)
+            .map(|i| SessionDocument {
+                path: format!("note-{i}"),
+                title: format!("Retry {i}"),
+                ..Default::default()
+            })
+            .collect();
+        view.chrome.galleries = ["retry-screens", "platform"]
+            .map(|name| Gallery {
+                name: name.into(),
+                folder: name.into(),
+                count: 7,
+            })
+            .to_vec()
+    });
+    cx.run_until_parked();
+    tree(cx);
+    click(cx, "documents");
+    assert_eq!(focused(cx), "Find a document");
+    cx.simulate_keystrokes("r e t r y");
+    let found = tree(cx);
+    accessible(&found, "Heading", "Galleries");
+    accessible(&found, "MenuItem", "retry-screens");
+    let gallery = cx.debug_bounds("gallery-retry-screens").unwrap();
+    assert!(gallery.top() > cx.debug_bounds("document-note-0").unwrap().top());
+    assert!(cx.debug_bounds("gallery-platform").is_none());
+    cx.simulate_keystrokes("- s");
+    let found = tree(cx);
+    accessible(&found, "MenuItem", "retry-screens");
+    assert!(cx.debug_bounds("document-note-0").is_none());
+    cx.simulate_keystrokes("x");
+    tree(cx);
+    assert!(cx.debug_bounds("menu-list").is_none());
+}
+
 #[gpui::test]
 fn keyboard_highlight_stays_below_the_sticky_heading_while_search_stays_fixed(
     cx: &mut TestAppContext,

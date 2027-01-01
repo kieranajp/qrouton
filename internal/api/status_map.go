@@ -36,6 +36,7 @@ func chromeFields(f status.Fields) *qroutonv1.ChromeFields {
 		Sessions:            each(f.Sessions, sessionRow),
 		Documents:           each(f.Documents, sessionDocument),
 		RepositoryDocuments: each(f.RepositoryDocuments, repositoryDocuments),
+		Galleries:           each(f.Galleries, gallery),
 		Repos:               each(f.Repos, repoStat),
 		Activity:            f.Activity,
 		Stages:              stages(f.Stages),
@@ -142,6 +143,10 @@ func sessionDocument(d status.Document) *qroutonv1.SessionDocument {
 
 func repositoryDocuments(r status.RepositoryDocuments) *qroutonv1.RepositoryDocuments {
 	return &qroutonv1.RepositoryDocuments{Name: r.Name, Documents: each(r.Documents, sessionDocument)}
+}
+
+func gallery(g status.Gallery) *qroutonv1.Gallery {
+	return &qroutonv1.Gallery{Name: g.Name, Folder: g.Folder, Count: int32(g.Count)}
 }
 
 func repoStat(r status.RepoStat) *qroutonv1.RepoStat {

@@ -14,6 +14,9 @@ const (
 	KindSlides = "SLIDES"
 	untitled   = "Untitled"
 
+	// unsortedGallery holds the media that is in no subfolder.
+	unsortedGallery = "Unsorted"
+
 	repoSeparator  = "/"
 	fieldSeparator = " "
 	markdownSuffix = ".md"

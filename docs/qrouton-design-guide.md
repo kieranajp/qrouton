@@ -455,8 +455,8 @@ One component for every menu: Documents, more tabs, the session’s name, right-
 |---|---|
 | Right-click a session | Reload, Switch profile, Unload, Show files, then Clean up. The row stays lit so you can see which session it is for. The same in the narrow sidebar |
 | The session’s name | Branch and folder, which copy when pressed and say “Copied” for 1.4 seconds. Then Show files, Reload, Switch profile, Unload and Clean up. It is never the main menu. An open-ended session has no branch row |
-| Documents | Grouped by type, always in this order: Research, Specs, Plans, Explainers, Audits, To-dos, Slides, Notes. The highest number comes first, and slides and notes go from the newest. A deck filed as another type, such as a numbered spec, stays with that type. Empty groups are left out. Each repository’s own documents are in a submenu at the bottom, grouped the same way |
-| Document names | The document’s title. Never its file name, its date or its number again |
+| Documents | Grouped by type, always in this order: Research, Specs, Plans, Explainers, Audits, To-dos, Slides, Notes. The highest number comes first, and slides and notes go from the newest. A deck filed as another type, such as a numbered spec, stays with that type. Empty groups are left out. Below them, Galleries is a submenu of the session’s asset folders, each with its number of files. Each repository’s own documents are in a submenu at the bottom, grouped the same way |
+| Document names | The document’s title. Never its file name, its date or its number again. Only a document with no title and no number shows its file name, without the extension |
 | More tabs | Only the tabs that aren’t in the strip, in tab order. The close button shows on hover, and a middle click closes a tab, as in the strip. The menu stays open so you can close several |
 | Right-click a tab | Move left, Move right, then Close tab. The same in the strip and in the list |
 

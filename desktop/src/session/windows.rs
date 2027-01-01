@@ -78,7 +78,10 @@ pub(super) fn returns_to_agent(view: &View, action: &Action) -> bool {
     };
     match action {
         Action::Close(id) => *id == view.active,
-        Action::Select(_) | Action::OpenDocument(..) | Action::OpenLocation(_) => {
+        Action::Select(_)
+        | Action::OpenDocument(..)
+        | Action::OpenGallery(_)
+        | Action::OpenLocation(_) => {
             let mut tabs = view.surfaces.tabs.iter();
             pane.exit.is_some() || tabs.any(|t| t.id == view.active && t.icon != "shell")
         }

@@ -38,6 +38,8 @@ service WindowService {
   rpc ListTerminals(ListTerminalsRequest) returns (ListTerminalsResponse);
   rpc OpenShell(WindowServiceOpenShellRequest) returns (WindowServiceOpenShellResponse);
   rpc OpenDocument(WindowServiceOpenDocumentRequest) returns (WindowServiceOpenDocumentResponse);
+  // OpenGallery selects a gallery folder's tab, or opens one when the folder's file names have changed.
+  rpc OpenGallery(WindowServiceOpenGalleryRequest) returns (WindowServiceOpenGalleryResponse);
   rpc Select(WindowServiceSelectRequest) returns (WindowServiceSelectResponse);
   rpc Reorder(WindowServiceReorderRequest) returns (WindowServiceReorderResponse);
   rpc Content(WindowServiceContentRequest) returns (WindowServiceContentResponse);
@@ -107,6 +109,15 @@ message WindowServiceOpenDocumentRequest {
 }
 
 message WindowServiceOpenDocumentResponse {
+  string window_id = 1;
+}
+
+message WindowServiceOpenGalleryRequest {
+  string session = 1;
+  string folder = 2;
+}
+
+message WindowServiceOpenGalleryResponse {
   string window_id = 1;
 }
 

@@ -22,6 +22,7 @@ const (
 	WindowService_ListTerminals_FullMethodName   = "/qrouton.v1.WindowService/ListTerminals"
 	WindowService_OpenShell_FullMethodName       = "/qrouton.v1.WindowService/OpenShell"
 	WindowService_OpenDocument_FullMethodName    = "/qrouton.v1.WindowService/OpenDocument"
+	WindowService_OpenGallery_FullMethodName     = "/qrouton.v1.WindowService/OpenGallery"
 	WindowService_Select_FullMethodName          = "/qrouton.v1.WindowService/Select"
 	WindowService_Reorder_FullMethodName         = "/qrouton.v1.WindowService/Reorder"
 	WindowService_Content_FullMethodName         = "/qrouton.v1.WindowService/Content"
@@ -47,6 +48,8 @@ type WindowServiceClient interface {
 	ListTerminals(ctx context.Context, in *ListTerminalsRequest, opts ...grpc.CallOption) (*ListTerminalsResponse, error)
 	OpenShell(ctx context.Context, in *WindowServiceOpenShellRequest, opts ...grpc.CallOption) (*WindowServiceOpenShellResponse, error)
 	OpenDocument(ctx context.Context, in *WindowServiceOpenDocumentRequest, opts ...grpc.CallOption) (*WindowServiceOpenDocumentResponse, error)
+	// OpenGallery selects a gallery folder's tab, or opens one when the folder's file names have changed.
+	OpenGallery(ctx context.Context, in *WindowServiceOpenGalleryRequest, opts ...grpc.CallOption) (*WindowServiceOpenGalleryResponse, error)
 	Select(ctx context.Context, in *WindowServiceSelectRequest, opts ...grpc.CallOption) (*WindowServiceSelectResponse, error)
 	Reorder(ctx context.Context, in *WindowServiceReorderRequest, opts ...grpc.CallOption) (*WindowServiceReorderResponse, error)
 	Content(ctx context.Context, in *WindowServiceContentRequest, opts ...grpc.CallOption) (*WindowServiceContentResponse, error)
@@ -94,6 +97,16 @@ func (c *windowServiceClient) OpenDocument(ctx context.Context, in *WindowServic
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(WindowServiceOpenDocumentResponse)
 	err := c.cc.Invoke(ctx, WindowService_OpenDocument_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *windowServiceClient) OpenGallery(ctx context.Context, in *WindowServiceOpenGalleryRequest, opts ...grpc.CallOption) (*WindowServiceOpenGalleryResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(WindowServiceOpenGalleryResponse)
+	err := c.cc.Invoke(ctx, WindowService_OpenGallery_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -231,6 +244,8 @@ type WindowServiceServer interface {
 	ListTerminals(context.Context, *ListTerminalsRequest) (*ListTerminalsResponse, error)
 	OpenShell(context.Context, *WindowServiceOpenShellRequest) (*WindowServiceOpenShellResponse, error)
 	OpenDocument(context.Context, *WindowServiceOpenDocumentRequest) (*WindowServiceOpenDocumentResponse, error)
+	// OpenGallery selects a gallery folder's tab, or opens one when the folder's file names have changed.
+	OpenGallery(context.Context, *WindowServiceOpenGalleryRequest) (*WindowServiceOpenGalleryResponse, error)
 	Select(context.Context, *WindowServiceSelectRequest) (*WindowServiceSelectResponse, error)
 	Reorder(context.Context, *WindowServiceReorderRequest) (*WindowServiceReorderResponse, error)
 	Content(context.Context, *WindowServiceContentRequest) (*WindowServiceContentResponse, error)
@@ -262,6 +277,9 @@ func (UnimplementedWindowServiceServer) OpenShell(context.Context, *WindowServic
 }
 func (UnimplementedWindowServiceServer) OpenDocument(context.Context, *WindowServiceOpenDocumentRequest) (*WindowServiceOpenDocumentResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method OpenDocument not implemented")
+}
+func (UnimplementedWindowServiceServer) OpenGallery(context.Context, *WindowServiceOpenGalleryRequest) (*WindowServiceOpenGalleryResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method OpenGallery not implemented")
 }
 func (UnimplementedWindowServiceServer) Select(context.Context, *WindowServiceSelectRequest) (*WindowServiceSelectResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Select not implemented")
@@ -370,6 +388,24 @@ func _WindowService_OpenDocument_Handler(srv interface{}, ctx context.Context, d
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(WindowServiceServer).OpenDocument(ctx, req.(*WindowServiceOpenDocumentRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _WindowService_OpenGallery_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(WindowServiceOpenGalleryRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(WindowServiceServer).OpenGallery(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: WindowService_OpenGallery_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(WindowServiceServer).OpenGallery(ctx, req.(*WindowServiceOpenGalleryRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -608,6 +644,10 @@ var WindowService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "OpenDocument",
 			Handler:    _WindowService_OpenDocument_Handler,
+		},
+		{
+			MethodName: "OpenGallery",
+			Handler:    _WindowService_OpenGallery_Handler,
 		},
 		{
 			MethodName: "Select",

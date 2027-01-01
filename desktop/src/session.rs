@@ -529,6 +529,8 @@ pub enum Action {
     Select(String),
     Close(String),
     OpenDocument(String, Option<i32>),
+    /// The session-relative folder of a listed gallery.
+    OpenGallery(String),
     /// A path that a document names, which may end in a line.
     OpenLocation(String),
     FocusAsset {
@@ -793,6 +795,12 @@ impl Session {
             Action::OpenDocument(name, line) => {
                 self.documents
                     .open(conn, &mut self.view, name, line)
+                    .await?;
+                self.move_keyboard(conn, None, returns).await?
+            }
+            Action::OpenGallery(folder) => {
+                self.documents
+                    .open_gallery(conn, &mut self.view, folder)
                     .await?;
                 self.move_keyboard(conn, None, returns).await?
             }
@@ -1915,6 +1923,77 @@ read -r end"#,
             matches!(sent.try_recv().unwrap().action, Action::OpenDocument(path, None) if path == "project/new.md")
         );
         assert!(sent.is_empty());
+    }
+
+    // Catches the arrow keys missing the Galleries submenu, a row or a search opening the wrong
+    // folder, and a search that finds only a gallery doing nothing on Enter.
+    #[gpui::test]
+    fn gallery_rows_and_searches_open_their_own_folder(cx: &mut gpui::TestAppContext) {
+        use crate::window::Workbench;
+        let (mut commands, _, _task) = channels(std::path::PathBuf::new().into(), Mode::Fixture);
+        let (actions, mut sent) = mpsc::channel(8);
+        commands.actions = actions;
+        let mut view = View {
+            status: State::Connected,
+            ..Default::default()
+        };
+        view.chrome.slug = "first".into();
+        let gallery = |name: &str, folder: &str| v1::Gallery {
+            name: name.into(),
+            folder: folder.into(),
+            count: 2,
+        };
+        view.chrome.galleries = vec![
+            gallery("Unsorted", "thoughts/assets/Unsorted"),
+            gallery("platform", "thoughts/assets/platform"),
+            gallery("Unsorted", "thoughts/assets"),
+        ];
+        let (sender, updates) = watch::channel(Arc::new(view));
+        let (_root, cx) =
+            cx.add_window_view(|window, cx| Workbench::new(commands, updates, window, cx));
+        cx.simulate_resize(gpui::size(gpui::px(1908.), gpui::px(1080.)));
+        let mut opened = |cx: &mut gpui::VisualTestContext, keys: &str| {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let documents = cx.debug_bounds("documents").unwrap().center();
+            cx.simulate_click(documents, Default::default());
+            for key in keys.split(' ') {
+                cx.update(|window, cx| window.draw(cx).clear(cx));
+                cx.simulate_keystrokes(key);
+            }
+            cx.simulate_event(gpui::KeyUpEvent {
+                keystroke: gpui::Keystroke::parse("enter").unwrap(),
+            });
+            let Action::OpenGallery(folder) = sent.try_recv().expect(keys).action else {
+                panic!("{keys} opened something else");
+            };
+            folder
+        };
+        for (keys, folder) in [
+            ("down right enter", "thoughts/assets/Unsorted"),
+            ("down right down enter", "thoughts/assets/platform"),
+            ("down right end enter", "thoughts/assets"),
+        ] {
+            assert_eq!(opened(cx, keys), folder, "{keys}");
+        }
+        sender.send_modify(|view| {
+            Arc::make_mut(view).chrome.documents = (0..10)
+                .map(|i| v1::SessionDocument {
+                    title: format!("Report {i}"),
+                    path: format!("report-{i}"),
+                    ..Default::default()
+                })
+                .collect();
+        });
+        assert_eq!(opened(cx, "p l a t enter"), "thoughts/assets/platform");
+        sender.send_modify(|view| {
+            let chrome = &mut Arc::make_mut(view).chrome;
+            chrome.documents.clear();
+            chrome.galleries = (0..13)
+                .map(|i| gallery("numbered", &format!("thoughts/assets/{i}")))
+                .collect();
+        });
+        assert_eq!(opened(cx, "enter"), "thoughts/assets/0");
     }
 
     #[gpui::test]

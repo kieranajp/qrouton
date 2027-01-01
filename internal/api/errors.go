@@ -8,6 +8,7 @@ import (
 	"github.com/kieranajp/qrouton/internal/github"
 	"github.com/kieranajp/qrouton/internal/launch"
 	"github.com/kieranajp/qrouton/internal/session"
+	sessionstatus "github.com/kieranajp/qrouton/internal/status"
 	"github.com/kieranajp/qrouton/internal/ticket"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
@@ -84,6 +85,9 @@ var wireErrors = []struct {
 	{core.ErrNotAnswerable, codes.FailedPrecondition, "NOT_ANSWERABLE"},
 	{core.ErrTerminalNotStarted, codes.FailedPrecondition, "TERMINAL_NOT_STARTED"},
 	{core.ErrNotAssetGallery, codes.FailedPrecondition, "NOT_ASSET_GALLERY"},
+	{core.ErrInvalidAssetGallery, codes.InvalidArgument, "INVALID_ASSET_GALLERY"},
+	{core.ErrAssetGalleryClosed, codes.FailedPrecondition, "ASSET_GALLERY_CLOSED"},
+	{sessionstatus.ErrNoSuchGallery, codes.NotFound, "NO_SUCH_GALLERY"},
 	{core.ErrAssetIndex, codes.OutOfRange, "ASSET_INDEX"},
 	{core.ErrInvalidStart, codes.InvalidArgument, "INVALID_REQUEST"},
 	{core.ErrUnknownRepository, codes.InvalidArgument, "UNKNOWN_REPOSITORY"},

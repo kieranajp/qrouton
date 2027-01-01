@@ -413,7 +413,14 @@ func (r *registry) discard(id string) {
 			process = terminal.process
 		}
 		if selected := r.selected[window.session]; selected.id == id {
-			if fallback := r.leftmost(window.session); fallback != "" {
+			fallback := r.leftmost(window.session)
+			// A tab that replaces this one is already open beside it.
+			for other, twin := range r.open {
+				if twin.session == window.session && twin.opts.Source != "" && twin.opts.Source == window.opts.Source {
+					fallback = other
+				}
+			}
+			if fallback != "" {
 				selected.id = fallback
 				r.selected[window.session] = selected
 			} else {
