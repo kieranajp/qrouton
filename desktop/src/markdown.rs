@@ -266,6 +266,27 @@ impl Listing {
             rows,
         }
     }
+
+    /// Keeps the colours above and below an edit while the file is read again.
+    pub fn resume(&self, old: &Self) {
+        if self.snippet.0 != old.snippet.0 {
+            return;
+        }
+        let keep = |(new, old): (&Block, &Block)| {
+            let (Some(new), Some(old)) = (new.cells.first(), old.cells.first()) else {
+                return false;
+            };
+            let same = new.text == old.text;
+            if same {
+                new.tokens.replace(old.tokens.borrow().clone());
+            }
+            same
+        };
+        let (new, old) = (self.rows.iter(), old.rows.iter());
+        if !new.clone().zip(old.clone()).all(keep) {
+            _ = new.rev().zip(old.rev()).all(keep);
+        }
+    }
 }
 
 /// The code in a page or a file, with its rows from the first line on.
@@ -329,9 +350,11 @@ impl Inks {
             let Some(Some(lines)) = self.0.get(&snippet) else {
                 continue;
             };
+            // Code that stays in one colour has no lines here.
+            let lines = lines.iter().map(Some).chain(std::iter::repeat(None));
             for ((row, line), tokens) in rows.iter().zip(snippet.1.lines()).zip(lines) {
                 if let Some(cell) = row.cells.first().filter(|cell| cell.text == line) {
-                    cell.tokens.replace(tokens.clone());
+                    cell.tokens.replace(tokens.cloned().unwrap_or_default());
                 }
             }
         }

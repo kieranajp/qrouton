@@ -420,6 +420,9 @@ impl Reader {
         let drawings = (doc.hash == old.hash).then(|| std::mem::take(&mut self.drawings));
         *self = Self::new(doc);
         self.beside = beside;
+        if let (Some(new), Some(old)) = (&self.source.file, &old_source.file) {
+            new.resume(old);
+        }
         if let Some(drawings) = drawings {
             self.drawings = drawings;
         }
@@ -2178,6 +2181,31 @@ mod tests {
             w.receive(Arc::new(next), cx);
             assert_eq!(w.reader.read(cx).workspace.inks.len(), 0);
         });
+    }
+
+    // Catches a file that goes to one colour at each save while an agent works on it, and colours
+    // that outlive a change that leaves it plain.
+    #[gpui::test]
+    fn an_edited_file_keeps_the_colours_around_the_edit(cx: &mut TestAppContext) {
+        let (root, _worker, cx) = open(cx);
+        let coloured = |cx: &mut VisualTestContext| -> Vec<bool> {
+            root.read_with(cx, |w, cx| {
+                let file = &w.reader.read(cx).workspace.readers["plan"].source.file;
+                let rows = file.as_ref().unwrap().rows.iter();
+                rows.map(|row| !row.cells[0].tokens().is_empty()).collect()
+            })
+        };
+        show_file(&root, "let a = 1;\nlet b = 2;\nlet c = 3;", cx);
+        assert_eq!(coloured(cx), [false; 3]);
+        cx.run_until_parked();
+        assert_eq!(coloured(cx), [true; 3]);
+        show_file(&root, "let a = 1;\nlet x = 4;\nlet y = 5;\nlet c = 3;", cx);
+        assert_eq!(coloured(cx), [true, false, false, true]);
+        cx.run_until_parked();
+        assert_eq!(coloured(cx), [true; 4]);
+        show_file(&root, &format!("let a = 1;\n{}", "b".repeat(1001)), cx);
+        cx.run_until_parked();
+        assert_eq!(coloured(cx), [false; 2]);
     }
 
     // The pointer can reach the field before the frame that shows the last keystroke.
