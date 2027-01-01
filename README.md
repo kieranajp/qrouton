@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="docs/brand/logo-lockup-descriptor.png" width="362" alt="qrouton, multi-repo agent workspaces">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/logo-lockup-dark.svg">
+    <img src="docs/brand/logo-lockup-light.svg" width="280" alt="qrouton">
+  </picture>
 </p>
 
 # Finally, a harness for your harness
