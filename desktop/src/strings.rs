@@ -172,11 +172,22 @@ pub const MONTHS: [&str; 12] = [
 pub const COPIED: &str = "Copied";
 
 /// A release as people say it, so 1.8.0 is 1.8.
-fn spoken(version: &str) -> &str {
+fn spoken(version: &str) -> String {
     match version.strip_suffix(".0") {
-        Some(short) if short.contains('.') => short,
-        _ => version,
+        Some(short) if short.contains('.') => short.into(),
+        _ => short_build(version),
     }
+}
+/// A build without a release is named by hashes, which are cut to what people can read.
+pub fn short_build(build: &str) -> String {
+    let short = |part: &str| {
+        let hash = part.len() > 8 && part.bytes().all(|b| b.is_ascii_hexdigit());
+        part[..if hash { 8 } else { part.len() }].to_owned()
+    };
+    build.split('-').map(short).collect::<Vec<_>>().join("-")
+}
+pub fn about(build: &str) -> String {
+    format!("qrouton · {}", short_build(build))
 }
 pub fn update_to(version: &str) -> String {
     format!("Update to {}", spoken(version))
@@ -192,9 +203,9 @@ pub const UPDATE_DOWNLOADED: &str =
     "If you downloaded qrouton yourself, get the new one from GitHub.";
 pub const OPEN_RELEASE_PAGE: &str = "Open release page";
 
-// Catches 1.8.0 shown in full, and 1.10 or 2.0 cut to another version.
+// Catches 1.8.0 or a commit's hash shown in full, and 1.10 or 2.0 cut to another version.
 #[test]
-fn a_release_drops_only_a_zero_patch() {
+fn a_release_drops_only_a_zero_patch_and_a_hash_is_cut() {
     for (version, short) in [
         ("1.8.0", "1.8"),
         ("1.8.1", "1.8.1"),
@@ -202,6 +213,10 @@ fn a_release_drops_only_a_zero_patch() {
         ("2.0.0", "2.0"),
         ("2.0", "2.0"),
         ("3", "3"),
+        ("1.9.0-beta.1", "1.9.0-beta.1"),
+        ("0123456789abcdef0123456789abcdef01234567", "01234567"),
+        ("0123456789abcdef-fedcba9876543210", "01234567-fedcba98"),
+        ("dev-fedcba9876543210", "dev-fedcba98"),
     ] {
         assert_eq!(spoken(version), short);
     }
@@ -517,16 +532,16 @@ pub(crate) mod restart {
     pub const NOT_WORKING: &str = "Not working";
     pub const NO_AGENT: &str = "No agent";
 
-    fn version(installed: &str) -> &str {
+    fn version(installed: &str) -> String {
         if installed.is_empty() {
-            "A new version"
+            "A new version".into()
         } else {
             spoken(installed)
         }
     }
-    fn still(running: &str) -> &str {
+    fn still(running: &str) -> String {
         if running.is_empty() {
-            "an older one"
+            "an older one".into()
         } else {
             spoken(running)
         }
@@ -534,16 +549,9 @@ pub(crate) mod restart {
     pub fn installed(version_: &str) -> String {
         format!("{} is installed", version(version_))
     }
-    /// The key's name where there is no room for the line above it.
+    /// The tooltip of a key that has no room for its name.
     pub fn key(installed_: &str) -> String {
         format!("{}. {KEY}", installed(installed_))
-    }
-    pub fn versions(installed_: &str, running: &str) -> String {
-        format!(
-            "{}, but qrouton is still running {}.",
-            installed(installed_),
-            still(running)
-        )
     }
     pub fn didnt_start(installed: &str) -> String {
         format!("{} didn’t start", version(installed))
@@ -556,7 +564,7 @@ pub(crate) mod restart {
     }
     pub fn starting(installed: &str) -> String {
         let version = if installed.is_empty() {
-            "the new version"
+            "the new version".into()
         } else {
             spoken(installed)
         };
@@ -589,100 +597,48 @@ pub(crate) mod restart {
     }
 
     /// What happens to the agents, split where its emphasis ends.
-    pub fn agents_stop(agents: i32, sessions: i32, working: i32) -> Option<(String, String)> {
-        if agents == 0 {
-            return None;
-        }
-        let left = if sessions == 1 { "it" } else { "they" };
-        let mut rest = if agents == sessions {
-            format!(", and will reopen where {left} left off.")
-        } else {
-            let whose = if sessions == 1 {
-                "session".to_owned()
-            } else {
-                format!("{sessions} sessions")
-            };
-            format!(". Their {whose} will reopen where {left} left off.")
-        };
-        rest.push_str(&match (agents, working) {
-            (_, 0) => String::new(),
-            (1, _) => {
-                " It will wait for you to continue. What it is doing right now is cut off.".into()
-            }
-            (_, 1) => " The one that was working will wait for you to continue. What it is doing right now is cut off.".into(),
-            (_, n) => format!(" Those that were working will wait for you to continue. What {n} of them are doing right now is cut off."),
-        });
-        Some((format!("{} will be stopped", self::agents(agents)), rest))
+    pub fn agents_stop(n: i32) -> Option<(String, &'static str)> {
+        let rest = ", and will reopen waiting for your input";
+        (n > 0).then(|| (format!("{} will be stopped", agents(n)), rest))
     }
 
-    /// What happens to the tabs, split where its emphasis ends.
-    pub fn tabs_close(shells: i32, commands: i32) -> Option<(String, &'static str)> {
+    /// What happens to the tabs.
+    pub fn tabs_close(shells: i32, commands: i32) -> Option<String> {
         let what = match (shells, commands) {
             (0, 0) => return None,
             (n, 0) => counted(n, "shell"),
             (0, n) => counted(n, "command"),
             (a, b) => format!("{} shells and commands", a + b),
         };
-        Some((format!("{what} will close"), ", and won’t come back."))
+        Some(format!("{what} will close"))
     }
 
-    // Catches a wrong singular, helpers counted as sessions, a promise that an agent
-    // goes on working, and a line that counts nothing.
+    // Catches a wrong singular, and a line that counts nothing.
     #[test]
     fn the_consequences_count_only_what_is_there() {
-        let said = |line: Option<(String, String)>| line.map(|(bold, rest)| bold + &rest);
-        for ((agents, sessions, working), want) in [
+        for (agents, want) in [
             (
-                (12, 12, 0),
-                "12 agents will be stopped, and will reopen where they left off.",
+                1,
+                "1 agent will be stopped, and will reopen waiting for your input",
             ),
             (
-                (1, 1, 0),
-                "1 agent will be stopped, and will reopen where it left off.",
-            ),
-            (
-                (12, 9, 0),
-                "12 agents will be stopped. Their 9 sessions will reopen where they left off.",
-            ),
-            (
-                (3, 1, 0),
-                "3 agents will be stopped. Their session will reopen where it left off.",
-            ),
-            (
-                (12, 9, 8),
-                "12 agents will be stopped. Their 9 sessions will reopen where they left off. Those that were working will wait for you to continue. What 8 of them are doing right now is cut off.",
-            ),
-            (
-                (4, 4, 1),
-                "4 agents will be stopped, and will reopen where they left off. The one that was working will wait for you to continue. What it is doing right now is cut off.",
-            ),
-            (
-                (1, 1, 1),
-                "1 agent will be stopped, and will reopen where it left off. It will wait for you to continue. What it is doing right now is cut off.",
+                5,
+                "5 agents will be stopped, and will reopen waiting for your input",
             ),
         ] {
-            assert_eq!(
-                said(agents_stop(agents, sessions, working)).as_deref(),
-                Some(want)
-            );
-        }
-        assert_eq!(agents_stop(0, 0, 0), None);
-        for ((shells, commands), want) in [
-            (
-                (3, 2),
-                "5 shells and commands will close, and won’t come back.",
-            ),
-            (
-                (1, 1),
-                "2 shells and commands will close, and won’t come back.",
-            ),
-            ((1, 0), "1 shell will close, and won’t come back."),
-            ((2, 0), "2 shells will close, and won’t come back."),
-            ((0, 1), "1 command will close, and won’t come back."),
-            ((0, 4), "4 commands will close, and won’t come back."),
-        ] {
-            let line = tabs_close(shells, commands).map(|(bold, rest)| bold + rest);
+            let line = agents_stop(agents).map(|(bold, rest)| bold + rest);
             assert_eq!(line.as_deref(), Some(want));
+        }
+        assert_eq!(agents_stop(0), None);
+        for ((shells, commands), want) in [
+            ((3, 2), "5 shells and commands will close"),
+            ((1, 1), "2 shells and commands will close"),
+            ((1, 0), "1 shell will close"),
+            ((2, 0), "2 shells will close"),
+            ((0, 1), "1 command will close"),
+            ((0, 4), "4 commands will close"),
+        ] {
+            assert_eq!(tabs_close(shells, commands).as_deref(), Some(want));
         }
         assert_eq!(tabs_close(0, 0), None);
     }
@@ -786,6 +742,7 @@ pub(crate) mod machines {
     pub fn builds(host: &str, theirs: &str, ours: &str) -> String {
         const HERE: &str = "this computer";
         let width = HERE.len().max(host.chars().count());
+        let (theirs, ours) = (super::short_build(theirs), super::short_build(ours));
         format!("{host:width$}  {theirs}\n{HERE:width$}  {ours}")
     }
 }

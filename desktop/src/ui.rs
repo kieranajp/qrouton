@@ -1582,17 +1582,17 @@ impl Control {
             .content(|el| el.when(!wide, |el| el.tip(tooltip)))
             .key(Button::Neutral, face, false)
     }
-    pub(crate) fn restart(name: String, wide: bool) -> Self {
+    pub(crate) fn restart(tip: String, wide: bool) -> Self {
+        let name = strings::restart::KEY;
         let glyph = icon(Icon::Restart, if wide { ON_KEY } else { STANDARD.label });
         let face = row().justify_center();
         let face = if wide {
-            face.child(glyph.size(units(15.))).child(name.clone())
+            face.child(glyph.size(units(15.))).child(name)
         } else {
             face.child(glyph)
         };
-        let tooltip = name.clone();
         Self::new("restart", name, Role::Button)
-            .content(|el| el.when(!wide, |el| el.tip(tooltip)))
+            .content(|el| el.tip(tip))
             .key(Button::Neutral, face, false)
             .size(KeySize::Large)
     }

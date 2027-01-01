@@ -114,28 +114,17 @@ impl Workbench {
             return None;
         }
         let installed = &self.view.update.installed;
-        let name = if wide {
-            words::KEY.to_owned()
+        let tip = if wide {
+            words::installed(installed)
         } else {
             words::key(installed)
         };
-        let key = Control::restart(name, wide)
+        let key = Control::restart(tip, wide)
             .latched(matches!(self.popup, Some(Popup::Restart)))
             .menu_key(&self.update_key);
-        let caption = CAPTION
-            .apply(div())
-            .ml(units(2.))
-            .mb(units(7.))
-            .truncate()
-            .text_color(rgb(DIM))
-            .child(machines::told(
-                "restart-installed",
-                words::installed(installed),
-            ));
         Some(
             column()
-                .pb(units(9.))
-                .when(wide, |d| d.child(caption))
+                .pb(units(8.))
                 .child(self.bind(key, Intent::Restart, cx)),
         )
     }
@@ -315,12 +304,11 @@ impl Workbench {
     }
 
     fn offer_body(&self, cx: &mut Context<Self>) -> Div {
-        let update = &self.view.update;
         let running = self.offer.running.as_deref().unwrap_or_default();
-        let mut body = said(
-            words::QUESTION.into(),
-            words::versions(&update.installed, &update.running),
-        );
+        let mut body = column()
+            .min_h_0()
+            .flex_shrink_1()
+            .child(title(words::QUESTION.into()));
         let note = |id, text| {
             div()
                 .flex_none()
@@ -498,15 +486,11 @@ fn said(heading: String, detail: String) -> Div {
 
 fn consequences(running: &[v1::RunningSession]) -> Option<Div> {
     let sum = |of: fn(&v1::RunningSession) -> i32| running.iter().map(of).sum::<i32>();
-    let agents = words::agents_stop(
-        sum(|s| s.agents),
-        sum(|s| i32::from(s.agents > 0)),
-        sum(|s| s.working),
-    );
+    let agents = words::agents_stop(sum(|s| s.agents));
     let tabs = words::tabs_close(sum(|s| s.shells), sum(|s| s.commands.len() as i32));
     let lines = [
         agents.map(|(bold, rest)| ("restart-agents", Icon::Agent, bold, rest)),
-        tabs.map(|(bold, rest)| ("restart-tabs", Icon::Shell, bold, rest.to_owned())),
+        tabs.map(|bold| ("restart-tabs", Icon::Shell, bold, "")),
     ];
     Some(
         column()
@@ -516,7 +500,7 @@ fn consequences(running: &[v1::RunningSession]) -> Option<Div> {
             .border_t_1()
             .border_color(gpui::white().opacity(0.1))
             .children(lines.into_iter().flatten().map(|(id, glyph, bold, rest)| {
-                let line = bold.clone() + &rest;
+                let line = bold.clone() + rest;
                 let strong = gpui::HighlightStyle {
                     color: Some(rgb(BRIGHT).into()),
                     font_weight: Some(FontWeight::SEMIBOLD),
