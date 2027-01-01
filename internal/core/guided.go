@@ -248,6 +248,12 @@ func (p *Picker) switchNow(ctx context.Context, slug, root string, state *Sessio
 // endSwitch leaves only a failure on show, and answers an agent that called
 // escalate meanwhile.
 func (p *Picker) endSwitch(state *SessionState, root string, g *guidedSwitch, switched bool, failure error, release func()) {
+	// A stopping daemon still waits for the rest of this.
+	p.running.Add(1)
+	defer p.running.Done()
+	// Freed first, so a try again made the moment a failure shows isn't refused.
+	g.cancel()
+	release()
 	state.mu.Lock()
 	escalated := g.escalated
 	if failure != nil {
@@ -259,8 +265,6 @@ func (p *Picker) endSwitch(state *SessionState, root string, g *guidedSwitch, sw
 	if escalated && !switched {
 		_ = assembly.Cancel(root, true)
 	}
-	g.cancel()
-	release()
 	close(g.done)
 	p.sessions.Touch()
 }
