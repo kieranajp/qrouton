@@ -828,7 +828,7 @@ The shape says what a tab is. For a command, a small box holds how it is going. 
 | Overview | A small tree | `text_soft` |
 | Shell | A bare prompt, because it is yours | `text_soft` |
 | Changes | A page with plus and minus | `text_soft` |
-| Gallery | A picture | `text_soft` |
+| Gallery | A picture | `#c8cf9a` |
 | Slides | A screen on a stand | `text_soft` |
 | Command, running | A box with a square in it, which pulses | `#8fcdd0` |
 | Command, exited 0 | A box with a tick | `#a0c795` |

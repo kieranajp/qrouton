@@ -1837,7 +1837,7 @@ impl TabIcon {
             Self::Page(color) => (Icon::Doc, *color),
             Self::Note => (Icon::Note, DOCUMENT_TYPES[document_type("note", "")].3),
             Self::Changes => (Icon::Changes, DIM),
-            Self::Gallery => (Icon::Gallery, DIM),
+            Self::Gallery => (Icon::Gallery, GALLERY),
             Self::Slides => (Icon::Slides, DIM),
             Self::Running => (Icon::Box, WORKING),
             Self::Waiting => (Icon::CommandWaiting, GOLD),

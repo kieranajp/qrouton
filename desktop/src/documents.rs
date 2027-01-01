@@ -131,11 +131,16 @@ fn group_heading(i: usize, heading: String) -> impl IntoElement {
 
 /// The start of a menu row that leads with an icon.
 fn glyph(glyph: Icon) -> Div {
+    let ink = if matches!(glyph, Icon::Gallery) {
+        GALLERY
+    } else {
+        DIM
+    };
     row()
         .w(units(MARK_COLUMN))
         .flex_none()
         .justify_center()
-        .child(icon(glyph, DIM).size(units(15.)))
+        .child(icon(glyph, ink).size(units(15.)))
 }
 
 /// Draws each group's heading above its rows. `row` also gets the group's position.
