@@ -37,6 +37,7 @@ type Fields struct {
 	Sessions            []SessionRow
 	Documents           []Document
 	RepositoryDocuments []RepositoryDocuments
+	Galleries           []Gallery
 	Repos               []RepoStat
 	Activity            string
 	// Stages is the durable progress the window draws as three marks, read
@@ -125,6 +126,7 @@ func EmptyFields() Fields {
 		Sessions:            []SessionRow{},
 		Documents:           []Document{},
 		RepositoryDocuments: []RepositoryDocuments{},
+		Galleries:           []Gallery{},
 		Repos:               []RepoStat{},
 		Stickers:            []Sticker{},
 		Profiles:            []RunnerProfiles{},
@@ -236,7 +238,7 @@ type SessionRepo struct {
 	Role string
 }
 
-// Document is one durable artifact under thoughts/shared, its Path relative to
+// Document is one Markdown file under a thoughts folder, its Path relative to
 // the session root. ID is the numbered prefix its filename opens with, which is
 // how a tab or a menu row names it in the room it has; a loose note has none.
 type Document struct {
@@ -294,6 +296,7 @@ func (r *Reader) Read(root string) Fields {
 	fields.RepositoryDocuments = repositoryDocuments(root, m.Repos, &scan)
 	r.titles = scan.next
 	r.mu.Unlock()
+	fields.Galleries = galleries(root)
 	fields.Root = root
 	fields.SessionSummary = sessionSummary(m.Summary)
 	fields.SessionBrief = sessionBrief(root, m.Digest)
@@ -425,7 +428,7 @@ func sessionRepos(m session.Manifest) []SessionRepo {
 }
 
 func documents(root string, scan *titleScan) []Document {
-	out := documentsUnder(sessionpaths.ThoughtsLink(root), sessionpaths.SharedDirName, sessionpaths.ThoughtsDirName, scan, filepath.Base)
+	out := documentsUnder(sessionpaths.ThoughtsLink(root), ".", sessionpaths.ThoughtsDirName, scan, filepath.Base)
 	sort.Slice(out, func(i, j int) bool { return out[i].At.After(out[j].At) })
 	return out
 }
@@ -483,16 +486,22 @@ func documentsUnder(home, dir, prefix string, scan *titleScan, name func(string)
 		}
 		rel := filepath.Join(prefix, path)
 		var title string
-		kind := DocumentKind(rel)
+		kind, id := DocumentKind(rel), ArtifactID(rel)
 		if scan != nil {
 			var deck bool
 			title, deck = scan.title(root, path, rel, info)
 			if deck && kind == KindNote {
 				kind = KindSlides
 			}
+			if title == "" {
+				title = untitled
+				if id == "" {
+					title = strings.TrimSuffix(entry.Name(), filepath.Ext(entry.Name()))
+				}
+			}
 		}
 		out = append(out, Document{
-			Name: name(path), Title: title, Path: rel, Kind: kind, ID: ArtifactID(rel),
+			Name: name(path), Title: title, Path: rel, Kind: kind, ID: id,
 			At: info.ModTime(),
 		})
 		return nil
@@ -528,8 +537,11 @@ func indexArtifacts() (map[string]string, map[string]string, *regexp.Regexp) {
 }
 
 // DocumentKind reads the shared artifact taxonomy first and the workflow's
-// filename prefix second. Anything outside both is a note.
+// filename prefix second. Anything outside both, or kept with the assets, is a note.
 func DocumentKind(path string) string {
+	if amongAssets(path) {
+		return KindNote
+	}
 	for _, part := range strings.Split(strings.ToLower(filepath.ToSlash(path)), "/") {
 		if kind, ok := kindByDir[part]; ok {
 			return kind
@@ -543,13 +555,22 @@ func DocumentKind(path string) string {
 }
 
 // ArtifactID is the numbered prefix a workflow artifact's filename opens with,
-// uppercased, and empty for a filename that opens with anything else.
+// uppercased, and empty for an asset or a filename that opens with anything else.
 func ArtifactID(path string) string {
+	if amongAssets(path) {
+		return ""
+	}
 	match := artifactPrefix.FindStringSubmatch(filepath.Base(path))
 	if match == nil {
 		return ""
 	}
 	return strings.ToUpper(match[1])
+}
+
+// amongAssets reports a path in an assets folder, whose subfolders are named
+// freely and so say nothing about the kind of a file in them.
+func amongAssets(path string) bool {
+	return strings.Contains("/"+filepath.ToSlash(path)+"/", "/"+sessionpaths.AssetsFolder+"/")
 }
 
 // ignoredName is a dot-prefixed name or a copy a sync tool made, which the

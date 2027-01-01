@@ -78,6 +78,7 @@ pub const PEACH: u32 = 0xf5a97f;
 pub const RESEARCH: u32 = 0x92c1cd;
 pub const PLAN: u32 = 0xadb4e2;
 pub const TODO: u32 = 0xe6b08c;
+pub const GALLERY: u32 = 0xc8cf9a;
 pub const ON_TAG: u32 = 0x171926;
 const SYSTEM: &str = ".SystemUIFont";
 static UI_FACE: OnceLock<&str> = OnceLock::new();

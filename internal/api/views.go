@@ -235,7 +235,7 @@ func (h *Hub) cacheTabsLocked(s *qroutonv1.Surfaces, choice uint64) {
 		h.tabOwners[tab.GetId()] = slug
 	}
 	for _, known := range h.byID {
-		known.viewState.forgetTabs(s)
+		known.viewState.forgetTabs(h.cachedTabs[slug], s)
 		for id := range known.aims {
 			if _, ok := h.tabOwners[id]; !ok {
 				delete(known.aims, id)

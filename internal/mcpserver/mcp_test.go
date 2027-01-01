@@ -220,6 +220,43 @@ func TestOpenAssetsPreservesOrderNamesAndSelection(t *testing.T) {
 	}
 }
 
+// Catches a loose file refused or opened without a word, and a filed one drawing the warning.
+func TestOpenAssetsWarnsAboutFilesLooseInTheAssetsFolder(t *testing.T) {
+	m, host, root := newTestManager(t)
+	if err := os.Symlink(t.TempDir(), filepath.Join(root, "thoughts")); err != nil {
+		t.Fatal(err)
+	}
+	assets := filepath.Join(root, "thoughts", "assets")
+	if err := os.MkdirAll(filepath.Join(assets, "retry"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"loose.png", "retry/filed.png"} {
+		if err := os.WriteFile(filepath.Join(assets, name), []byte("asset"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		path string
+		warn bool
+	}{
+		{"thoughts/assets/loose.png", true},
+		{filepath.Join(assets, "loose.png"), true},
+		{"thoughts/assets/retry/../loose.png", true},
+		{"thoughts/assets/retry/filed.png", false},
+	} {
+		message, err := m.openAssets(context.Background(), openAssetsInput{Paths: []string{tc.path, "thoughts/assets/retry/filed.png"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if warned := strings.Contains(message, "directly in thoughts/assets/: loose.png."); warned != tc.warn {
+			t.Errorf("%s: %q", tc.path, message)
+		}
+	}
+	if len(host.opens) != 4 {
+		t.Fatalf("opened %d galleries, want 4", len(host.opens))
+	}
+}
+
 func TestOpenAssetsValidatesBeforeReplacingAndReadHasNoViewport(t *testing.T) {
 	m, host, root := newTestManager(t)
 	if err := os.WriteFile(filepath.Join(root, "one.png"), []byte("asset"), 0o644); err != nil {

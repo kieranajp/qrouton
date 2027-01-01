@@ -36,11 +36,32 @@ func hasTab(tabs *qroutonv1.Surfaces, id string) bool {
 	return false
 }
 
-func (v *viewState) forgetTabs(tabs *qroutonv1.Surfaces) {
+// forgetTabs drops the choice of a closed tab, unless another tab took over its gallery.
+func (v *viewState) forgetTabs(previous, tabs *qroutonv1.Surfaces) {
 	slug := tabs.GetSession()
-	if id := v.selected[slug].id; id != "" && !hasTab(tabs, id) {
-		delete(v.selected, slug)
+	own := v.selected[slug]
+	if own.id == "" || hasTab(tabs, own.id) {
+		return
 	}
+	if own.id = successor(previous, tabs, own.id); own.id == "" {
+		delete(v.selected, slug)
+		return
+	}
+	v.selected[slug] = own
+}
+
+func successor(previous, tabs *qroutonv1.Surfaces, id string) string {
+	for _, closed := range previous.GetTabs() {
+		if closed.GetId() != id || closed.GetGallery() == "" {
+			continue
+		}
+		for _, tab := range tabs.GetTabs() {
+			if tab.GetGallery() == closed.GetGallery() {
+				return tab.GetId()
+			}
+		}
+	}
+	return ""
 }
 
 func (v *viewState) tabs(tabs *qroutonv1.Surfaces, choice uint64) *qroutonv1.Surfaces {
@@ -111,6 +132,23 @@ func (w *windowService) openDocument(ctx context.Context, slug, name string, lin
 		}
 		return w.hub.selectTab(ctx, slug, id)
 	})
+}
+
+func (w *windowService) OpenGallery(ctx context.Context, req *qroutonv1.WindowServiceOpenGalleryRequest) (*qroutonv1.WindowServiceOpenGalleryResponse, error) {
+	slug := req.GetSession()
+	var id string
+	var err error
+	if w.hub.isView(ctx) {
+		id, err = w.windows.OpenGalleryInView(slug, req.GetFolder(), func(id string) error {
+			return w.hub.selectTab(ctx, slug, id)
+		})
+	} else {
+		id, err = w.windows.OpenGallery(slug, req.GetFolder())
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &qroutonv1.WindowServiceOpenGalleryResponse{WindowId: id}, nil
 }
 
 type viewAim struct {

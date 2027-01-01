@@ -3,8 +3,10 @@ package mcpserver
 import (
 	"context"
 	"fmt"
+	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -168,7 +170,21 @@ func (m *windowManager) openAssets(ctx context.Context, input openAssetsInput) (
 	}); err != nil {
 		return "", fmt.Errorf("open asset gallery: %w", err)
 	}
-	return fmt.Sprintf(openedAssetsFormat, len(refs), name, len(refs)), nil
+	return fmt.Sprintf(openedAssetsFormat, len(refs), name, len(refs)) + looseAssets(refs), nil
+}
+
+func looseAssets(refs []workbench.AssetRef) string {
+	var loose []string
+	for _, ref := range refs {
+		folder, name := path.Split(ref.Source)
+		if folder == sessionpaths.AssetsFolder+"/" && !slices.Contains(loose, name) {
+			loose = append(loose, name)
+		}
+	}
+	if len(loose) == 0 {
+		return ""
+	}
+	return fmt.Sprintf(looseAssetsFormat, strings.Join(loose, looseAssetJoiner))
 }
 
 func thoughtsSource(source string) bool {

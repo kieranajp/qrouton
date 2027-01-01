@@ -107,6 +107,7 @@ pub enum Shortcut {
 
 #[derive(Clone, PartialEq)]
 pub(crate) enum SubmenuKind {
+    Galleries,
     Repository(String),
     Profiles,
 }
@@ -114,6 +115,7 @@ pub(crate) enum SubmenuKind {
 impl SubmenuKind {
     pub fn id(&self) -> gpui::ElementId {
         match self {
+            Self::Galleries => "galleries".into(),
             Self::Repository(name) => format!("repository-{name}").into(),
             Self::Profiles => "profiles".into(),
         }
@@ -187,6 +189,8 @@ pub(crate) enum Intent {
     RevealWorkspace,
     Submenu(SubmenuKind),
     RepositoryDocument(String, String),
+    /// Opens the gallery at a session-relative folder.
+    OpenGallery(String),
     Refresh,
     GitHubSettings,
     PullRequest(String),
@@ -322,6 +326,7 @@ impl Workbench {
                             .into(),
                     )
                 })
+                .chain([SubmenuKind::Galleries])
                 .find(|kind| kind.id() == id),
             Some(Popup::Session(..) | Popup::Identity(_)) => {
                 (id == SubmenuKind::Profiles.id()).then_some(SubmenuKind::Profiles)
@@ -416,6 +421,7 @@ impl Workbench {
             (
                 Some(popup),
                 Intent::RepositoryDocument(..)
+                | Intent::OpenGallery(_)
                 | Intent::Session(_, crate::session_menu::Operation::Profile(_)),
             ) => popup.child(),
             _ => None,
@@ -697,7 +703,7 @@ impl Workbench {
             }
             Gallery(stamp, op) => self.gallery_enabled(*stamp, *op, cx),
             Slides(stamp, op) => self.slides_enabled(*stamp, *op, cx),
-            Documents => self.document_count() > 0,
+            Documents => self.listed_count() > 0,
             MoreTabs => self.strip.hidden(&self.view) > 0,
             CopyBranch => !self.view.chrome.branch.is_empty(),
             CopyWorkspace => !self.view.chrome.root.is_empty(),
@@ -785,6 +791,13 @@ impl Workbench {
             }
             Submenu(SubmenuKind::Repository(name)) => {
                 matches!(self.popup, Some(Popup::Docs(_))) && self.repository(name).is_some()
+            }
+            Submenu(SubmenuKind::Galleries) => {
+                matches!(self.popup, Some(Popup::Docs(_))) && !view.chrome.galleries.is_empty()
+            }
+            OpenGallery(folder) => {
+                matches!(self.popup, Some(Popup::Docs(_)))
+                    && view.chrome.galleries.iter().any(|g| &g.folder == folder)
             }
             Submenu(SubmenuKind::Profiles) => {
                 matches!(self.popup, Some(Popup::Session(..) | Popup::Identity(_)))
@@ -1313,7 +1326,7 @@ impl Workbench {
             Documents => {
                 self.open_list(
                     Popup::Docs(None),
-                    self.document_count(),
+                    self.listed_count(),
                     "Find a document",
                     window,
                     cx,
@@ -1390,6 +1403,11 @@ impl Workbench {
                 self.dismiss(cx);
                 self.resume_typing();
                 self.dispatch(Action::OpenDocument(path, None), cx);
+            }
+            OpenGallery(folder) => {
+                self.dismiss(cx);
+                self.resume_typing();
+                self.dispatch(Action::OpenGallery(folder), cx);
             }
             Find(id) => self.open_find(&id, cx),
             Compare(id) => {

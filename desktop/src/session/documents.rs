@@ -80,6 +80,25 @@ impl Documents {
         Ok(())
     }
 
+    pub async fn open_gallery(
+        &self,
+        conn: &mut Connection,
+        view: &mut View,
+        folder: String,
+    ) -> Result<(), Status> {
+        if view.chrome.galleries.iter().any(|g| g.folder == folder) {
+            let request = v1::WindowServiceOpenGalleryRequest {
+                session: view.chrome.slug.clone(),
+                folder,
+            };
+            let result = WindowServiceClient::new(conn.channel.clone())
+                .open_gallery(conn.identity.request(request))
+                .await;
+            view.command_result(result)?;
+        }
+        Ok(())
+    }
+
     /// Opens a path that a document names. The daemon decides whether it is in the session.
     pub async fn locate(
         &self,

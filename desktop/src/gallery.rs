@@ -1,3 +1,4 @@
+mod changes;
 pub(crate) mod files;
 pub(crate) mod media;
 mod viewer;
@@ -72,6 +73,9 @@ pub(crate) struct Gallery {
     reveal: bool,
     images: HashMap<(i32, bool), media::Loaded>,
     jobs: HashMap<(i32, bool), AbortHandle>,
+    changes: HashMap<(i32, bool), changes::Change>,
+    /// Looks for overwritten files while a gallery is shown.
+    watch: Option<gpui::Task<()>>,
     operation: Option<files::Operation>,
     error: Option<&'static str>,
     copied: Option<(Op, gpui::Task<()>)>,
@@ -152,6 +156,7 @@ impl Gallery {
                 false
             }
         });
+        self.changes.retain(|&key, _| keep(key));
         self.images.retain(|&key, item| {
             if keep(key) {
                 return true;
@@ -234,6 +239,9 @@ impl Gallery {
             cx.notify();
         }
         if let Some(doc) = doc {
+            if self.watch.is_none() {
+                self.watch = Some(Self::watch(cx));
+            }
             let mut failed = false;
             if let Some((request, ok)) = next.gallery_reply
                 && self.pending == Some(request)
@@ -257,9 +265,16 @@ impl Gallery {
 
     fn fetch_image(&mut self, index: i32, thumb: bool, cx: &mut Context<Self>) {
         let slot = (index, thumb);
-        if self.images.contains_key(&slot) || self.jobs.contains_key(&slot) {
+        if !self.images.contains_key(&slot) {
+            self.load(slot, cx);
+        }
+    }
+
+    fn load(&mut self, slot: (i32, bool), cx: &mut Context<Self>) {
+        if self.jobs.contains_key(&slot) {
             return;
         }
+        let (index, thumb) = slot;
         let Some(doc) = &self.shown.doc else {
             return;
         };
@@ -268,23 +283,22 @@ impl Gallery {
         };
         let item = doc.assets[index as usize - 1].clone();
         let asset = media::reference(media::token(doc).unwrap(), index);
+        let replaces = self.holds(slot);
         let id = std::rc::Rc::new(std::cell::OnceCell::new());
-        let job = rpc.dispatch(cx, move |rpc| media::load(rpc, asset, item, thumb), {
-            let id = id.clone();
-            move |this, result, _| {
-                if this.jobs.get(&slot).map(|h| h.id()).as_ref() != id.get() {
-                    return;
+        let job = rpc.dispatch(
+            cx,
+            move |rpc| media::load(rpc, asset, item, thumb, replaces),
+            {
+                let id = id.clone();
+                move |this, result, cx| {
+                    if this.jobs.get(&slot).map(|h| h.id()).as_ref() != id.get() {
+                        return;
+                    }
+                    this.jobs.remove(&slot);
+                    this.receive(slot, result.ok(), cx);
                 }
-                this.jobs.remove(&slot);
-                this.images.insert(
-                    slot,
-                    result.unwrap_or_else(|_| media::Loaded {
-                        version: Vec::new(),
-                        content: Err(media::MISSING),
-                    }),
-                );
-            }
-        });
+            },
+        );
         id.set(job.id()).unwrap();
         self.jobs.insert(slot, job);
     }
@@ -489,15 +503,15 @@ mod tests {
     use std::path::PathBuf;
     use tokio::sync::watch;
 
-    struct Fixture {
-        root: Entity<Workbench>,
-        gallery: Entity<Gallery>,
+    pub(super) struct Fixture {
+        pub root: Entity<Workbench>,
+        pub gallery: Entity<Gallery>,
         views: watch::Sender<Arc<View>>,
         provider: Terminal,
     }
 
     impl Fixture {
-        fn open(cx: &mut TestAppContext) -> (Self, &mut VisualTestContext) {
+        pub fn open(cx: &mut TestAppContext) -> (Self, &mut VisualTestContext) {
             let (commands, _, _) = channels(PathBuf::new().into(), Mode::Fixture);
             let provider = Terminal::new("provider".into(), "one".into(), Size::default());
             let mut view = View {
@@ -547,7 +561,7 @@ mod tests {
             this.output(cx);
             (this, cx)
         }
-        fn change(&self, cx: &mut VisualTestContext, change: impl FnOnce(&mut View)) {
+        pub fn change(&self, cx: &mut VisualTestContext, change: impl FnOnce(&mut View)) {
             self.views.send_modify(|v| change(Arc::make_mut(v)));
             cx.run_until_parked();
         }
@@ -564,7 +578,7 @@ mod tests {
             self.views.send_replace(latest);
             cx.run_until_parked();
         }
-        fn run(&self, op: Op, cx: &mut VisualTestContext) {
+        pub fn run(&self, op: Op, cx: &mut VisualTestContext) {
             self.root.update_in(cx, |w, window, cx| {
                 let generation = w.gallery.read(cx).generation;
                 w.run(Intent::Gallery(generation, op), window, cx)
@@ -583,7 +597,7 @@ mod tests {
                 );
             });
         }
-        fn enter_full_screen(&self, cx: &mut VisualTestContext) {
+        pub fn enter_full_screen(&self, cx: &mut VisualTestContext) {
             self.picture(cx);
             self.run(Op::Full, cx);
             assert!(self.gallery.read_with(cx, |g, _| g.inputs.full));
@@ -595,7 +609,7 @@ mod tests {
             });
             cx.run_until_parked();
         }
-        fn draws(&self, cx: &mut VisualTestContext) -> DrawCounts {
+        pub fn draws(&self, cx: &mut VisualTestContext) -> DrawCounts {
             self.root.read_with(cx, |w, _| w.draw_counts())
         }
     }

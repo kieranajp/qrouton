@@ -1,6 +1,10 @@
 package mcpserver
 
-import "time"
+import (
+	"time"
+
+	"github.com/kieranajp/qrouton/internal/sessionpaths"
+)
 
 const (
 	bugReportIDBytes         = 16
@@ -84,6 +88,8 @@ const (
 
 	notifiedFormat     = "Notified the user: %s"
 	openedAssetsFormat = "Showing %d assets in gallery %q. Current asset: 1 of %d."
+	looseAssetsFormat  = "\n\nThese files sit directly in " + sessionpaths.AssetsFolder + "/: %s. Move them into a descriptively named subfolder, so the user can reopen them from Documents as a gallery of their own."
+	looseAssetJoiner   = ", "
 
 	noWindowsOpen     = "No qrouton-managed windows are open."
 	openWindowsPrefix = "Open windows: "

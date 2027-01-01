@@ -6,8 +6,10 @@ use crate::{
     window::Workbench,
 };
 use gpui::{Context, Div, Role, prelude::*};
-use qrouton_rpc::v1::{RepositoryDocuments, SessionDocument};
+use qrouton_rpc::v1::{ChromeFields, Gallery, RepositoryDocuments, SessionDocument};
 use std::time::SystemTime;
+
+const GALLERIES: &str = "Galleries";
 
 /// Headings with the documents under each.
 type Groups<'a> = Vec<(String, Vec<&'a SessionDocument>)>;
@@ -42,6 +44,19 @@ pub(crate) fn repository_key<'a>(
             .map_or(doc.path.as_str(), |(dir, _)| dir.trim_start_matches("src/"));
     }
     &repo.name
+}
+
+/// Whether the Documents menu still has the row a submenu opened from.
+pub(crate) fn has_submenu(chrome: &ChromeFields, kind: &SubmenuKind) -> bool {
+    match kind {
+        SubmenuKind::Galleries => !chrome.galleries.is_empty(),
+        SubmenuKind::Repository(name) => {
+            let all = &chrome.repository_documents;
+            all.iter()
+                .any(|r| !r.documents.is_empty() && repository_key(all, r) == name)
+        }
+        SubmenuKind::Profiles => false,
+    }
 }
 
 pub(crate) fn document_groups<'a>(
@@ -107,17 +122,33 @@ pub(crate) fn link(doc: &SessionDocument, title: String) -> Control {
     row_contents(control, doc, title)
 }
 
+fn group_heading(i: usize, heading: String) -> impl IntoElement {
+    ui::menu_heading(i, heading.clone())
+        .id(format!("group-{heading}"))
+        .role(Role::Heading)
+        .aria_label(heading)
+}
+
+/// The start of a menu row that leads with an icon.
+fn glyph(glyph: Icon) -> Div {
+    let ink = if matches!(glyph, Icon::Gallery) {
+        GALLERY
+    } else {
+        DIM
+    };
+    row()
+        .w(units(MARK_COLUMN))
+        .flex_none()
+        .justify_center()
+        .child(icon(glyph, ink).size(units(15.)))
+}
+
 /// Draws each group's heading above its rows. `row` also gets the group's position.
 pub(crate) fn grouped(groups: Groups, row: impl Fn(usize, &SessionDocument) -> ui::Action) -> Div {
     let mut body = column().flex_none();
     for (i, (heading, docs)) in groups.into_iter().enumerate() {
         body = body
-            .child(
-                ui::menu_heading(i, heading.clone())
-                    .id(format!("group-{heading}"))
-                    .role(Role::Heading)
-                    .aria_label(heading),
-            )
+            .child(group_heading(i, heading))
             .children(docs.into_iter().map(|doc| row(i, doc)));
     }
     body
@@ -127,6 +158,19 @@ impl Workbench {
     pub(crate) fn document_count(&self) -> usize {
         let chrome = &self.view.chrome;
         count(&chrome.documents, &chrome.repository_documents)
+    }
+
+    /// Everything the Documents menu can open.
+    pub(crate) fn listed_count(&self) -> usize {
+        self.document_count() + self.view.chrome.galleries.len()
+    }
+
+    fn matching_galleries(&self) -> Vec<&Gallery> {
+        let query = &self.menu_query;
+        let galleries = self.view.chrome.galleries.iter();
+        galleries
+            .filter(|g| g.name.to_lowercase().contains(query))
+            .collect()
     }
 
     fn matching_documents(&self) -> Groups<'_> {
@@ -153,11 +197,41 @@ impl Workbench {
     }
 
     pub(crate) fn first_document(&self) -> Option<Intent> {
-        self.matching_documents()
-            .first()?
-            .1
-            .first()
-            .map(|doc| Intent::Open(doc.path.clone()))
+        let groups = self.matching_documents();
+        let doc = groups.first().and_then(|(_, docs)| docs.first());
+        doc.map(|doc| Intent::Open(doc.path.clone())).or_else(|| {
+            let galleries = self.matching_galleries();
+            let gallery = galleries.first()?;
+            Some(Intent::OpenGallery(gallery.folder.clone()))
+        })
+    }
+
+    fn gallery_item(&self, gallery: &Gallery, cx: &Context<Self>) -> ui::Action {
+        let Gallery {
+            name,
+            folder,
+            count,
+        } = gallery;
+        let tabs = &self.view.surfaces.tabs;
+        let selected = self
+            .view
+            .selected_tab()
+            .is_some_and(|id| tabs.iter().any(|t| t.id == id && t.gallery == *folder));
+        let control = Control::menu_row(format!("gallery-{folder}"), name.clone())
+            .selected(selected)
+            .content(|el| {
+                let count = count.to_string();
+                el.aria_description(count.clone())
+                    .child(glyph(Icon::Gallery))
+                    .child(ui::menu_label(name.clone()))
+                    .child(ui::menu_meta(count))
+            });
+        self.bind_in(
+            Layer::Menu,
+            control,
+            Intent::OpenGallery(folder.clone()),
+            cx,
+        )
     }
 
     fn menu_item(
@@ -187,12 +261,22 @@ impl Workbench {
         self.bind_in(Layer::Menu, row_contents(control, doc, title), action, cx)
     }
 
-    fn menu_groups(&self, groups: Groups, repo: Option<&str>, cx: &Context<Self>) -> Div {
+    fn menu_groups(
+        &self,
+        groups: Groups,
+        galleries: &[&Gallery],
+        repo: Option<&str>,
+        cx: &Context<Self>,
+    ) -> Div {
         let mut sticky = Vec::new();
         let mut offset = 0.;
         for (i, (heading, docs)) in groups.iter().enumerate() {
             sticky.push((offset, heading.clone()));
             offset += ui::heading_height(i) + docs.len() as f32 * MENU_ROW;
+        }
+        let last = groups.len();
+        if !galleries.is_empty() {
+            sticky.push((offset, GALLERIES.into()));
         }
         let scroll = repo
             .and_then(|_| self.popup.as_ref()?.child())
@@ -200,6 +284,13 @@ impl Workbench {
         grouped(groups, |i, doc| {
             self.menu_item(doc, repo, cx)
                 .below_heading(ui::heading_height(i))
+        })
+        .when(!galleries.is_empty(), |body| {
+            body.child(group_heading(last, GALLERIES.into()))
+                .children(galleries.iter().map(|gallery| {
+                    self.gallery_item(gallery, cx)
+                        .below_heading(ui::heading_height(last))
+                }))
         })
         .child(ui::sticky_headings(scroll.clone(), sticky))
     }
@@ -213,16 +304,43 @@ impl Workbench {
 
     pub(crate) fn document_menu(&self, cx: &mut Context<Self>) -> Div {
         let groups = self.matching_documents();
+        // Without a search the galleries stay in their submenu.
+        let found = if self.menu_query.is_empty() {
+            Vec::new()
+        } else {
+            self.matching_galleries()
+        };
         let mut docs = column();
-        if !groups.is_empty() {
+        if !groups.is_empty() || !found.is_empty() {
             docs = docs.child(
-                ui::menu_list(&self.menu_scroll, 560.).child(self.menu_groups(groups, None, cx)),
+                ui::menu_list(&self.menu_scroll, 560.)
+                    .child(self.menu_groups(groups, &found, None, cx)),
             );
         } else if !self.menu_query.is_empty() {
             return docs.child(ui::empty_menu("No documents match"));
         }
         if !self.menu_query.is_empty() {
             return docs;
+        }
+        let galleries = &self.view.chrome.galleries;
+        if !galleries.is_empty() {
+            if !self.view.chrome.documents.is_empty() {
+                docs = docs.child(ui::separator());
+            }
+            let rows = || {
+                column()
+                    .flex_none()
+                    .children(galleries.iter().map(|g| self.gallery_item(g, cx)))
+            };
+            let (title, count) = (GALLERIES.into(), galleries.len());
+            docs = docs.child(self.submenu_row(
+                SubmenuKind::Galleries,
+                title,
+                Icon::Gallery,
+                count,
+                rows,
+                cx,
+            ));
         }
         let repos = self
             .view
@@ -231,36 +349,40 @@ impl Workbench {
             .iter()
             .filter(|r| !r.documents.is_empty());
         for (i, repo) in repos.enumerate() {
-            if i == 0 && !self.view.chrome.documents.is_empty() {
+            if i == 0 && !self.view.chrome.documents.is_empty() && galleries.is_empty() {
                 docs = docs.child(ui::separator());
             }
             let key = repository_key(&self.view.chrome.repository_documents, repo);
             let kind = SubmenuKind::Repository(key.into());
             let title = format!("In {key}");
-            let mut item = Control::menu_row(kind.id(), title.clone()).content(|el| {
-                el.child(
-                    row()
-                        .w(units(MARK_COLUMN))
-                        .flex_none()
-                        .justify_center()
-                        .child(icon(Icon::Folder, DIM).size(units(15.))),
-                )
-                .child(ui::menu_label(title))
-                .child(ui::menu_meta(repo.documents.len().to_string()))
-                .child(icon(Icon::Right, DIM).size(units(13.)))
-            });
-            if let Some(child) = self
-                .popup
-                .as_ref()
-                .and_then(Popup::child)
-                .filter(|child| child.kind == kind)
-            {
-                let body = self.menu_groups(document_groups(&repo.documents), Some(key), cx);
-                item = item.submenu(300., body, &child.scroll);
-            }
-            docs = docs.child(self.bind_in(Layer::Menu, item, Intent::Submenu(kind), cx));
+            let body = || self.menu_groups(document_groups(&repo.documents), &[], Some(key), cx);
+            let count = repo.documents.len();
+            docs = docs.child(self.submenu_row(kind, title, Icon::Folder, count, body, cx));
         }
         docs
+    }
+
+    /// A row that opens a submenu, and the submenu beside it while it is open.
+    fn submenu_row(
+        &self,
+        kind: SubmenuKind,
+        title: String,
+        mark: Icon,
+        count: usize,
+        body: impl FnOnce() -> Div,
+        cx: &Context<Self>,
+    ) -> ui::Action {
+        let mut item = Control::menu_row(kind.id(), title.clone()).content(|el| {
+            el.child(glyph(mark))
+                .child(ui::menu_label(title))
+                .child(ui::menu_meta(count.to_string()))
+                .child(icon(Icon::Right, DIM).size(units(13.)))
+        });
+        let child = self.popup.as_ref().and_then(Popup::child);
+        if let Some(child) = child.filter(|child| child.kind == kind) {
+            item = item.submenu(300., body(), &child.scroll);
+        }
+        self.bind_in(Layer::Menu, item, Intent::Submenu(kind), cx)
     }
 }
 

@@ -197,7 +197,7 @@ impl Gallery {
                     None => return Err(unavailable()),
                 };
                 if let Some((asset, item, version)) = whole {
-                    let loaded = media::load(rpc.clone(), asset, item, false).await?;
+                    let loaded = media::load(rpc.clone(), asset, item, false, false).await?;
                     image = Some(same_picture(loaded, &version)?);
                 }
                 if !rpc.active() || !active.load(Ordering::Acquire) {
@@ -249,7 +249,7 @@ impl Gallery {
                 }
                 this.operation = None;
                 if result.is_err() {
-                    this.error = Some("Couldn’t use this file. Reopen the gallery and try again.")
+                    this.error = Some("Couldn’t use this file. Try again in a moment.")
                 } else if matches!(op, Op::Copy(_) | Op::Path(_)) {
                     this.copied = Some((
                         op,

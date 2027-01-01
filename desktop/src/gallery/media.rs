@@ -170,6 +170,7 @@ pub(super) async fn load(
     asset: v1::AssetRef,
     item: v1::DocumentAsset,
     thumb: bool,
+    replaces: bool,
 ) -> Result<Loaded, Status> {
     let thumbnail = if thumb {
         Some(THUMBNAILS.acquire().await.unwrap())
@@ -190,6 +191,9 @@ pub(super) async fn load(
             Err(reason) => Err(reason),
             Ok(bytes) => tokio::task::spawn_blocking(move || {
                 let _permits = (permit, thumbnail);
+                if replaces && info.media_type == "image/jpeg" && !ends(&bytes) {
+                    return Err(INVALID);
+                }
                 decode(&bytes, &info.media_type, thumb).map(Some)
             })
             .await
@@ -200,6 +204,12 @@ pub(super) async fn load(
         version: info.version,
         content,
     })
+}
+
+/// Whether a JPEG's last scan is closed. The decoder fills in one that is cut short.
+fn ends(jpeg: &[u8]) -> bool {
+    let last = |marker| jpeg.windows(2).rposition(|pair| pair == [0xff, marker]);
+    last(0xd9) > last(0xda)
 }
 
 fn dimensions((w, h): (u32, u32)) -> Result<u64, &'static str> {

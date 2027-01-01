@@ -53,6 +53,7 @@ type ChromeFields struct {
 	Todos               []*TodoItem            `protobuf:"bytes,26,rep,name=todos,proto3" json:"todos,omitempty"`
 	TodoDocuments       []*TodoDocument        `protobuf:"bytes,27,rep,name=todo_documents,json=todoDocuments,proto3" json:"todo_documents,omitempty"`
 	Guided              *GuidedSwitch          `protobuf:"bytes,28,opt,name=guided,proto3" json:"guided,omitempty"`
+	Galleries           []*Gallery             `protobuf:"bytes,29,rep,name=galleries,proto3" json:"galleries,omitempty"`
 	unknownFields       protoimpl.UnknownFields
 	sizeCache           protoimpl.SizeCache
 }
@@ -279,6 +280,13 @@ func (x *ChromeFields) GetTodoDocuments() []*TodoDocument {
 func (x *ChromeFields) GetGuided() *GuidedSwitch {
 	if x != nil {
 		return x.Guided
+	}
+	return nil
+}
+
+func (x *ChromeFields) GetGalleries() []*Gallery {
+	if x != nil {
+		return x.Galleries
 	}
 	return nil
 }
@@ -1316,7 +1324,7 @@ func (x *SessionRepo) GetRole() string {
 	return ""
 }
 
-// SessionDocument is one durable artifact under thoughts/shared.
+// SessionDocument is one Markdown file under a thoughts folder.
 type SessionDocument struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
@@ -1401,6 +1409,67 @@ func (x *SessionDocument) GetTitle() string {
 	return ""
 }
 
+// Gallery is a folder of media. folder is its session-relative path, which OpenGallery takes.
+type Gallery struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Folder        string                 `protobuf:"bytes,2,opt,name=folder,proto3" json:"folder,omitempty"`
+	Count         int32                  `protobuf:"varint,3,opt,name=count,proto3" json:"count,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Gallery) Reset() {
+	*x = Gallery{}
+	mi := &file_qrouton_v1_status_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Gallery) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Gallery) ProtoMessage() {}
+
+func (x *Gallery) ProtoReflect() protoreflect.Message {
+	mi := &file_qrouton_v1_status_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Gallery.ProtoReflect.Descriptor instead.
+func (*Gallery) Descriptor() ([]byte, []int) {
+	return file_qrouton_v1_status_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *Gallery) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *Gallery) GetFolder() string {
+	if x != nil {
+		return x.Folder
+	}
+	return ""
+}
+
+func (x *Gallery) GetCount() int32 {
+	if x != nil {
+		return x.Count
+	}
+	return 0
+}
+
 type RepositoryDocuments struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
@@ -1411,7 +1480,7 @@ type RepositoryDocuments struct {
 
 func (x *RepositoryDocuments) Reset() {
 	*x = RepositoryDocuments{}
-	mi := &file_qrouton_v1_status_proto_msgTypes[17]
+	mi := &file_qrouton_v1_status_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1423,7 +1492,7 @@ func (x *RepositoryDocuments) String() string {
 func (*RepositoryDocuments) ProtoMessage() {}
 
 func (x *RepositoryDocuments) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_status_proto_msgTypes[17]
+	mi := &file_qrouton_v1_status_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1436,7 +1505,7 @@ func (x *RepositoryDocuments) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RepositoryDocuments.ProtoReflect.Descriptor instead.
 func (*RepositoryDocuments) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_status_proto_rawDescGZIP(), []int{17}
+	return file_qrouton_v1_status_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *RepositoryDocuments) GetName() string {
@@ -1468,7 +1537,7 @@ type RepoStat struct {
 
 func (x *RepoStat) Reset() {
 	*x = RepoStat{}
-	mi := &file_qrouton_v1_status_proto_msgTypes[18]
+	mi := &file_qrouton_v1_status_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1480,7 +1549,7 @@ func (x *RepoStat) String() string {
 func (*RepoStat) ProtoMessage() {}
 
 func (x *RepoStat) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_status_proto_msgTypes[18]
+	mi := &file_qrouton_v1_status_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1493,7 +1562,7 @@ func (x *RepoStat) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RepoStat.ProtoReflect.Descriptor instead.
 func (*RepoStat) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_status_proto_rawDescGZIP(), []int{18}
+	return file_qrouton_v1_status_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *RepoStat) GetName() string {
@@ -1559,7 +1628,7 @@ type AgentTree struct {
 
 func (x *AgentTree) Reset() {
 	*x = AgentTree{}
-	mi := &file_qrouton_v1_status_proto_msgTypes[19]
+	mi := &file_qrouton_v1_status_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1571,7 +1640,7 @@ func (x *AgentTree) String() string {
 func (*AgentTree) ProtoMessage() {}
 
 func (x *AgentTree) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_status_proto_msgTypes[19]
+	mi := &file_qrouton_v1_status_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1584,7 +1653,7 @@ func (x *AgentTree) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentTree.ProtoReflect.Descriptor instead.
 func (*AgentTree) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_status_proto_rawDescGZIP(), []int{19}
+	return file_qrouton_v1_status_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *AgentTree) GetProvider() string {
@@ -1648,7 +1717,7 @@ type AgentNode struct {
 
 func (x *AgentNode) Reset() {
 	*x = AgentNode{}
-	mi := &file_qrouton_v1_status_proto_msgTypes[20]
+	mi := &file_qrouton_v1_status_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1660,7 +1729,7 @@ func (x *AgentNode) String() string {
 func (*AgentNode) ProtoMessage() {}
 
 func (x *AgentNode) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_status_proto_msgTypes[20]
+	mi := &file_qrouton_v1_status_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1673,7 +1742,7 @@ func (x *AgentNode) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentNode.ProtoReflect.Descriptor instead.
 func (*AgentNode) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_status_proto_rawDescGZIP(), []int{20}
+	return file_qrouton_v1_status_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *AgentNode) GetId() string {
@@ -1807,7 +1876,7 @@ var File_qrouton_v1_status_proto protoreflect.FileDescriptor
 const file_qrouton_v1_status_proto_rawDesc = "" +
 	"\n" +
 	"\x17qrouton/v1/status.proto\x12\n" +
-	"qrouton.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xbb\t\n" +
+	"qrouton.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xee\t\n" +
 	"\fChromeFields\x12\"\n" +
 	"\rbug_report_id\x18\x01 \x01(\tR\vbugReportID\x12*\n" +
 	"\x11bug_report_status\x18\x02 \x01(\tR\x0fbugReportStatus\x12(\n" +
@@ -1838,7 +1907,8 @@ const file_qrouton_v1_status_proto_rawDesc = "" +
 	"\bprofiles\x18\x19 \x03(\v2\x1a.qrouton.v1.RunnerProfilesR\bprofiles\x12*\n" +
 	"\x05todos\x18\x1a \x03(\v2\x14.qrouton.v1.TodoItemR\x05todos\x12?\n" +
 	"\x0etodo_documents\x18\x1b \x03(\v2\x18.qrouton.v1.TodoDocumentR\rtodoDocuments\x120\n" +
-	"\x06guided\x18\x1c \x01(\v2\x18.qrouton.v1.GuidedSwitchR\x06guided\":\n" +
+	"\x06guided\x18\x1c \x01(\v2\x18.qrouton.v1.GuidedSwitchR\x06guided\x121\n" +
+	"\tgalleries\x18\x1d \x03(\v2\x13.qrouton.v1.GalleryR\tgalleries\":\n" +
 	"\fGuidedSwitch\x12\x14\n" +
 	"\x05phase\x18\x01 \x01(\tR\x05phase\x12\x14\n" +
 	"\x05error\x18\x02 \x01(\tR\x05error\"J\n" +
@@ -1928,7 +1998,11 @@ const file_qrouton_v1_status_proto_rawDesc = "" +
 	"\x04kind\x18\x03 \x01(\tR\x04kind\x12\x0e\n" +
 	"\x02id\x18\x04 \x01(\tR\x02id\x12*\n" +
 	"\x02at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\x02at\x12\x14\n" +
-	"\x05title\x18\x06 \x01(\tR\x05title\"d\n" +
+	"\x05title\x18\x06 \x01(\tR\x05title\"K\n" +
+	"\aGallery\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
+	"\x06folder\x18\x02 \x01(\tR\x06folder\x12\x14\n" +
+	"\x05count\x18\x03 \x01(\x05R\x05count\"d\n" +
 	"\x13RepositoryDocuments\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x129\n" +
 	"\tdocuments\x18\x02 \x03(\v2\x1b.qrouton.v1.SessionDocumentR\tdocuments\"\xba\x01\n" +
@@ -1982,7 +2056,7 @@ func file_qrouton_v1_status_proto_rawDescGZIP() []byte {
 	return file_qrouton_v1_status_proto_rawDescData
 }
 
-var file_qrouton_v1_status_proto_msgTypes = make([]protoimpl.MessageInfo, 21)
+var file_qrouton_v1_status_proto_msgTypes = make([]protoimpl.MessageInfo, 22)
 var file_qrouton_v1_status_proto_goTypes = []any{
 	(*ChromeFields)(nil),          // 0: qrouton.v1.ChromeFields
 	(*GuidedSwitch)(nil),          // 1: qrouton.v1.GuidedSwitch
@@ -2001,17 +2075,18 @@ var file_qrouton_v1_status_proto_goTypes = []any{
 	(*AgentSummary)(nil),          // 14: qrouton.v1.AgentSummary
 	(*SessionRepo)(nil),           // 15: qrouton.v1.SessionRepo
 	(*SessionDocument)(nil),       // 16: qrouton.v1.SessionDocument
-	(*RepositoryDocuments)(nil),   // 17: qrouton.v1.RepositoryDocuments
-	(*RepoStat)(nil),              // 18: qrouton.v1.RepoStat
-	(*AgentTree)(nil),             // 19: qrouton.v1.AgentTree
-	(*AgentNode)(nil),             // 20: qrouton.v1.AgentNode
-	(*timestamppb.Timestamp)(nil), // 21: google.protobuf.Timestamp
+	(*Gallery)(nil),               // 17: qrouton.v1.Gallery
+	(*RepositoryDocuments)(nil),   // 18: qrouton.v1.RepositoryDocuments
+	(*RepoStat)(nil),              // 19: qrouton.v1.RepoStat
+	(*AgentTree)(nil),             // 20: qrouton.v1.AgentTree
+	(*AgentNode)(nil),             // 21: qrouton.v1.AgentNode
+	(*timestamppb.Timestamp)(nil), // 22: google.protobuf.Timestamp
 }
 var file_qrouton_v1_status_proto_depIdxs = []int32{
 	6,  // 0: qrouton.v1.ChromeFields.sessions:type_name -> qrouton.v1.SessionRow
 	16, // 1: qrouton.v1.ChromeFields.documents:type_name -> qrouton.v1.SessionDocument
-	17, // 2: qrouton.v1.ChromeFields.repository_documents:type_name -> qrouton.v1.RepositoryDocuments
-	18, // 3: qrouton.v1.ChromeFields.repos:type_name -> qrouton.v1.RepoStat
+	18, // 2: qrouton.v1.ChromeFields.repository_documents:type_name -> qrouton.v1.RepositoryDocuments
+	19, // 3: qrouton.v1.ChromeFields.repos:type_name -> qrouton.v1.RepoStat
 	13, // 4: qrouton.v1.ChromeFields.stages:type_name -> qrouton.v1.Stages
 	13, // 5: qrouton.v1.ChromeFields.stages_live:type_name -> qrouton.v1.Stages
 	12, // 6: qrouton.v1.ChromeFields.stickers:type_name -> qrouton.v1.Sticker
@@ -2022,25 +2097,26 @@ var file_qrouton_v1_status_proto_depIdxs = []int32{
 	7,  // 11: qrouton.v1.ChromeFields.todos:type_name -> qrouton.v1.TodoItem
 	8,  // 12: qrouton.v1.ChromeFields.todo_documents:type_name -> qrouton.v1.TodoDocument
 	1,  // 13: qrouton.v1.ChromeFields.guided:type_name -> qrouton.v1.GuidedSwitch
-	5,  // 14: qrouton.v1.PullRequestList.items:type_name -> qrouton.v1.GitHubPullRequest
-	21, // 15: qrouton.v1.GitHubPullRequest.updated_at:type_name -> google.protobuf.Timestamp
-	15, // 16: qrouton.v1.SessionRow.repos:type_name -> qrouton.v1.SessionRepo
-	14, // 17: qrouton.v1.SessionRow.summary:type_name -> qrouton.v1.AgentSummary
-	21, // 18: qrouton.v1.SessionRow.opened:type_name -> google.protobuf.Timestamp
-	9,  // 19: qrouton.v1.SessionRow.todos:type_name -> qrouton.v1.TodoRollup
-	7,  // 20: qrouton.v1.TodoRollup.items:type_name -> qrouton.v1.TodoItem
-	11, // 21: qrouton.v1.RunnerProfiles.profiles:type_name -> qrouton.v1.Profile
-	21, // 22: qrouton.v1.SessionDocument.at:type_name -> google.protobuf.Timestamp
-	16, // 23: qrouton.v1.RepositoryDocuments.documents:type_name -> qrouton.v1.SessionDocument
-	20, // 24: qrouton.v1.AgentTree.nodes:type_name -> qrouton.v1.AgentNode
-	21, // 25: qrouton.v1.AgentNode.started:type_name -> google.protobuf.Timestamp
-	21, // 26: qrouton.v1.AgentNode.finished:type_name -> google.protobuf.Timestamp
-	16, // 27: qrouton.v1.AgentNode.documents:type_name -> qrouton.v1.SessionDocument
-	28, // [28:28] is the sub-list for method output_type
-	28, // [28:28] is the sub-list for method input_type
-	28, // [28:28] is the sub-list for extension type_name
-	28, // [28:28] is the sub-list for extension extendee
-	0,  // [0:28] is the sub-list for field type_name
+	17, // 14: qrouton.v1.ChromeFields.galleries:type_name -> qrouton.v1.Gallery
+	5,  // 15: qrouton.v1.PullRequestList.items:type_name -> qrouton.v1.GitHubPullRequest
+	22, // 16: qrouton.v1.GitHubPullRequest.updated_at:type_name -> google.protobuf.Timestamp
+	15, // 17: qrouton.v1.SessionRow.repos:type_name -> qrouton.v1.SessionRepo
+	14, // 18: qrouton.v1.SessionRow.summary:type_name -> qrouton.v1.AgentSummary
+	22, // 19: qrouton.v1.SessionRow.opened:type_name -> google.protobuf.Timestamp
+	9,  // 20: qrouton.v1.SessionRow.todos:type_name -> qrouton.v1.TodoRollup
+	7,  // 21: qrouton.v1.TodoRollup.items:type_name -> qrouton.v1.TodoItem
+	11, // 22: qrouton.v1.RunnerProfiles.profiles:type_name -> qrouton.v1.Profile
+	22, // 23: qrouton.v1.SessionDocument.at:type_name -> google.protobuf.Timestamp
+	16, // 24: qrouton.v1.RepositoryDocuments.documents:type_name -> qrouton.v1.SessionDocument
+	21, // 25: qrouton.v1.AgentTree.nodes:type_name -> qrouton.v1.AgentNode
+	22, // 26: qrouton.v1.AgentNode.started:type_name -> google.protobuf.Timestamp
+	22, // 27: qrouton.v1.AgentNode.finished:type_name -> google.protobuf.Timestamp
+	16, // 28: qrouton.v1.AgentNode.documents:type_name -> qrouton.v1.SessionDocument
+	29, // [29:29] is the sub-list for method output_type
+	29, // [29:29] is the sub-list for method input_type
+	29, // [29:29] is the sub-list for extension type_name
+	29, // [29:29] is the sub-list for extension extendee
+	0,  // [0:29] is the sub-list for field type_name
 }
 
 func init() { file_qrouton_v1_status_proto_init() }
@@ -2054,7 +2130,7 @@ func file_qrouton_v1_status_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_qrouton_v1_status_proto_rawDesc), len(file_qrouton_v1_status_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   21,
+			NumMessages:   22,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

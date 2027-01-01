@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -15,6 +16,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/kieranajp/qrouton/internal/status"
 	"github.com/kieranajp/qrouton/internal/workbench"
 )
 
@@ -433,4 +435,148 @@ func readGallery(w *Windows, url string) (body, media string, ok bool) {
 type gallerySource struct {
 	Code int
 	Body string
+}
+
+func galleryFile(t *testing.T, root, name string) {
+	t.Helper()
+	path := filepath.Join(root, "thoughts", name)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("asset"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Catches a second click opening a duplicate tab or showing an old list, and a
+// user's click closing or reusing an agent's gallery of the same name.
+func TestOpenGalleryKeepsOneCurrentTabForEachFolder(t *testing.T) {
+	t.Parallel()
+	w, _ := testWindows(t)
+	owner := w.shown()
+	galleryFile(t, owner.Root(), "assets/retry/02.png")
+	const folder = "thoughts/assets/retry"
+	agents, err := w.openWindow(owner, workbench.WindowOptions{
+		Kind: workbench.KindDocument, Format: workbench.FormatAssets, Label: "retry",
+		Assets: []workbench.AssetRef{{Source: folder + "/02.png"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	open := func(folder string, want ...string) string {
+		t.Helper()
+		id, err := w.OpenGallery(owner.Slug(), folder)
+		if err != nil {
+			t.Fatal(err)
+		}
+		page, err := w.Content(id)
+		if err != nil || len(page.Assets) != len(want) {
+			t.Fatalf("content = %+v, %v; want %v", page, err, want)
+		}
+		for i, name := range want {
+			if page.Assets[i].Source != name {
+				t.Errorf("asset %d = %s, want %s", i+1, page.Assets[i].Source, name)
+			}
+		}
+		if selected := w.Surfaces(owner.Slug()).Selected; selected != id {
+			t.Fatalf("selected %q, want %q", selected, id)
+		}
+		return id
+	}
+	first := open(folder, folder+"/02.png")
+	if err := w.Select(owner.Slug(), agents); err != nil {
+		t.Fatal(err)
+	}
+	if again := open(folder, folder+"/02.png"); again != first || first == agents || len(w.list()) != 2 {
+		t.Fatalf("opened %q then %q beside the agent's %q, tabs %v", first, again, agents, w.list())
+	}
+	galleryFile(t, owner.Root(), "assets/retry/01.png")
+	fresh := open(folder, folder+"/01.png", folder+"/02.png")
+	if fresh == first || w.exists(first) || !w.exists(agents) || len(w.list()) != 2 {
+		t.Fatalf("after a new file, %q replaced %q among %v", fresh, first, w.list())
+	}
+	galleryFile(t, owner.Root(), "assets/loose.png")
+	if loose := open("thoughts/assets", "thoughts/assets/loose.png"); !w.exists(fresh) || loose == fresh {
+		t.Fatalf("the loose files opened as %q over %q", loose, fresh)
+	}
+}
+
+// Catches a click reading a folder that is no gallery.
+func TestOpenGalleryRefusesEverythingButAnAssetFolder(t *testing.T) {
+	t.Parallel()
+	w, _ := testWindows(t)
+	owner := w.shown()
+	for _, name := range []string{"shared/a.png", "assets/platform/mac/a.png", "assets/scripts/run.sh"} {
+		galleryFile(t, owner.Root(), name)
+	}
+	for _, folder := range []string{
+		"thoughts/shared", "thoughts/assets/platform/mac", "thoughts/assets/../shared", "thoughts/assets/..", "thoughts/assets/scripts", "",
+	} {
+		if id, err := w.OpenGallery(owner.Slug(), folder); !errors.Is(err, status.ErrNoSuchGallery) {
+			t.Errorf("%q opened %q, %v", folder, id, err)
+		}
+	}
+	if len(w.list()) != 0 {
+		t.Fatalf("refused folders opened %v", w.list())
+	}
+}
+
+// Catches a folder named like an editor's tab selecting or stopping that editor, or the editor
+// taking the gallery's place.
+func TestAFolderGalleryAndAnEditorOfTheSameNameStayApart(t *testing.T) {
+	t.Parallel()
+	for _, editorFirst := range []bool{true, false} {
+		w, _ := testWindows(t)
+		owner := w.shown()
+		const folder = "thoughts/assets/report.txt:12"
+		galleryFile(t, owner.Root(), "assets/report.txt:12/01.png")
+		w.newDocument = func(_ *SessionState, _ string, line int) (workbench.WindowOptions, error) {
+			return workbench.WindowOptions{
+				Kind: workbench.KindTerminal, Label: "Editor", Command: []string{"/bin/cat"},
+				Source: fmt.Sprintf("thoughts/assets/report.txt:%d", line),
+			}, nil
+		}
+		gallery := func() string {
+			t.Helper()
+			id, err := w.OpenGallery(owner.Slug(), folder)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if page, err := w.Content(id); err != nil || len(page.Assets) == 0 {
+				t.Fatalf("the gallery opened %+v, %v", page, err)
+			}
+			return id
+		}
+		editor := func() string {
+			t.Helper()
+			id, err := w.OpenDocumentAt(owner.Slug(), "thoughts/assets/report.txt", 12)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := w.Write(id, []byte("unsaved")); err != nil {
+				t.Fatalf("the editor is not running: %v", err)
+			}
+			return id
+		}
+		var shown, edited string
+		if editorFirst {
+			edited, shown = editor(), gallery()
+		} else {
+			shown, edited = gallery(), editor()
+		}
+		if again := gallery(); again != shown || editor() != edited {
+			t.Fatalf("editor first %v: the gallery went from %q to %q", editorFirst, shown, again)
+		}
+		galleryFile(t, owner.Root(), "assets/report.txt:12/02.png")
+		fresh := gallery()
+		if fresh == shown || w.exists(shown) || editor() != edited || len(w.list()) != 2 {
+			t.Fatalf("editor first %v: %q replaced %q among %v", editorFirst, fresh, shown, w.list())
+		}
+		agents, err := w.openAgentWindow(owner, workbench.WindowOptions{
+			Kind: workbench.KindTerminal, Label: "Editor", Source: folder, Command: []string{"/bin/cat"},
+		})
+		if err != nil || agents == fresh || !w.exists(fresh) {
+			t.Fatalf("editor first %v: the agent's %q closed the gallery %q, %v", editorFirst, agents, fresh, err)
+		}
+	}
 }
