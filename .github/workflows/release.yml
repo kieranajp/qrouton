@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  prerelease:
+  check-prerelease:
     runs-on: ubuntu-24.04
     steps:
       - name: Stop unless this is a pre-release
@@ -28,8 +28,8 @@ jobs:
             exit 1
           fi
 
-  linux:
-    needs: prerelease
+  ubuntu:
+    needs: check-prerelease
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -58,8 +58,8 @@ jobs:
             "dist/qrouton_${version}_amd64.deb" \
             dist/checksums-linux-amd64.txt --clobber
 
-  headless:
-    needs: prerelease
+  linux-headless:
+    needs: check-prerelease
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -85,8 +85,8 @@ jobs:
             "dist/qrouton_${version}_linux_arm64_headless.tar.gz" \
             dist/checksums-linux-headless.txt --clobber
 
-  release:
-    needs: prerelease
+  macos:
+    needs: check-prerelease
     runs-on: macos-latest
     permissions:
       contents: write
@@ -148,7 +148,7 @@ jobs:
         run: gh release upload "$RELEASE_VERSION" dist/*.zip dist/checksums.txt --clobber
 
   publish:
-    needs: [linux, headless, release]
+    needs: [ubuntu, linux-headless, macos]
     runs-on: ubuntu-24.04
     environment: release
     permissions:
