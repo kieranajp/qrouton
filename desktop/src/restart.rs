@@ -486,7 +486,8 @@ fn said(heading: String, detail: String) -> Div {
 
 fn consequences(running: &[v1::RunningSession]) -> Option<Div> {
     let sum = |of: fn(&v1::RunningSession) -> i32| running.iter().map(of).sum::<i32>();
-    let agents = words::agents_stop(sum(|s| s.agents));
+    let sessions = running.iter().filter(|s| s.agents > 0).count();
+    let agents = words::agents_stop(sum(|s| s.agents), sessions);
     let tabs = words::tabs_close(sum(|s| s.shells), sum(|s| s.commands.len() as i32));
     let lines = [
         agents.map(|(bold, rest)| ("restart-agents", Icon::Agent, bold, rest)),

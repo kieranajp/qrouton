@@ -597,9 +597,14 @@ pub(crate) mod restart {
         }
     }
 
-    /// What happens to the agents, split where its emphasis ends.
-    pub fn agents_stop(n: i32) -> Option<(String, &'static str)> {
-        let rest = ", and will reopen waiting for your input";
+    /// What happens to the agents, split where its emphasis ends. Helpers are counted, but
+    /// only a session's own agent comes back.
+    pub fn agents_stop(n: i32, sessions: usize) -> Option<(String, &'static str)> {
+        let rest = match (n, sessions) {
+            (1, _) => ", and its session will reopen waiting for your input",
+            (_, 1) => ", and their session will reopen waiting for your input",
+            _ => ", and their sessions will reopen waiting for your input",
+        };
         (n > 0).then(|| (format!("{} will be stopped", agents(n)), rest))
     }
 
@@ -614,23 +619,30 @@ pub(crate) mod restart {
         Some(format!("{what} will close"))
     }
 
-    // Catches a wrong singular, and a line that counts nothing.
+    // Catches a promise that helpers come back, a wrong singular, and a line that counts nothing.
     #[test]
     fn the_consequences_count_only_what_is_there() {
-        for (agents, want) in [
+        for (agents, sessions, want) in [
             (
                 1,
-                "1 agent will be stopped, and will reopen waiting for your input",
+                1,
+                "1 agent will be stopped, and its session will reopen waiting for your input",
+            ),
+            (
+                2,
+                1,
+                "2 agents will be stopped, and their session will reopen waiting for your input",
             ),
             (
                 5,
-                "5 agents will be stopped, and will reopen waiting for your input",
+                3,
+                "5 agents will be stopped, and their sessions will reopen waiting for your input",
             ),
         ] {
-            let line = agents_stop(agents).map(|(bold, rest)| bold + rest);
+            let line = agents_stop(agents, sessions).map(|(bold, rest)| bold + rest);
             assert_eq!(line.as_deref(), Some(want));
         }
-        assert_eq!(agents_stop(0), None);
+        assert_eq!(agents_stop(0, 0), None);
         for ((shells, commands), want) in [
             ((3, 2), "5 shells and commands will close"),
             ((1, 1), "2 shells and commands will close"),
