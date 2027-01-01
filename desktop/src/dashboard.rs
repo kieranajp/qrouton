@@ -507,6 +507,44 @@ impl Workbench {
                 && self.rail_width() < self.frame.left_width(self.view.scale())
     }
 
+    /// The page before the first session. An empty strip keeps the window easy to drag.
+    fn no_sessions(&self, panel: Div, bare: bool, cx: &mut Context<Self>) -> Div {
+        let normal = self.view.mode == Mode::Normal;
+        let strip = row()
+            .absolute()
+            .top_0()
+            .left_0()
+            .right_0()
+            .h(units(HEADER))
+            .px(units(14.))
+            .justify_end()
+            .children(normal.then(|| self.host_menu(false, cx)).flatten());
+        let message = column()
+            .flex_1()
+            .items_center()
+            .justify_center()
+            .px(units(28.))
+            .child(title().text_center().child(strings::FIRST_SESSION))
+            .child(
+                BODY.apply(div())
+                    .mt(units(10.))
+                    .mb(units(24.))
+                    .max_w(units(300.))
+                    .text_center()
+                    .child("Start with a description and at least one repository to edit. You can add more later."),
+            )
+            .child(self.bind(
+                Control::button("start-first", strings::NEW_SESSION, Button::Primary),
+                Intent::Desktop(crate::commands::Shortcut::NewSession),
+                cx,
+            ));
+        panel.child(message).child(if bare {
+            crate::frame::header(strip)
+        } else {
+            strip
+        })
+    }
+
     pub(crate) fn dashboard(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let clock = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -522,6 +560,9 @@ impl Workbench {
             .mr_2()
             .mb_3()
             .when(bare, |d| d.mt_2());
+        if self.dash.layout().is_empty() {
+            return self.no_sessions(panel, bare, cx);
+        }
         let mut head = row()
             .px(units(28.))
             .py(units(22.))
@@ -560,21 +601,6 @@ impl Workbench {
             head = crate::frame::header(head);
         }
         panel = panel.child(head);
-        if self.dash.layout().is_empty() {
-            return panel.child(
-                column()
-                    .p_6()
-                    .items_start()
-                    .gap_3()
-                    .child(title().child("Start your first session"))
-                    .child("Start with a description and at least one repository to edit. You can add more later.")
-                    .child(self.bind(
-                        Control::button("start-first", strings::NEW_SESSION, Button::Primary),
-                        Intent::Desktop(crate::commands::Shortcut::NewSession),
-                        cx,
-                    )),
-            );
-        }
         let now = Instant::now();
         let reduced = cx.reduce_motion();
         if self.dash.sample(now, reduced) {
@@ -1031,6 +1057,37 @@ mod tests {
         cx.executor().advance_clock(Duration::from_secs(3));
         bench.draw(cx);
         assert!(press(&bench, cx), "the limit has ended");
+    }
+
+    // Catches an empty window that can't start a session, or that still has a page heading.
+    #[gpui::test]
+    fn a_window_without_sessions_starts_one_from_its_middle_or_the_sidebar(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        for key in ["start-first", "new-session"] {
+            let (bench, cx) = page(cx);
+            bench.change(cx, |view| {
+                view.chrome.slug.clear();
+                view.chrome.sessions.clear();
+            });
+            bench.draw(cx);
+            assert!(cx.debug_bounds("refresh-dashboard").is_none());
+            let (start, rail) = bench.root.read_with(cx, |w, _| (w.width, w.rail_width()));
+            let middle = (start + rail - 8.) / 2.;
+            let at = cx.debug_bounds("start-first").unwrap().center();
+            assert!((f32::from(at.x) - middle).abs() < 2., "{at:?} {middle}");
+            let dashboard = cx.debug_bounds("dashboard").unwrap().center();
+            cx.simulate_click(dashboard, Default::default());
+            bench.draw(cx);
+            assert!(cx.debug_bounds("start-first").is_some());
+            let at = cx.debug_bounds(key).unwrap().center();
+            cx.simulate_click(at, Default::default());
+            bench.draw(cx);
+            assert!(
+                bench.root.read_with(cx, |w, cx| w.assembly.drafting(cx)),
+                "{key}"
+            );
+        }
     }
 
     #[test]

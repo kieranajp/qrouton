@@ -396,7 +396,7 @@ impl Workbench {
                 ActionIcon::Dashboard,
                 wide.then_some(strings::DASHBOARD),
             )
-            .current(chrome.slug.is_empty()),
+            .current(chrome.slug.is_empty() && !chrome.sessions.is_empty()),
             Intent::Choose(String::new()),
             cx,
         );

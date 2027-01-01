@@ -1069,6 +1069,22 @@ fn dashboard() {
 }
 
 /// What the Dashboard says about GitHub, and an empty page once nothing is known.
+/// The window before its first session, here and on another machine.
+#[test]
+#[ignore]
+fn no_sessions() {
+    let sizes = [SIZES[1], SIZES[4]];
+    let view = || {
+        let mut view = dashboard_view();
+        view.chrome.sessions.clear();
+        view
+    };
+    draw("empty-window", &sizes, None, view, |_, _, _| ());
+    let forge = Machine::away("forge");
+    let remote = || away(&forge, view());
+    draw("empty-window-remote", &sizes, None, remote, |_, _, _| ());
+}
+
 #[test]
 #[ignore]
 fn dashboard_github() {
