@@ -419,6 +419,7 @@ pub const ALL_ORGS: &str = "All organisations";
 pub const NO_ORGS: &str = "No organisations";
 pub const REFRESH_REPOS: &str = "Refresh repositories";
 pub const REFRESHING: &str = "Refreshing…";
+pub const NOT_REFRESHED: &str = "Couldn’t refresh";
 pub const NO_REPOS: &str = "No cached repositories. Add an organisation in Settings or refresh.";
 pub const REPOS: &str = "Repositories";
 pub const HELD: &str = "In this session";

@@ -2,6 +2,8 @@ package core
 
 import (
 	"context"
+	"errors"
+	"log"
 	"net/http"
 	"sync"
 	"time"
@@ -285,9 +287,9 @@ func (r *Repositories) run(ctx context.Context, gen int, configured []string, fa
 	}
 	github.SortReposByActivity(merged)
 	if r.clean() && ctx.Err() == nil {
-		_ = r.gh.cache(configured, merged)
+		err = r.gh.cache(configured, merged)
 	}
-	r.push(gen, github.RefreshMsg{State: github.RefreshComplete, Repos: merged})
+	r.push(gen, github.RefreshMsg{State: github.RefreshComplete, Repos: merged, Err: err})
 }
 
 // push folds one message into the list and the per-owner errors, then emits it.
@@ -309,6 +311,13 @@ func (r *Repositories) push(gen int, msg github.RefreshMsg) bool {
 		r.repos = msg.Repos
 	}
 	r.mu.Unlock()
+	if msg.Err != nil && !errors.Is(msg.Err, context.Canceled) {
+		if msg.Owner == "" {
+			log.Printf(listUnsavedLogFormat, msg.Err)
+		} else {
+			log.Printf(refreshFailedLogFormat, msg.Owner, msg.Err)
+		}
+	}
 	r.events.RepositoryRefresh(newRefreshEvent(gen, msg))
 	return true
 }

@@ -1957,6 +1957,21 @@ fn forms() {
 
 #[test]
 #[ignore]
+fn failed_refresh() {
+    let (_runtime, rpc) = offline();
+    let view = || View {
+        rpc: Some(rpc.clone()),
+        ..overview_view()
+    };
+    let sizes = [SIZES[1], SIZES[4]];
+    draw("failed-refresh", &sizes, None, view, |this, _, cx| {
+        draft(this, false, cx);
+        this.sample_failed_refresh("Get \"https://api.github.com\": no such host", cx);
+    });
+}
+
+#[test]
+#[ignore]
 fn switch_to_guided() {
     let (_runtime, rpc) = offline();
     let sizes = [(760., 874., 100), (1440., 874., 100)];

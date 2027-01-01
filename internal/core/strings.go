@@ -55,6 +55,8 @@ const (
 	dashboardShownInterval = 60 * time.Second
 	mirrorFailedLogFormat  = "session %s: %s"
 	dashboardLogFormat     = "pull requests: %v"
+	refreshFailedLogFormat = "repositories of %s could not be refreshed: %v"
+	listUnsavedLogFormat   = "the repository list could not be saved: %v"
 	ticketShowLogFormat    = "a ticket's session, %s, could not be shown: %v"
 
 	pullsCacheSchemaVersion = 1

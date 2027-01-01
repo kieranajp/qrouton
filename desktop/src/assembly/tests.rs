@@ -750,6 +750,37 @@ fn an_empty_repository_list_fetches_once(cx: &mut TestAppContext) {
     assert!(!cached(vec![], true, cx));
 }
 
+// Catches a failed refresh that says nothing or hides its reason, and a notice that stays
+// while the next one runs.
+#[gpui::test]
+fn a_failed_refresh_says_so_until_the_next_one(cx: &mut TestAppContext) {
+    let (bench, cx) = Bench::open(cx);
+    bench.new_session(cx);
+    let dialog = bench.dialog(cx);
+    let news = |generation, state: &str, error: &str, cx: &mut VisualTestContext| {
+        dialog.update(cx, |d, cx| {
+            d.repos.refresh(&v1::RepositoryRefresh {
+                generation,
+                state: state.into(),
+                error: error.into(),
+                ..Default::default()
+            });
+            cx.notify()
+        });
+        bench.draw(cx);
+        cx.debug_bounds("repos-refresh-failed").is_some()
+    };
+    assert!(
+        !news(1, "failed", "502 from GitHub", cx),
+        "still refreshing"
+    );
+    assert!(news(1, "complete", "", cx));
+    let reason = dialog.read_with(cx, |d, _| d.repos.refresh_error.clone());
+    assert_eq!(reason, "502 from GitHub");
+    assert!(!news(2, "started", "", cx));
+    assert!(!news(2, "complete", "", cx));
+}
+
 // Catches a ticket from another window replacing a form in use, or being lost.
 #[gpui::test]
 fn a_ticket_waits_for_the_open_form_to_close(cx: &mut TestAppContext) {
