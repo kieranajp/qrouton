@@ -5,6 +5,11 @@
   </picture>
 </p>
 
+<p align="center">
+  <a href="https://github.com/kieranajp/qrouton/releases/latest"><img src="https://img.shields.io/github/v/release/kieranajp/qrouton" alt="Latest release"></a>
+  <a href="https://github.com/kieranajp/qrouton/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://github.com/kieranajp/qrouton/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI on main"></a>
+</p>
+
 # Finally, a harness for your harness
 
 qrouton is a desktop app for giving a coding agent work that touches more
