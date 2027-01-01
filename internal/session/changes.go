@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"hash"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -22,6 +23,9 @@ import (
 const (
 	// maxListedFiles is how many of one repository's files are named. All are counted.
 	maxListedFiles = 500
+	// maxReadBytes is how much of one repository's content is read. Past it the
+	// repository is unchecked.
+	maxReadBytes   = 1 << 30
 	changesTimeout = 20 * time.Second
 )
 
@@ -116,17 +120,32 @@ func checkoutFiles(ctx context.Context, path string) checkoutChanges {
 	if err != nil {
 		return checkoutChanges{unread: true}
 	}
-	found := checkoutChanges{unread: !whole}
-	print := sha256.New()
+	found := readEntries(ctx, path, entries)
+	found.unread = found.unread || !whole
+	return found
+}
+
+func readEntries(ctx context.Context, path string, entries []statusEntry) checkoutChanges {
+	var found checkoutChanges
+	print := &treePrint{Hash: sha256.New(), left: maxReadBytes}
 	for _, entry := range entries {
 		record(print, entry.path, entry.detail)
-		inside, err := recordTree(ctx, print, path, entry.path)
+		inside, err := print.recordTree(ctx, path, entry.path)
 		found.unread = found.unread || err != nil
 		if !entry.nested || len(inside) == 0 {
 			inside = []string{entry.path}
 		}
 		for _, file := range inside {
 			found.files = append(found.files, UncommittedFile{Path: file, State: entry.state})
+		}
+	}
+	found.unread = found.unread || print.unread
+	if ctx.Err() != nil {
+		// How far it got differs each time, and a state that never settles cannot be confirmed.
+		found.unread = true
+		print.Reset()
+		for _, entry := range entries {
+			record(print, entry.path, entry.detail)
 		}
 	}
 	found.print = string(print.Sum(nil))
@@ -206,9 +225,18 @@ func parseStatusEntry(line string) (statusEntry, error) {
 	return entry, nil
 }
 
+// treePrint is a fingerprint of files and what is in them.
+type treePrint struct {
+	hash.Hash
+	// left is how many more bytes may be read.
+	left int64
+	// unread is whether the content of some file is missing from it.
+	unread bool
+}
+
 // recordTree adds what is on disk at rel, and everything beneath it, to print. It names
 // the files beneath, except git's own. It never follows a link.
-func recordTree(ctx context.Context, print hash.Hash, checkout, rel string) (inside []string, err error) {
+func (print *treePrint) recordTree(ctx context.Context, checkout, rel string) (inside []string, err error) {
 	top := filepath.Join(checkout, rel)
 	err = filepath.WalkDir(top, func(path string, entry fs.DirEntry, err error) error {
 		if ctx.Err() != nil {
@@ -225,9 +253,12 @@ func recordTree(ctx context.Context, print hash.Hash, checkout, rel string) (ins
 		if err != nil {
 			return err
 		}
-		target := ""
-		if info.Mode()&fs.ModeSymlink != 0 {
-			if target, err = os.Readlink(path); err != nil {
+		content := ""
+		switch {
+		case info.Mode().IsRegular():
+			content = print.read(ctx, path, info)
+		case info.Mode()&fs.ModeSymlink != 0:
+			if content, err = os.Readlink(path); err != nil {
 				return err
 			}
 		}
@@ -236,13 +267,56 @@ func recordTree(ctx context.Context, print hash.Hash, checkout, rel string) (ins
 			return err
 		}
 		record(print, within, info.Mode().String(), strconv.FormatInt(info.Size(), 10),
-			strconv.FormatInt(info.ModTime().UnixNano(), 10), target)
+			strconv.FormatInt(info.ModTime().UnixNano(), 10), content)
 		if !entry.IsDir() && !slices.Contains(strings.Split(within, string(filepath.Separator)), gitDirSuffix) {
 			inside = append(inside, within)
 		}
 		return nil
 	})
 	return inside, err
+}
+
+// read returns a digest of the regular file at path, or nothing if it is not read whole.
+func (print *treePrint) read(ctx context.Context, path string, listed fs.FileInfo) string {
+	size := listed.Size()
+	if size > print.left {
+		print.unread = true
+		return ""
+	}
+	print.left -= size
+	digest := sha256.New()
+	if !readFile(ctx, digest, path, listed) {
+		print.unread = true
+		return ""
+	}
+	return string(digest.Sum(nil))
+}
+
+func readFile(ctx context.Context, to io.Writer, path string, listed fs.FileInfo) bool {
+	// A pipe or a link may have taken its place since. Neither may be waited on or followed.
+	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	if opened, err := file.Stat(); err != nil || !opened.Mode().IsRegular() || !os.SameFile(listed, opened) {
+		return false
+	}
+	n, err := io.Copy(to, io.LimitReader(untilDone{ctx, file}, listed.Size()+1))
+	return err == nil && n == listed.Size()
+}
+
+// untilDone reads until its context ends.
+type untilDone struct {
+	ctx context.Context
+	io.Reader
+}
+
+func (u untilDone) Read(p []byte) (int, error) {
+	if err := u.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return u.Reader.Read(p)
 }
 
 // record writes each field with its length, so that no two lists of fields are alike.

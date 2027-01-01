@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -158,6 +159,162 @@ func TestTheStateMovesWithEveryChangeToWhatWouldBeLost(t *testing.T) {
 		}
 		before = after
 	}
+}
+
+// swapIn puts other text of the same length at path, in a new file with the old one's times.
+func swapIn(t *testing.T, path, text string) {
+	t.Helper()
+	old, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if old.Size() != int64(len(text)) {
+		t.Fatalf("%s holds %d bytes, and %q is another length", path, old.Size(), text)
+	}
+	// Made outside the checkout, so that no folder in it has a new time either.
+	fresh := filepath.Join(t.TempDir(), "fresh")
+	put(t, fresh, text)
+	folder, err := os.Stat(filepath.Dir(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(os.Chtimes(fresh, old.ModTime(), old.ModTime()), os.Rename(fresh, path),
+		os.Chtimes(filepath.Dir(path), folder.ModTime(), folder.ModTime())); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Catches a file replaced by one of the same size and time passing for the file that was
+// listed, and a check that reads through a link.
+func TestTheStateMovesWhenOnlyTheContentDoes(t *testing.T) {
+	t.Parallel()
+	root, dir, repos := changedSession(t)
+	api := repos["api"]
+	outside := filepath.Join(t.TempDir(), "outside")
+	put(t, outside, "one\n")
+	if err := os.Symlink(outside, filepath.Join(api, "link")); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, api, "init", "-q", "nested")
+	names := []string{"untracked", "folder/deep", "README.md", "staged", "nested/work", "nested/.git/note"}
+	for _, name := range names {
+		put(t, filepath.Join(api, name), "one\n")
+	}
+	gitIn(t, api, "add", "staged")
+	put(t, filepath.Join(api, "staged"), "two\n")
+
+	before := findChanges(t, root, dir)
+	if len(before.Unchecked) != 0 {
+		t.Fatalf("unchecked = %q", before.Unchecked)
+	}
+	for _, name := range names {
+		swapIn(t, filepath.Join(api, name), "new\n")
+		after := findChanges(t, root, dir)
+		if after.State == before.State {
+			t.Errorf("new content in %s left the state as it was", name)
+		}
+		before = after
+	}
+	put(t, outside, "another\n")
+	if findChanges(t, root, dir).State != before.State {
+		t.Fatal("a file outside the checkout counts as part of it")
+	}
+}
+
+// Catches content that was not read passing as checked, a check that waits on a pipe, and
+// one whose answer never settles, which no one could confirm.
+func TestContentThatIsNotReadIsUnchecked(t *testing.T) {
+	t.Parallel()
+	sparse := func(t *testing.T, path string, size int64) {
+		put(t, path, "")
+		if err := os.Truncate(path, size); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, tc := range map[string]struct {
+		file    string
+		make    func(t *testing.T, path string)
+		checked bool
+	}{
+		"one huge file": {file: "huge", make: func(t *testing.T, path string) { sparse(t, path, 1<<40) }},
+		"more than the limit together": {file: "b", make: func(t *testing.T, path string) {
+			put(t, filepath.Join(filepath.Dir(path), "a"), "x")
+			sparse(t, path, maxReadBytes)
+		}},
+		"a locked file": {file: "locked", make: func(t *testing.T, path string) {
+			requirePermissionChecks(t)
+			put(t, path, "x")
+			if err := os.Chmod(path, 0); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		"a pipe": {file: "nested/pipe", checked: true, make: func(t *testing.T, path string) {
+			gitIn(t, filepath.Dir(filepath.Dir(path)), "init", "-q", "nested")
+			if err := syscall.Mkfifo(path, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			root, dir, repos := changedSession(t)
+			tc.make(t, filepath.Join(repos["api"], tc.file))
+			put(t, filepath.Join(repos["api"], "z"), "one\n")
+			found := findChanges(t, root, dir)
+			if (len(found.Unchecked) == 0) != tc.checked {
+				t.Fatalf("unchecked = %q", found.Unchecked)
+			}
+			files := listed(found.Repos[0])
+			if files[tc.file] != FileNew || files["z"] != FileNew {
+				t.Fatalf("listed %q", files)
+			}
+			if findChanges(t, root, dir).State != found.State {
+				t.Fatal("looking twice gave two states")
+			}
+			swapIn(t, filepath.Join(repos["api"], "z"), "new\n")
+			if findChanges(t, root, dir).State == found.State {
+				t.Fatal("the files after it were not read")
+			}
+		})
+	}
+}
+
+// Catches a check cut short by the clock giving another answer each time, which no one
+// could confirm, or passing as whole.
+func TestACheckThatRunsOutOfTimeGivesOneState(t *testing.T) {
+	t.Parallel()
+	_, _, repos := changedSession(t)
+	api := repos["api"]
+	put(t, filepath.Join(api, "a"), "one\n")
+	put(t, filepath.Join(api, "b"), "one\n")
+	entries, _, err := statusEntries(t.Context(), api)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var states []string
+	for looks := range 3 {
+		found := readEntries(&expiring{Context: t.Context(), looks: looks}, api, entries)
+		if !found.unread || len(found.files) != 2 {
+			t.Fatalf("after %d looks: %+v", looks, found)
+		}
+		states = append(states, found.print)
+	}
+	if states[0] != states[1] || states[1] != states[2] {
+		t.Fatalf("states = %q", states)
+	}
+}
+
+// expiring runs out after it has been asked some number of times.
+type expiring struct {
+	context.Context
+	looks int
+}
+
+func (e *expiring) Err() error {
+	if e.looks--; e.looks < 0 {
+		return context.DeadlineExceeded
+	}
+	return nil
 }
 
 // Catches one broken repository hiding the files in another, or passing as clean.

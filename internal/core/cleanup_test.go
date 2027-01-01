@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -110,16 +111,37 @@ func TestCleanupDeletesOnlyWhatWasConfirmed(t *testing.T) {
 // Catches a file lost because it was written or edited after the list was read.
 func TestCleanupKeepsFilesWrittenAfterTheyWereListed(t *testing.T) {
 	const parting = `trap 'echo last > "$0"; exit 0' TERM; echo > "$1"; while :; do sleep .05; done`
+	// The same size and time, so that only the content tells the two apart.
+	swap := func(t *testing.T, api string) {
+		path := filepath.Join(api, "notes.txt")
+		old, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fresh := filepath.Join(t.TempDir(), "fresh")
+		if err := errors.Join(os.WriteFile(fresh, bytes.ToUpper(body), old.Mode()),
+			os.Chtimes(fresh, old.ModTime(), old.ModTime()), os.Rename(fresh, path)); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for _, tc := range []struct {
 		name    string
 		late    bool
 		between func(t *testing.T, api string)
+		// stopping runs between the check before the agent stops and the one after.
+		stopping func(t *testing.T, api string)
 	}{
-		{"as the agent stops", true, nil},
+		{"as the agent stops", true, nil, nil},
 		{"inside a file already listed", false, func(t *testing.T, api string) {
 			gittest.WriteFile(t, api, "README.md", "edited", "twice")
-		}},
-		{"nothing", false, nil},
+		}, nil},
+		{"over a file already listed, before the first check", false, swap, nil},
+		{"over a file already listed, between the checks", false, nil, swap},
+		{"nothing", false, nil, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			opts, boot := testOptions(t)
@@ -131,6 +153,7 @@ func TestCleanupKeepsFilesWrittenAfterTheyWereListed(t *testing.T) {
 				t.Fatal(err)
 			}
 			gittest.WriteFile(t, api, "README.md", "edited")
+			gittest.WriteFile(t, api, "notes.txt", "listed")
 			late, ready := filepath.Join(api, "late.txt"), filepath.Join(t.TempDir(), "ready")
 			if tc.late {
 				boot.argv = []string{"/bin/sh", "-c", parting, late, ready}
@@ -152,9 +175,18 @@ func TestCleanupKeepsFilesWrittenAfterTheyWereListed(t *testing.T) {
 			if tc.between != nil {
 				tc.between(t, api)
 			}
+			if tc.stopping != nil {
+				look, looks := c.Sessions.boot.changes, 0
+				c.Sessions.boot.changes = func(ctx context.Context, root string) (session.Changes, error) {
+					if looks++; looks == 2 {
+						tc.stopping(t, api)
+					}
+					return look(ctx, root)
+				}
+			}
 
 			err = c.Sessions.CleanupConfirmed("kraken", Confirmed{State: shown.State})
-			if !tc.late && tc.between == nil {
+			if !tc.late && tc.between == nil && tc.stopping == nil {
 				if _, gone := os.Stat(dir); err != nil || !os.IsNotExist(gone) {
 					t.Fatalf("clean up = %v, %v", err, gone)
 				}
