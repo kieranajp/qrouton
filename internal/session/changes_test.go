@@ -221,6 +221,126 @@ func TestTheStateMovesWhenOnlyTheContentDoes(t *testing.T) {
 	}
 }
 
+// Catches a file read through a folder that is now a link, which Clean up would not delete,
+// and a folder that is gone passing for one that could not be read.
+func TestAFolderReplacedByALinkIsNotReadThrough(t *testing.T) {
+	t.Parallel()
+	for name, inside := range map[string]bool{"to outside": false, "to inside": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			root, dir, repos := changedSession(t)
+			api := repos["api"]
+			put(t, filepath.Join(api, "folder", "deep", "work"), "one\n")
+			put(t, filepath.Join(api, "folder", "work"), "one\n")
+			put(t, filepath.Join(api, "flat", "work"), "one\n")
+			put(t, filepath.Join(api, ".gitignore"), "ignored\n")
+			gitIn(t, api, "add", ".")
+			gitIn(t, api, "-c", "user.name=T", "-c", "user.email=t@example.test", "commit", "-qm", "files")
+			target := t.TempDir()
+			if inside {
+				target = filepath.Join(api, "ignored")
+			}
+			works := []string{filepath.Join(target, "work"), filepath.Join(target, "deep", "work")}
+			for _, work := range works {
+				put(t, work, "one\n")
+			}
+			for _, name := range []string{"folder", "flat"} {
+				if err := os.RemoveAll(filepath.Join(api, name)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.Symlink(target, filepath.Join(api, "folder")); err != nil {
+				t.Fatal(err)
+			}
+			put(t, filepath.Join(api, "flat"), "one\n")
+
+			// The way to the sessions may hold a link, as /tmp does on macOS.
+			way := filepath.Join(t.TempDir(), "way")
+			if err := os.Symlink(root, way); err != nil {
+				t.Fatal(err)
+			}
+			root, dir = way, filepath.Join(way, filepath.Base(dir))
+			found := findChanges(t, root, dir)
+			want := map[string]FileState{"folder/work": FileDeleted, "folder/deep/work": FileDeleted, "folder": FileNew,
+				"flat/work": FileDeleted, "flat": FileNew}
+			if got := listed(found.Repos[0]); !maps.Equal(got, want) || len(found.Unchecked) != 0 {
+				t.Fatalf("listed %q, unchecked %q", got, found.Unchecked)
+			}
+			for _, work := range works {
+				swapIn(t, work, "new\n")
+				if findChanges(t, root, dir).State != found.State {
+					t.Fatalf("%s was read through the link", work)
+				}
+			}
+		})
+	}
+}
+
+// Catches a folder swapped for a link while it is being read leading the check elsewhere.
+func TestAFolderSwappedDuringTheCheckIsNotReadThrough(t *testing.T) {
+	t.Parallel()
+	_, _, repos := changedSession(t)
+	api := repos["api"]
+	gitIn(t, api, "init", "-q", "nested")
+	for _, name := range []string{"nested/folder/work", "nested/.git/folder/work", "new/folder/work"} {
+		put(t, filepath.Join(api, name), "one\n")
+	}
+	entries, _, err := statusEntries(t.Context(), api)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outside, aside, link := t.TempDir(), filepath.Join(t.TempDir(), "aside"), filepath.Join(t.TempDir(), "link")
+	put(t, filepath.Join(outside, "work"), "one\n")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Fatal(err)
+	}
+	stamp := time.Now().Add(-time.Hour)
+	for _, parent := range []string{"nested", "nested/.git", "new"} {
+		folder := filepath.Join(api, parent, "folder")
+		still := func() error { return os.Chtimes(filepath.Dir(folder), stamp, stamp) }
+		for after, swapped := 0, true; swapped; after++ {
+			var prints []string
+			for _, text := range []string{"one\n", "two\n"} {
+				swapIn(t, filepath.Join(outside, "work"), text)
+				if err := still(); err != nil {
+					t.Fatal(err)
+				}
+				swapped = false
+				ctx := &acting{Context: t.Context(), after: after, act: func() {
+					swapped = true
+					if err := errors.Join(os.Rename(folder, aside), os.Rename(link, folder), still()); err != nil {
+						t.Error(err)
+					}
+				}}
+				prints = append(prints, readEntries(ctx, api, entries).print)
+				if swapped {
+					if err := errors.Join(os.Rename(folder, link), os.Rename(aside, folder)); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if prints[0] != prints[1] {
+				t.Fatalf("%s swapped after %d steps was read through the link", folder, after)
+			}
+		}
+	}
+}
+
+// acting does something once it has been asked for its error some number of times, which
+// the check does between its steps.
+type acting struct {
+	context.Context
+	after int
+	act   func()
+}
+
+func (a *acting) Err() error {
+	if a.after--; a.after == -1 {
+		a.act()
+	}
+	return nil
+}
+
 // Catches content that was not read passing as checked, a check that waits on a pipe, and
 // one whose answer never settles, which no one could confirm.
 func TestContentThatIsNotReadIsUnchecked(t *testing.T) {

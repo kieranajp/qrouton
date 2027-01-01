@@ -9,15 +9,15 @@ import (
 	"errors"
 	"hash"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 const (
@@ -128,9 +128,14 @@ func checkoutFiles(ctx context.Context, path string) checkoutChanges {
 func readEntries(ctx context.Context, path string, entries []statusEntry) checkoutChanges {
 	var found checkoutChanges
 	print := &treePrint{Hash: sha256.New(), left: maxReadBytes}
+	checkout, err := os.Open(path)
+	if err != nil {
+		return checkoutChanges{unread: true}
+	}
+	defer checkout.Close()
 	for _, entry := range entries {
 		record(print, entry.path, entry.detail)
-		inside, err := print.recordTree(ctx, path, entry.path)
+		inside, err := print.recordTree(ctx, checkout, entry.path)
 		found.unread = found.unread || err != nil
 		if !entry.nested || len(inside) == 0 {
 			inside = []string{entry.path}
@@ -235,75 +240,129 @@ type treePrint struct {
 }
 
 // recordTree adds what is on disk at rel, and everything beneath it, to print. It names
-// the files beneath, except git's own. It never follows a link.
-func (print *treePrint) recordTree(ctx context.Context, checkout, rel string) (inside []string, err error) {
-	top := filepath.Join(checkout, rel)
-	err = filepath.WalkDir(top, func(path string, entry fs.DirEntry, err error) error {
-		if ctx.Err() != nil {
-			return ctx.Err()
+// the files beneath, except git's own. Each is looked up in its open parent, because a whole
+// path could lead through a folder that is now a link.
+func (print *treePrint) recordTree(ctx context.Context, checkout *os.File, rel string) (inside []string, err error) {
+	rel = filepath.Clean(rel)
+	parents := strings.Split(rel, string(filepath.Separator))
+	folder, name := checkout, parents[len(parents)-1]
+	for _, parent := range parents[:len(parents)-1] {
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
-		if path == top && (errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)) {
+		next, err := openIn(folder, parent, unix.O_DIRECTORY)
+		if noFolder(err) {
 			record(print, "absent")
-			return nil
+			return nil, nil
 		}
 		if err != nil {
-			return err
+			return nil, err
 		}
-		info, err := entry.Info()
-		if err != nil {
-			return err
-		}
-		content := ""
-		switch {
-		case info.Mode().IsRegular():
-			content = print.read(ctx, path, info)
-		case info.Mode()&fs.ModeSymlink != 0:
-			if content, err = os.Readlink(path); err != nil {
-				return err
-			}
-		}
-		within, err := filepath.Rel(checkout, path)
-		if err != nil {
-			return err
-		}
-		record(print, within, info.Mode().String(), strconv.FormatInt(info.Size(), 10),
-			strconv.FormatInt(info.ModTime().UnixNano(), 10), content)
-		if !entry.IsDir() && !slices.Contains(strings.Split(within, string(filepath.Separator)), gitDirSuffix) {
-			inside = append(inside, within)
-		}
-		return nil
-	})
+		defer next.Close()
+		folder = next
+	}
+	err = print.recordIn(ctx, folder, name, rel, &inside)
 	return inside, err
 }
 
-// read returns a digest of the regular file at path, or nothing if it is not read whole.
-func (print *treePrint) read(ctx context.Context, path string, listed fs.FileInfo) string {
-	size := listed.Size()
-	if size > print.left {
+// recordIn records the item called name in folder, which is at within in the checkout.
+func (print *treePrint) recordIn(ctx context.Context, folder *os.File, name, within string, inside *[]string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	var info unix.Stat_t
+	if err := unix.Fstatat(int(folder.Fd()), name, &info, unix.AT_SYMLINK_NOFOLLOW); errors.Is(err, unix.ENOENT) {
+		record(print, "absent")
+		return nil
+	} else if err != nil {
+		return err
+	}
+	content, kind := "", info.Mode&unix.S_IFMT
+	switch kind {
+	case unix.S_IFREG:
+		content = print.read(ctx, folder, name, &info)
+	case unix.S_IFLNK:
+		target := make([]byte, unix.PathMax)
+		n, err := unix.Readlinkat(int(folder.Fd()), name, target)
+		if err != nil {
+			return err
+		}
+		content = string(target[:n])
+	}
+	record(print, within, strconv.FormatUint(uint64(info.Mode), 8), strconv.FormatInt(info.Size, 10),
+		strconv.FormatInt(info.Mtim.Nano(), 10), content)
+	if kind != unix.S_IFDIR {
+		if !slices.Contains(strings.Split(within, string(filepath.Separator)), gitDirSuffix) {
+			*inside = append(*inside, within)
+		}
+		return nil
+	}
+	opened, err := openIn(folder, name, unix.O_DIRECTORY)
+	if err != nil {
+		return err
+	}
+	defer opened.Close()
+	names, err := opened.Readdirnames(-1)
+	if err != nil {
+		return err
+	}
+	slices.Sort(names)
+	for _, name := range names {
+		if err := print.recordIn(ctx, opened, name, filepath.Join(within, name), inside); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// openIn opens what is called name in folder, unless that is a link. It never waits on a pipe.
+func openIn(folder *os.File, name string, flags int) (*os.File, error) {
+	for {
+		fd, err := unix.Openat(int(folder.Fd()), name, unix.O_RDONLY|unix.O_NONBLOCK|unix.O_NOFOLLOW|unix.O_CLOEXEC|flags, 0)
+		if errors.Is(err, unix.EINTR) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		return os.NewFile(uintptr(fd), name), nil
+	}
+}
+
+// noFolder is whether a folder could not be opened because there is none by that name.
+func noFolder(err error) bool {
+	return errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ENOTDIR) || errors.Is(err, unix.ELOOP)
+}
+
+// read returns a digest of a regular file in folder, or nothing if it is not read whole.
+func (print *treePrint) read(ctx context.Context, folder *os.File, name string, listed *unix.Stat_t) string {
+	if listed.Size > print.left {
 		print.unread = true
 		return ""
 	}
-	print.left -= size
+	print.left -= listed.Size
 	digest := sha256.New()
-	if !readFile(ctx, digest, path, listed) {
+	if !readFile(ctx, digest, folder, name, listed) {
 		print.unread = true
 		return ""
 	}
 	return string(digest.Sum(nil))
 }
 
-func readFile(ctx context.Context, to io.Writer, path string, listed fs.FileInfo) bool {
-	// A pipe or a link may have taken its place since. Neither may be waited on or followed.
-	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
+func readFile(ctx context.Context, to io.Writer, folder *os.File, name string, listed *unix.Stat_t) bool {
+	file, err := openIn(folder, name, 0)
 	if err != nil {
 		return false
 	}
 	defer file.Close()
-	if opened, err := file.Stat(); err != nil || !opened.Mode().IsRegular() || !os.SameFile(listed, opened) {
+	// Something else may have taken its place since it was listed.
+	var opened unix.Stat_t
+	if err := unix.Fstat(int(file.Fd()), &opened); err != nil || opened.Mode != listed.Mode ||
+		opened.Dev != listed.Dev || opened.Ino != listed.Ino {
 		return false
 	}
-	n, err := io.Copy(to, io.LimitReader(untilDone{ctx, file}, listed.Size()+1))
-	return err == nil && n == listed.Size()
+	n, err := io.Copy(to, io.LimitReader(untilDone{ctx, file}, listed.Size+1))
+	return err == nil && n == listed.Size
 }
 
 // untilDone reads until its context ends.
