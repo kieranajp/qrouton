@@ -250,6 +250,9 @@ pub struct Setup {
     github: Option<v1::GitHubStatus>,
     /// The latest check. Replies to older ones are dropped.
     asked: u64,
+    /// An answer that came after the step was left. It can turn accounts on, so it waits
+    /// until they are shown.
+    late: Option<Checked>,
     copied: Option<Instant>,
     agents: Option<String>,
     loaded: bool,
@@ -278,6 +281,7 @@ impl Setup {
             derived: String::new(),
             github: None,
             asked: 0,
+            late: None,
             copied: None,
             agents: None,
             loaded: false,
@@ -315,12 +319,20 @@ impl Setup {
         self.asked += 1;
         let asked = self.asked;
         request(cx, &self.rpc, check_github, move |this, checked, cx| {
-            if this.asked == asked
-                && let Ok(checked) = checked
-            {
-                this.checked(checked, cx)
+            if let Ok(checked) = checked {
+                this.replied(asked, checked, cx)
             }
         });
+    }
+    fn replied(&mut self, asked: u64, checked: Checked, cx: &mut Context<Self>) {
+        if self.asked != asked {
+            return;
+        }
+        if self.page == 2 {
+            self.checked(checked, cx)
+        } else {
+            self.late = Some(checked)
+        }
     }
     fn checked(&mut self, (status, accounts): Checked, cx: &mut Context<Self>) {
         let valid = status.check == "valid";
@@ -418,7 +430,13 @@ impl Setup {
             self.started = Some(cx.background_executor().now())
         }
         match self.page {
-            2 if self.github.is_none() => self.login(cx),
+            2 => {
+                if let Some(checked) = self.late.take() {
+                    self.checked(checked, cx)
+                } else if self.github.is_none() {
+                    self.login(cx)
+                }
+            }
             4 if self.agents.is_none() => self.runners(cx),
             5 => {
                 let root = self.root.read(cx).text().to_owned();
@@ -991,6 +1009,46 @@ mod tests {
         cx.simulate_input("elsewhere");
         setup.update(cx, |s, cx| s.advance(false, cx));
         assert_eq!(saves(&setup, cx), ["harbour-dev", "elsewhere"]);
+    }
+
+    // Catches owners saved that nobody saw, because GitHub answered after the step was left.
+    #[gpui::test]
+    fn a_late_answer_waits_until_the_step_is_shown_again(cx: &mut TestAppContext) {
+        for back in [false, true] {
+            let (bench, setup, cx) = tour(cx);
+            // Leaves the step during a check, and lets the answer come after.
+            let leave = |name: &str, want: &[&str], cx: &mut VisualTestContext| {
+                let asked = setup.update(cx, |s, cx| {
+                    s.github = None;
+                    s.asked += 1;
+                    s.advance(back, cx);
+                    s.asked
+                });
+                assert_eq!(saves(&setup, cx), want, "before the answer");
+                let (status, mut reply) = signed_in(true);
+                reply.as_mut().unwrap().accounts[0].name = name.into();
+                setup.update(cx, |s, cx| s.replied(asked, (status, reply), cx));
+                assert_eq!(saves(&setup, cx), want, "after the answer");
+            };
+            let come_back = |cx: &mut VisualTestContext| {
+                setup.update(cx, |s, cx| s.advance(!back, cx));
+                bench.draw(cx);
+                assert!(cx.debug_bounds("owner-0").is_some());
+            };
+
+            leave("harbour", &[], cx);
+            come_back(cx);
+            assert_eq!(saves(&setup, cx), ["harbour", "harbour-dev"]);
+
+            press(&bench, "owner-0", cx);
+            leave("harbour", &["harbour-dev"], cx);
+            come_back(cx);
+            assert_eq!(saves(&setup, cx), ["harbour-dev"]);
+
+            leave("new", &["harbour-dev"], cx);
+            come_back(cx);
+            assert_eq!(saves(&setup, cx), ["new", "harbour-dev"]);
+        }
     }
 
     // Catches a saved owner that GitHub didn't list being dropped, or an unsaved one turned on.
