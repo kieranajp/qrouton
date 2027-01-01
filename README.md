@@ -110,6 +110,11 @@ servers with no desktop.
 - [Design decisions](docs/decisions.md)
 - [Contribute](AGENTS.md)
 
+## Support qrouton
+
+qrouton is free. If you find it useful, you can
+[buy me a coffee on Ko-fi](https://ko-fi.com/kieranajp).
+
 ## Licence
 
 Copyright © 2026 Kieran Patel.
