@@ -15,7 +15,9 @@ use gpui::{
 pub(crate) use session::RowState;
 pub(crate) use session::{COLOURS, SYMBOLS, glyph, ink};
 pub use session::{OptionRow, SessionContent};
-pub(crate) use session::{SelectionEdges, ShortNames, age, crumb_cells, row_ink, small_crumb};
+pub(crate) use session::{
+    SelectionEdges, ShortNames, age, crumb, crumb_cells, row_ink, small_crumb,
+};
 use std::{cell::RefCell, rc::Rc};
 
 pub const FEEDBACK_DURATION: std::time::Duration = std::time::Duration::from_millis(1400);

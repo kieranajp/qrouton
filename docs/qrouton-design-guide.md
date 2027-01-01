@@ -203,7 +203,7 @@ That is the whole scale. If a design seems to need another size, use the nearest
 Space Grotesk is drawn slightly loose, and the boards tighten some headings by 1.5 to 3 percent. GPUI 0.3 has no letter-spacing setting, so the app bundles Qrouton Grotesk, a copy of Space Grotesk Bold with every letter 2.5 percent of the text size closer. It stands in for all three amounts.
 
 - **Use it for:** titles of dialogs, New session, first run and Settings pages; group headings in Settings, the dashboard, audits and to-dos; the open session’s name; the New session name field.
-- **Keep normal spacing for:** keys, tabs, session names in the sidebar, switcher and dashboard, document and question titles, the Dashboard title, the Overview summary and the first run’s wordmark.
+- **Keep normal spacing for:** keys, tabs, session names in the sidebar, switcher and dashboard, document and question titles, the Dashboard title and the Overview summary.
 
 Don’t position letters one at a time instead: selection, accessibility and wrapping all break.
 

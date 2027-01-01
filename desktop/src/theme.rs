@@ -658,13 +658,9 @@ pub fn icon_line(kind: Icon, color: u32, line: f32) -> Svg {
     svg().data(format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><path d="{path}" fill="none" stroke="white" stroke-width="{line}" stroke-linecap="round" stroke-linejoin="round"/></svg>"#).as_bytes()).size(units(ICON_SIZE)).flex_none().text_color(rgb(color))
 }
 pub fn mark() -> Div {
-    mark_at(ICON_SIZE)
-}
-
-pub fn mark_at(size: f32) -> Div {
-    div().size(units(size)).flex_none()
+    div().size(units(ICON_SIZE)).flex_none()
         .child(svg().data(br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><path d="M1.8 0H10.2A1.8 1.8 0 0 1 12 1.8V9H9V3H3V9H9V12H1.8A1.8 1.8 0 0 1 0 10.2V1.8A1.8 1.8 0 0 1 1.8 0Z" fill="white"/></svg>"#).size_full().text_color(rgb(GOLD)))
-        .child(div().absolute().bottom_0().right_0().size(units(6. * size / ICON_SIZE)).rounded(units(1.)).bg(rgb(PEACH)))
+        .child(div().absolute().bottom_0().right_0().size(units(6.)).rounded(units(1.)).bg(rgb(PEACH)))
 }
 pub fn sentence(text: &str) -> String {
     let mut letters = text.chars();

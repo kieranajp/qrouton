@@ -1,6 +1,6 @@
 use super::stack::Stack;
-use crate::theme::*;
-use gpui::{Div, SharedString, div, prelude::*, rgb};
+use crate::{theme::*, ui::crumb};
+use gpui::{Div, FontWeight, SharedString, div, prelude::*, rgb};
 use std::time::Instant;
 
 pub(super) const PAGES: [(&str, &str); 6] = [
@@ -35,6 +35,9 @@ fn at(t: f32, start: f32, len: f32) -> f32 {
 }
 const CRUST: f32 = 5.;
 const DARK: f32 = 0.4;
+const CLONE_EDGE: u32 = 0x2e3246;
+const REFUNDS: &str = "Prevent duplicate refunds";
+const RETRIES: &str = "Provider retry rules";
 
 /// How far a falling block is pressed onto its crust. It hits at `hit`, springs up until
 /// `up`, then rests. Below zero, it stands higher than at rest.
@@ -107,6 +110,43 @@ fn card(x: f32, y: f32, width: f32) -> Div {
         .py(units(10.))
         .px(units(12.))
 }
+/// A card with rows of its own, which stands for a session, a stage or a folder.
+fn sheet(x: f32, y: f32, width: f32) -> Div {
+    card(x, y, width)
+        .gap_0()
+        .bg(rgb(SESSION_SELECTED))
+        .pt(units(11.))
+        .px(units(13.))
+        .pb(units(13.))
+}
+fn line() -> Div {
+    row().flex_none().min_h(units(27.)).gap(units(9.))
+}
+fn name(name: &'static str) -> Div {
+    div().flex_1().min_w_0().truncate().child(name)
+}
+/// A session's crumb, its name and its branch.
+fn session(tile: Div, gap: f32, title: &'static str, branch: &'static str) -> Div {
+    row().flex_1().min_w_0().gap(units(gap)).child(tile).child(
+        column()
+            .flex_1()
+            .min_w_0()
+            .gap_0()
+            .child(
+                name(title)
+                    .flex_none()
+                    .text_color(rgb(BRIGHT))
+                    .font_weight(FontWeight::MEDIUM),
+            )
+            .child(
+                ROW_DETAIL
+                    .apply(mono(div()))
+                    .truncate()
+                    .text_color(rgb(QUIET))
+                    .child(branch),
+            ),
+    )
+}
 type Hops<'a> = &'a [(f32, f32, f32, f32, f32)];
 fn agent(t: f32, x: f32, y: f32, hops: Hops, waiting: bool) -> Div {
     let (mut dx, mut dy, mut squash) = (x, y, 0.);
@@ -144,24 +184,56 @@ fn carried(t: f32) -> Option<Div> {
             .left(units(-3.))
             .top(units(-19. + 8. * (1. - come) + 14. * leave))
             .opacity(come - leave)
-            .child(tag("R1"))
+            .child(tag("R1").whitespace_nowrap())
     })
 }
-/// A word that lands like a rubber stamp, large and then to size.
-fn stamped(word: &'static str, color: u32, t: f32, start: f32) -> Div {
+/// Something that lands like a rubber stamp, large and then to size. It holds its final
+/// size in the row throughout.
+fn stamped(t: f32, start: f32, mark: impl Fn(f32) -> Div) -> Div {
     let x = at(t, start, 210.);
     let size = if x < 0.6 {
         1.7 - 0.78 * x / 0.6
     } else {
         0.92 + 0.08 * (x - 0.6) / 0.4
     };
-    row().flex_none().h(units(CAPTION.1)).justify_end().child(
-        Metrics(CAPTION.0 * size, CAPTION.1 * size)
-            .apply(div())
-            .opacity(at(x, 0., 0.6))
-            .text_color(rgb(color))
-            .child(word),
-    )
+    let over = row()
+        .absolute()
+        .top(units(-20.))
+        .bottom(units(-20.))
+        .left(units(-50.))
+        .right(units(-50.))
+        .justify_center()
+        .opacity(at(x, 0., 0.6))
+        .child(mark(size));
+    div()
+        .relative()
+        .flex_none()
+        .child(mark(1.).when(x < 1., |d| d.opacity(0.)))
+        .when(x < 1., |d| d.child(over))
+}
+fn word(word: &'static str, color: u32, size: f32) -> Div {
+    Metrics(CAPTION.0 * size, CAPTION.1 * size)
+        .apply(div())
+        .flex_none()
+        .whitespace_nowrap()
+        .text_color(rgb(color))
+        .child(word)
+}
+/// Whether a session may change a repository.
+fn role(edit: bool, t: f32, start: f32) -> Div {
+    let (name, color, face) = if edit {
+        ("Edit", GREEN, 0x22301f)
+    } else {
+        ("Read only", ON_KEY, RAISED)
+    };
+    stamped(t, start, |size| {
+        word(name, color, size)
+            .pt(units(size))
+            .px(units(7. * size))
+            .pb(units(2. * size))
+            .rounded(units(2.))
+            .bg(rgb(face))
+    })
 }
 fn terminal(mut block: Div, t: f32, lines: &[(f32, &str)]) -> Div {
     block = mono(block).gap_0().bg(rgb(SHELL)).border_color(rgb(RAISED));
@@ -194,8 +266,12 @@ fn repository(name: impl Into<SharedString>) -> Div {
         .child(icon(Icon::Folder, ON_KEY))
         .child(div().min_w_0().truncate().child(name.into()))
 }
-fn story(mut d: Div, t: f32, together: bool) -> Div {
-    let pictures = [(452., 46.), (668., 30.), (640., 118.), (494., 182.)];
+/// `tight` goes from 0 to 1 as the window narrows, and draws the blocks closer together.
+fn story(mut d: Div, t: f32, together: bool, tight: f32) -> Div {
+    let pictures = [(452., 46.), (668., 30.), (640., 118.), (494., 182.)]
+        .map(|(x, y)| (x - tight * (52. + (x - 452.) / 9.), y));
+    let terminal_width = 340. - 50. * tight;
+    let session_x = 416. - 70. * tight;
     let arrive = |i: usize| 620. + i as f32 * 260.;
     if together {
         let x = at(t, 0., 460.);
@@ -214,15 +290,24 @@ fn story(mut d: Div, t: f32, together: bool) -> Div {
         d = d
             .child(
                 session
-                    .set(card(416., 0., 308.), 34.)
+                    .set(card(session_x, 0., 308.), 34.)
                     .bg(rgb(SESSION_SELECTED))
                     .border_color(rgb(BLUE))
                     .h(units(233. + session.crust))
-                    .child(heading(SESSION).child("Prevent duplicate refunds"))
-                    .child(small().child("fix/duplicate-refunds")),
+                    .py(units(12.))
+                    .px(units(14.))
+                    .child(
+                        self::session(
+                            crumb(REFUNDS, (30., 28.), 20., STRONG.hover, (4., 0x3b3f55)),
+                            11.,
+                            REFUNDS,
+                            "fix/duplicate-refunds",
+                        )
+                        .flex_none(),
+                    ),
             )
             .child(terminal(
-                card(36., 34., 340.),
+                card(36., 34., terminal_width).h(units(233. + CRUST)),
                 t,
                 &[
                     (0., "> Stop customers getting two refunds"),
@@ -238,7 +323,7 @@ fn story(mut d: Div, t: f32, together: bool) -> Div {
             ));
     } else {
         d = d.child(terminal(
-            land(t, 0., 460., -230.).set(card(36., 0., 340.), 54.),
+            land(t, 0., 460., -230.).set(card(36., 0., terminal_width), 54.),
             t,
             &[
                 (800., "> Stop customers getting two refunds"),
@@ -252,7 +337,8 @@ fn story(mut d: Div, t: f32, together: bool) -> Div {
     for (i, (mut x, mut y)) in pictures.into_iter().enumerate() {
         let mut width = 178.;
         let mut pose;
-        let mut role = None;
+        let mut joined = 0.;
+        let mut tag = None;
         if !together {
             pose = land(t, [230., 410., 320., 140.][i], 480., -260.);
             if i == 0 {
@@ -266,9 +352,9 @@ fn story(mut d: Div, t: f32, together: bool) -> Div {
             }
         } else if i == 3 {
             let k = at(t, 0., 420.);
-            x += (758. - x) * k;
+            x += (758. - 90. * tight - x) * k;
             y += (154. - y) * k;
-            width -= 62. * k;
+            width -= (62. + 24. * tight) * k;
             pose = Pose {
                 seen: DARK,
                 ..Pose::REST
@@ -276,30 +362,35 @@ fn story(mut d: Div, t: f32, together: bool) -> Div {
         } else {
             let start = arrive(i);
             let k = at(t, start, 0.58 * 420.);
-            x += (432. - x) * k;
+            x += (session_x + 16. - x) * k;
             y += (104. + 50. * i as f32 - y) * k - 46. * 4. * k * (1. - k);
             width += 98. * k;
             pose = Pose::REST.pressed(press(at(t, start, 420.), 0.68, 0.84));
             if i > 0 {
                 pose.seen = DARK + (1. - DARK) * at(t, start, 168.);
             }
-            let (word, color) = if i == 2 {
-                ("Read only", ON_KEY)
-            } else {
-                ("Edit", GREEN)
-            };
-            role = Some(stamped(word, color, t, start + 400.));
+            joined = k;
+            // A block in the air is too narrow for its name and its role.
+            tag = (k == 1.).then(|| role(i < 2, t, start + 400.));
         }
+        let fade = |from, to| rgb(from).blend(rgb(to).opacity(joined));
         d = d.child(
             pose.set(card(x, 0., width), y)
+                .h(units(38. + pose.crust))
+                .py_0()
+                .bg(fade(RAISED, EDGE))
+                .border_color(fade(SHELL, CLONE_EDGE))
                 .flex_row()
+                .items_center()
                 .justify_between()
                 .child(repository(REPOS[i]))
-                .children(role),
+                .children(tag),
         )
     }
+    let top = 600. - 52. * tight;
     if together {
-        d.child(agent(t, 600., 27., &[(690., 15., 330., 460., 10.)], false))
+        let to = session_x + 274.;
+        d.child(agent(t, top, 27., &[(to, 15., 330., 460., 10.)], false))
     } else {
         d.when(t >= 1450., |d| {
             d.child(agent(
@@ -307,52 +398,80 @@ fn story(mut d: Div, t: f32, together: bool) -> Div {
                 348.,
                 35.,
                 &[
-                    (600., 27., 1600., 420., 22.),
-                    (654., 39., 2850., 260., 14.),
-                    (600., 27., 3130., 280., 14.),
+                    (top, 27., 1600., 420., 22.),
+                    (pictures[1].0 - 14., 39., 2850., 260., 14.),
+                    (top, 27., 3130., 280., 14.),
                 ],
                 false,
             ))
         })
     }
 }
+/// Below this height, the first two scenes make room for the words under them.
+pub(super) const SHORT: f32 = 530.;
 /// When each scene has come to rest, in milliseconds.
 pub(super) const ENDS: [f32; 6] = [4300., 3100., 1600., 3500., 4450., 5000.];
 
-/// One scene, `t` milliseconds in. The third shows `stack`.
-pub(super) fn stage(page: usize, t: f32, stack: &Stack, now: Instant) -> Div {
+/// One scene, `t` milliseconds in, in a window of a size in units. The third shows `stack`.
+pub(super) fn stage(
+    page: usize,
+    t: f32,
+    (width, height): (f32, f32),
+    stack: &Stack,
+    now: Instant,
+) -> Div {
     let mut d = div()
         .relative()
         .flex_none()
         .overflow_hidden()
         .bg(rgb(STRIP));
     if page < 2 {
-        return story(
-            d.w_full().h(units(if page == 0 { 258. } else { 316. })),
-            t,
-            page == 1,
-        );
+        let tall = match (page, height < SHORT) {
+            (0, false) => 258.,
+            (0, true) => 230.,
+            (_, false) => 316.,
+            (_, true) => 282.,
+        };
+        let tight = at(920. - width, 0., 120.);
+        return story(d.w_full().h(units(tall)), t, page == 1, tight);
     }
     d = d.w(units(397.)).h_full();
     match page {
         2 => stack.draw(d, t, now),
         3 => {
-            d = d.child(
-                (0..3)
-                    .fold(land(t, 0., 460., -260.), |pose, i| {
-                        pose.bump(t, 520. + 300. * i as f32, 4.)
-                    })
-                    .set(card(36., 0., 325.), 56.)
-                    .child(repository("payments-api"))
-                    .child(small().child("Cloned once")),
-            );
+            let rest = |i: usize| 169. + 87. * i as f32;
+            let wire = || div().absolute().bg(rgb(SWITCH_FACE));
+            for i in 0..3 {
+                let arm = rest(i) + 29.;
+                let top = if i == 0 { 142. } else { arm - 85. };
+                let grown = at(t, 620. + 300. * i as f32, 260.);
+                d = d
+                    .child(
+                        wire()
+                            .left(units(47.))
+                            .top(units(top))
+                            .w(units(2.))
+                            .h(units((arm + 2. - top) * grown)),
+                    )
+                    .when(grown == 1., |d| {
+                        d.child(
+                            wire()
+                                .left(units(47.))
+                                .top(units(arm))
+                                .w(units(17.))
+                                .h(units(2.)),
+                        )
+                    });
+            }
+            // Each one slides out from under the clone and the worktrees above it.
             for (i, (name, branch)) in [
-                ("Prevent duplicate refunds", "fix/duplicate-refunds · Edit"),
-                ("Invoice PDF layout", "feat/invoice-pdf-layout · Edit"),
-                ("Rotate staging keys", "4f2a9c1 · Read only"),
+                (REFUNDS, "fix/duplicate-refunds"),
+                ("Invoice PDF layout", "feat/invoice-pdf-layout"),
+                ("Rotate staging keys", "4f2a9c1"),
             ]
             .into_iter()
             .enumerate()
+            .rev()
             {
                 let x = at(t, 560. + 300. * i as f32, 420.);
                 let mut pose = Pose {
@@ -364,17 +483,37 @@ pub(super) fn stage(page: usize, t: f32, stack: &Stack, now: Instant) -> Div {
                     pose = pose.bump(t, 1760. + 120. * i as f32, 3.);
                 }
                 let slid = (x / 0.62).min(1.);
+                let tile = crumb(name, (26., 25.), 17., EDGE, (KEY_DEPTH, CLONE_EDGE));
                 d = d.child(
-                    pose.set(
-                        card(65., 0., 296.),
-                        56. + (110. + 95. * i as f32) * slid * slid,
-                    )
-                    .child(name)
-                    .child(small().child(branch)),
+                    pose.set(sheet(64., 0., 297.), 98. + (rest(i) - 98.) * slid * slid)
+                        .h(units(60. + pose.crust))
+                        .py_0()
+                        .flex_row()
+                        .items_center()
+                        .gap(units(9.))
+                        .child(session(tile, 12., name, branch))
+                        .child(role(i < 2, t, 980. + 300. * i as f32)),
                 )
             }
+            let clone = (0..3).fold(land(t, 0., 460., -260.), |pose, i| {
+                pose.bump(t, 520. + 300. * i as f32, 4.)
+            });
+            d = d.child(
+                clone
+                    .set(card(36., 0., 325.), 98.)
+                    .h(units(44. + clone.crust))
+                    .py_0()
+                    .px(units(13.))
+                    .bg(rgb(EDGE))
+                    .border_color(rgb(CLONE_EDGE))
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .child(repository("payments-api"))
+                    .child(word("Cloned once", DIM, 1.)),
+            );
             for i in [0., 1.] {
-                let y = 147. + 95. * i;
+                let y = 150. + 87. * i;
                 d = d.child(agent(
                     t - i * 120.,
                     414.,
@@ -392,52 +531,84 @@ pub(super) fn stage(page: usize, t: f32, stack: &Stack, now: Instant) -> Div {
             d.child(
                 small()
                     .absolute()
-                    .left(units(85.))
-                    .top(units(450.))
+                    .left(units(36.))
+                    .top(units(429.))
                     .opacity(at(t, 1650., 250.))
                     .child("One clone, three worktrees."),
             )
         }
         4 => {
-            for (i, (name, detail, caption)) in [
-                ("Research", "R1   Provider retry rules", ""),
-                (
-                    "Plan",
-                    "S1   Which key should retries use?",
-                    "P1   Reuse the refund key",
-                ),
-                ("Implement", "Phase 1   Tests pass", "Phase 2   Working"),
-            ]
-            .into_iter()
-            .enumerate()
-            {
+            let stage = |i: usize, title: &'static str, color, y, face| {
                 let start = [0., 1250., 3050.][i];
-                d = d.child(
-                    land(t, start, 460., if i == 0 { -260. } else { 64. })
-                        .bump(t, [650., 1800., 3600.][i], 3.)
-                        .set(card(36., 0., 325.), 86. + 128. * i as f32)
-                        .child(heading(SESSION).child(name))
+                let pose = land(t, start, 460., if i == 0 { -260. } else { 64. }).bump(
+                    t,
+                    [650., 1800., 3600.][i],
+                    3.,
+                );
+                pose.set(sheet(36., 0., 325.), y)
+                    .h(units(face + pose.crust))
+                    .pl(units(15.))
+                    .child(
+                        row()
+                            .flex_none()
+                            .gap(units(10.))
+                            .mb(units(5.))
+                            .child(div().flex_none().size(units(11.)).bg(rgb(color)))
+                            .child(heading(Metrics(16., 21.)).child(title)),
+                    )
+            };
+            let shown = |start| line().opacity(at(t, start, 230.));
+            let d = d
+                .child(
+                    stage(0, "Research", RESEARCH, 109., 77.)
+                        .child(shown(800.).child(tag("R1")).child(name(RETRIES))),
+                )
+                .child(
+                    stage(1, "Plan", PLAN, 212., 104.)
                         .child(
-                            div()
-                                .opacity(at(t, [800., 1950., 3700.][i], 230.))
-                                .child(detail),
+                            shown(1950.)
+                                .child(tag("S1"))
+                                .child(name("Which key should retries use?"))
+                                .child(stamped(t, 2130., |size| word("Asks you", GOLD, size))),
                         )
                         .child(
-                            small()
-                                .opacity(at(t, [0., 2820., 4200.][i], 230.))
-                                .child(caption),
+                            shown(2820.)
+                                .child(tag("P1"))
+                                .child(name("Reuse the refund key"))
+                                .child(word("2 phases", DIM, 1.)),
                         ),
                 )
-            }
+                .child(
+                    stage(2, "Implement", GREEN, 342., 104.)
+                        .child(
+                            shown(3700.)
+                                .child(icon(Icon::Done, GREEN))
+                                .child(name("Phase 1"))
+                                .child(stamped(t, 4050., |size| word("Tests pass", DIM, size))),
+                        )
+                        .child(
+                            shown(4200.)
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .mx(units(3.))
+                                        .size(units(10.))
+                                        .border(units(1.5))
+                                        .border_color(rgb(GREEN)),
+                                )
+                                .child(name("Phase 2"))
+                                .child(word("Working", DIM, 1.)),
+                        ),
+                );
             d.child(agent(
                 t,
                 320.,
-                -193.,
+                -170.,
                 &[
-                    (320., 67., 330., 320., 0.),
-                    (280., 67., 850., 220., 18.),
-                    (320., 67., 1080., 220., 18.),
-                    (320., 195., 1480., 320., 26.),
+                    (320., 90., 330., 320., 0.),
+                    (280., 90., 850., 220., 18.),
+                    (320., 90., 1080., 220., 18.),
+                    (320., 193., 1480., 320., 26.),
                     (320., 323., 3270., 330., 26.),
                     (280., 323., 3880., 220., 18.),
                     (320., 323., 4110., 220., 18.),
@@ -450,13 +621,23 @@ pub(super) fn stage(page: usize, t: f32, stack: &Stack, now: Instant) -> Div {
                 .fold(land(t, 0., 460., -300.), |pose, i| {
                     pose.bump(t, 730. + 170. * i as f32, 2.)
                 })
-                .set(card(36., 0., 325.), 86.)
-                .child(mono(div()).child("~/qrouton/thoughts"));
-            for (i, (id, name)) in [
-                ("R1", "Provider retry rules"),
-                ("S1", "Prevent duplicate refunds"),
-                ("P1", "Prevent duplicate refunds"),
-                ("R1", "How invoices are printed"),
+                .set(sheet(36., 0., 325.), 121.)
+                .border_color(rgb(BLUE))
+                .child(
+                    CODE.apply(mono(row()))
+                        .flex_none()
+                        .h(units(20.))
+                        .gap(units(10.))
+                        .mb(units(7.))
+                        .text_color(rgb(TEXT))
+                        .child(icon(Icon::Folder, DIM))
+                        .child("~/qrouton/thoughts"),
+                );
+            for (i, (id, title, month)) in [
+                ("R1", RETRIES, "Oct"),
+                ("S1", REFUNDS, "Oct"),
+                ("P1", REFUNDS, "Oct"),
+                ("R1", "How invoices are printed", "Nov"),
             ]
             .into_iter()
             .enumerate()
@@ -468,7 +649,9 @@ pub(super) fn stage(page: usize, t: f32, stack: &Stack, now: Instant) -> Div {
                     3. * (1. - x) / 0.2
                 };
                 docs = docs.child(
-                    row()
+                    line()
+                        .mx(units(-6.))
+                        .px(units(6.))
                         .relative()
                         .top(units(drop))
                         .opacity(at(x, 0., 0.3))
@@ -476,14 +659,15 @@ pub(super) fn stage(page: usize, t: f32, stack: &Stack, now: Instant) -> Div {
                             d.bg(rgb(SELECTION))
                         })
                         .child(tag(id))
-                        .child(name),
+                        .child(name(title))
+                        .child(word(month, DIM, 1.)),
                 )
             }
             d.child(docs)
                 .child(terminal(
                     land(t, 1450., 460., 240.)
                         .bump(t, 3780., 3.)
-                        .set(card(36., 0., 325.), 322.),
+                        .set(card(36., 0., 325.), 314.),
                     t,
                     &[
                         (1950., "> Refunds are timing out"),
@@ -497,11 +681,11 @@ pub(super) fn stage(page: usize, t: f32, stack: &Stack, now: Instant) -> Div {
                         agent(
                             t,
                             320.,
-                            213.,
+                            205.,
                             &[
-                                (320., 303., 1900., 260., 0.),
-                                (294., 120., 2560., 460., 34.),
-                                (320., 303., 3300., 480., 40.),
+                                (320., 295., 1900., 260., 0.),
+                                (294., 163., 2560., 460., 34.),
+                                (320., 295., 3300., 480., 40.),
                             ],
                             false,
                         )

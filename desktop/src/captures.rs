@@ -2246,16 +2246,41 @@ fn first_run() {
             },
         );
     }
-    window(
-        "first-run-landing",
-        || View {
-            rpc: Some(rpc.clone()),
-            ..base()
-        },
-        |this, _, cx| {
-            this.setup = Some(cx.new(|cx| Setup::sample_landing(rpc.clone(), 570, cx)));
-        },
-    );
+}
+
+/// The tour's pictures at the sizes that matter, at rest and part of the way through.
+#[test]
+#[ignore]
+fn first_run_pictures() {
+    let (_runtime, rpc) = offline();
+    let small = [(800., 490., 100)];
+    let normal = [(920., 600., 100)];
+    let view = || View {
+        rpc: Some(rpc.clone()),
+        ..base()
+    };
+    for page in 0..6 {
+        for sizes in [small, normal] {
+            let name = format!("first-run-{}", page + 1);
+            draw(&name, &sizes, None, view, |this, _, cx| {
+                this.setup = Some(cx.new(|cx| Setup::sample(rpc.clone(), page, cx)));
+            });
+        }
+    }
+    for (page, times) in [
+        (1, &[800, 1500][..]),
+        (2, &[570]),
+        (3, &[700, 1200, 1700]),
+        (4, &[1700, 2250, 4150]),
+        (5, &[700, 3200, 3600]),
+    ] {
+        for &ms in times {
+            let name = format!("first-run-{}-at-{ms}", page + 1);
+            draw(&name, &normal, None, view, |this, _, cx| {
+                this.setup = Some(cx.new(|cx| Setup::sample_landing(rpc.clone(), page, ms, cx)));
+            });
+        }
+    }
 }
 
 fn away(machine: &Machine, view: View) -> View {
