@@ -58,7 +58,7 @@ while IFS= read -r path; do
 	Makefile|go.mod|go.sum|build/common.sh|build/ci-changes.sh|.github/workflows/ci.yml|.github/actions/*)
 		enable_all
 		;;
-	docs/brand/logo-mark.svg)
+	docs/brand/app-icon.svg|docs/brand/app-icon-small.svg)
 		go=true
 		deb=true
 		macos=true
