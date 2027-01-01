@@ -1,5 +1,5 @@
 use super::*;
-use crate::setup::choose_folder;
+use crate::setup::prompt_folder;
 use crate::ui::Tip;
 
 impl Shared {
@@ -69,9 +69,39 @@ impl Settings {
             .when(!short, |d| d.flex_1())
             .child(activate)
     }
-    pub(super) fn choose(&self, field: &Entity<Input>, label: &'static str) -> Option<ui::Action> {
+    pub(super) fn choose(
+        &self,
+        target: Target,
+        field: &Entity<Input>,
+        label: &'static str,
+        cx: &mut Context<Self>,
+    ) -> Option<ui::Action> {
         let here = self.rpc.machine.here()?;
-        Some(choose_folder(here, field, label).reveal(self.scroll()))
+        let mut key = Control::button(("folder", field.entity_id()), label, Button::Neutral);
+        if target == Target::Root {
+            key = key.track(&self.choose_root);
+        }
+        let field = field.clone();
+        let key = key.on_activate(cx.listener(move |_, _, _, cx| {
+            let result = prompt_folder(here, cx);
+            let (field, target) = (field.clone(), target.clone());
+            cx.spawn(async move |this, cx| {
+                let result = result.await;
+                let _ = this.update(cx, |this, cx| match result {
+                    Ok(None) => (),
+                    Ok(Some(path)) => {
+                        field.update(cx, |field, cx| field.set(path, cx));
+                        this.commit(&target, true, cx)
+                    }
+                    Err(()) => field.update(cx, |field, cx| {
+                        field.error = Some(strings::FOLDER_UNUSABLE);
+                        cx.notify()
+                    }),
+                });
+            })
+            .detach()
+        }));
+        Some(key.reveal(self.scroll()))
     }
     pub(super) fn folders(&self, f: &Form, cx: &mut Context<Self>) -> Div {
         let root_hint = if f.base.pinned.as_ref().is_some_and(|p| p.root) {
@@ -86,12 +116,15 @@ impl Settings {
                     .gap(units(14.))
                     .when(!self.stacked, |d| d.flex_none().max_w(units(320.)))
                     .child(self.path(&f.root, "", cx))
-                    .children(self.choose(&f.root, CHOOSE)),
+                    .children(self.choose(Target::Root, &f.root, CHOOSE, cx)),
             ),
         );
         if self.editing_root || f.root.read(cx).error.is_some() {
             sessions = sessions.child(mono(row()).child(f.root.clone()))
         }
+        sessions = sessions
+            .children(self.trouble(&Target::Root, cx))
+            .children(self.restart_notice(cx));
         let mut dest = group(strings::THOUGHTS_FOLDER).child(
             div()
                 .text_color(rgb(DIM))
@@ -138,29 +171,28 @@ impl Settings {
             )
             .content(|d| d.w(units(78.)))
             .on_activate(cx.listener(move |this, _, _, cx| {
-                if let Some(f) = &mut this.form {
-                    let r = &mut f.shared[index];
-                    r.editing = !r.editing;
-                    cx.notify()
-                }
+                let Some(f) = &mut this.form else { return };
+                let r = &mut f.shared[index];
+                // An incomplete row stays open, with what it lacks.
+                r.editing = !r.editing || !r.empty(cx) && r.invalid(cx);
+                let target = r.target();
+                this.commit(&target, true, cx);
+                cx.notify()
             }))
             .reveal(self.scroll());
             let mut buttons = row()
                 .gap(units(14.))
                 .child(code(r.path.read(cx).text().to_owned()).flex_1())
                 .child(
-                    self.choose(&r.path, FIND)
+                    self.choose(r.target(), &r.path, FIND, cx)
                         .filter(|_| missing && !r.editing)
                         .unwrap_or(edit),
                 )
                 .child(
                     remove(("remove-folder", index), &name)
-                        .on_activate(cx.listener(move |this, _, _, cx| {
-                            if let Some(f) = &mut this.form {
-                                f.shared.remove(index);
-                                cx.notify()
-                            }
-                        }))
+                        .on_activate(
+                            cx.listener(move |this, _, _, cx| this.remove_shared(index, cx)),
+                        )
                         .reveal(self.scroll()),
                 );
             if !self.stacked {
@@ -203,12 +235,13 @@ impl Settings {
                             mono(row())
                                 .child(r.path.clone())
                                 .when(!missing || r.editing, |d| {
-                                    d.children(self.choose(&r.path, CHOOSE))
+                                    d.children(self.choose(r.target(), &r.path, CHOOSE, cx))
                                 }),
                         )
                         .when(r.invalid(cx), |d| d.child(warning(SHARED_REQUIRED))),
                 )
             }
+            dest = dest.children(self.trouble(&r.target(), cx));
         }
         let derived = f.derived(cx);
         dest = dest.child(
@@ -226,17 +259,18 @@ impl Settings {
                     row()
                         .when(!self.stacked, |d| d.w(units(256.)).pr(units(40.)))
                         .child(self.path(&f.thoughts, &derived, cx))
-                        .children(self.choose(&f.thoughts, CHOOSE)),
+                        .children(self.choose(Target::Thoughts, &f.thoughts, CHOOSE, cx)),
                 ),
         );
         if self.editing_default || f.thoughts.read(cx).error.is_some() {
             dest = dest.child(mono(row()).child(f.thoughts.clone()))
         }
-        if !self.restart
-            && self.writable()
-            && f.draft(cx).thoughts == input_from(&f.base).thoughts
-            && f.root.read(cx).text() == f.base.root
-        {
+        dest = dest.children(self.trouble(&Target::Thoughts, cx));
+        let settled = !self.saving()
+            && !f.unsaved(cx).iter().any(|(target, _)| {
+                matches!(target, Target::Root | Target::Thoughts | Target::Shared(_))
+            });
+        if !self.restart && self.rpc.active() && settled {
             dest = dest.child(self.placement.clone())
         }
         let add = Control::add_item("add-shared", ADD_SHARED)
@@ -278,7 +312,7 @@ fn repairing_missing_folder_drops_warning_without_saving_missing_flag_or_derived
             ..Default::default()
         };
         let f = Form::new(view.clone(), cx);
-        assert_eq!(f.draft(cx), input_from(&view));
+        assert!(f.unsaved(cx).is_empty());
         let row = &f.shared[0];
         assert!(row.missing(cx));
         row.path
@@ -287,10 +321,9 @@ fn repairing_missing_folder_drops_warning_without_saving_missing_flag_or_derived
         f.root
             .update(cx, |field, cx| field.set("~/other".into(), cx));
         assert_eq!(f.derived(cx), "~/other/thoughts");
-        let draft = f.draft(cx).thoughts.unwrap();
-        assert!(draft.default_root.is_empty());
+        assert!(matches!(f.draft(&Target::Thoughts, cx), Draft::Same));
         assert_eq!(
-            draft.roots[0],
+            f.shared[0].value(cx),
             v1::ThoughtsRow {
                 id: "team".into(),
                 path: "/team".into(),

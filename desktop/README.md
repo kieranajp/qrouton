@@ -13,24 +13,49 @@ You can also run `make install` and launch with `qrouton`
 when the install directory is on your `PATH`.
 See [Install from source](../docs/development.md#install-from-source).
 
-The launcher starts the daemon if needed. You can finish setup without
-GitHub or an agent. Choose **New session** to start with a name or ticket
+The launcher starts the daemon if needed. The tour lists your GitHub account
+and organisations, and you turn off any you don’t want. If you aren’t signed
+in, it gives the command to run. If GitHub can’t list them, type the names
+instead. You can finish without GitHub or an agent.
+
+**Start your first session** ends the tour and opens New session. If no
+repositories are saved yet, New session fetches them once by itself.
+Choose **New session** to start with a name or ticket
 and at least one repository to edit. You can add more later. Right-click
 a session for **Show files**, **Reload**, account switching when
-supported, and **Clean up**. Cleanup shows which repositories have
-uncommitted changes. It deletes worktrees and session files, keeping documents and branches.
+supported, and **Clean up**. It deletes worktrees and session files, keeping
+documents and branches.
+
+**Clean up** first lists the uncommitted files, or one row for each repository
+if there are more than eight. Press a row for its files. It names at most 500
+in each repository but always counts them all. Files that Git ignores are deleted
+without being listed. If a repository can’t be read, the dialog names it, warns
+that its files will be lost, and still lets you clean up.
+
+The daemon checks again before it stops the agent, and once more after. If the
+files have changed, nothing is deleted and the dialog lists them again. The
+dialog stays open until the session has gone. If that fails, it says why and
+offers **Try again**, which only checks. Closing the window doesn’t stop a clean
+up that has started.
 
 Use a matching daemon and desktop for session creation. Older daemons can
 broadcast a ticket to several windows or refuse setup without GitHub.
-Cleanup shows repository names only and rechecks them before deletion.
-If the check fails, the dialog warns that uncommitted files will be lost
-and you can still clean up. If the recheck then finds changes, nothing is
-deleted. Choose **Clean up** again to see which repositories have them.
-It cannot detect a change to the files within an already dirty repository.
+With an older daemon, Clean up shows repository names only. The window checks them
+again before it deletes, and can’t tell if files changed within a repository
+already named.
 
-**Switch to guided** needs a matching, identified build and a fresh summary
-from the outgoing agent. Copy the request into the provider terminal and
-submit it yourself. GPUI will not submit unfinished terminal input for you.
+**Switch to guided** opens the session’s repositories. Add any you need, or
+none. When you confirm, qrouton sends the agent one line asking for a summary
+and presses Enter, so send or clear unfinished text in its terminal first.
+It sends nothing while the agent is working or needs you. For Codex and
+OpenCode it can only tell whether they are drawing, not whether they are asking
+something.
+
+The header says **Writing a summary…** until the agent has finished. You can
+answer the agent meanwhile. The wait carries on if you close the window.
+**Cancel**, a stopped or reloaded agent, or 30 minutes ends it and leaves the
+session as it was. If a repository can’t be cloned, or the agent is working
+again by then, the header says why and offers **Try again**. The desktop and daemon must be the same identified build.
 
 Choose a saved session to resume its configured provider. If it is already running, you rejoin the same process.
 Type, paste or click the terminal to take control from another window.
@@ -125,12 +150,29 @@ The × on a shell tab closes the tab and can stop the process. To return, run
 Observers follow the current terminal size when the daemon supplies it.
 The protocol lacks historical sizes, so replay after resize may wrap differently.
 
+## Change settings
+
+There is no Save key. A switch, menu or picker saves when you press it. A text
+field saves when you press Enter or leave it for another part of Settings.
+Looking at another app saves nothing, so half a path never makes a folder.
+The JSON box saves when you leave it.
+
+If a value can’t be saved, it stays in its field with the reason and **Save
+again**. The same happens if another window changed that setting first. Changes
+to different settings, or to different items in one list, are both kept.
+
+**Esc** puts the saved value back. A second **Esc** closes the window. Closing
+saves first, and asks only about what can’t be saved. Removing a sticker, owner
+or shared folder offers **Undo** until your next change.
+
+A new sessions or thoughts folder needs a restart. The notice under **Sessions
+folder** counts what is running, and its key waits until that has stopped.
+
 ## Manage accounts
 
 Open **Settings → Agents** and expand an installed provider. **Add profile**
 suggests an ID and folder. The profile menu lets you rename the label or
-delete the profile. These changes apply immediately. **Discard and reload**
-only discards other draft edits, including changes to start commands.
+delete the profile. Like every setting, these [save by themselves](#change-settings).
 
 A session keeps its profile ID. Deleting a profile leaves its folder,
 login and history intact. To resume a pinned session, add a profile with

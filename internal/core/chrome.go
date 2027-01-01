@@ -274,6 +274,7 @@ func sessionFields(shown *SessionState, measured map[string][]status.RepoStat, p
 		if pending := shown.PendingPicker(); pending != nil {
 			fields.Picker, fields.PickerID = true, pending.ID
 		}
+		fields.Guided = shown.switchShown()
 		if shown.alive() {
 			fields.Terminal = shown.terminal
 		}

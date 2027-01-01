@@ -16,6 +16,10 @@ func (f *firstRunService) Login(ctx context.Context, _ *qroutonv1.FirstRunServic
 	return &qroutonv1.FirstRunServiceLoginResponse{Login: f.firstRun.Login(ctx)}, nil
 }
 
+func (f *firstRunService) Accounts(ctx context.Context, _ *qroutonv1.FirstRunServiceAccountsRequest) (*qroutonv1.FirstRunServiceAccountsResponse, error) {
+	return f.firstRun.Accounts(ctx)
+}
+
 func (f *firstRunService) ThoughtsDefault(_ context.Context, req *qroutonv1.FirstRunServiceThoughtsDefaultRequest) (*qroutonv1.FirstRunServiceThoughtsDefaultResponse, error) {
 	return &qroutonv1.FirstRunServiceThoughtsDefaultResponse{Thoughts: f.firstRun.ThoughtsDefault(req.GetRoot())}, nil
 }

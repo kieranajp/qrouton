@@ -61,6 +61,9 @@ var outlivedCheckoutMessages = []string{
 	"gitfile does not point to a valid repository",
 }
 
+// gitSkipped begin the lines in which git says that its status leaves something out.
+var gitSkipped = []string{"warning: could not open", "error: "}
+
 // Git subcommands, in the order the lifecycle uses them.
 const (
 	cloneCmd    = "clone"
@@ -89,6 +92,19 @@ const (
 	pruneFlag    = "--prune"
 	porcelainArg = "--porcelain"
 	statusCmd    = "status"
+
+	// Reading every uncommitted file whatever the user's own settings say, and without
+	// taking a lock an agent may want.
+	noOptionalLocksFlag = "--no-optional-locks"
+	porcelainV2Flag     = "--porcelain=v2"
+	nulFlag             = "-z"
+	allUntrackedFlag    = "--untracked-files=all"
+	noRenamesFlag       = "--no-renames"
+	configFlag          = "-c"
+	noMonitorConfig     = "core.fsmonitor=false"
+	everySubmoduleFlag  = "--ignore-submodules=none"
+	englishEnv          = "LC_ALL=C"
+	ceilingEnv          = "GIT_CEILING_DIRECTORIES="
 
 	quietLongFlag = "--quiet"
 

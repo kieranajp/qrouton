@@ -53,6 +53,9 @@ type Fields struct {
 	Picker bool
 	// PickerID names the waiting escalation, so an answer reaches only that one.
 	PickerID string
+	// Guided is the user's request to switch the shown session to guided.
+	// Workbench-side knowledge, so a file read never sets it.
+	Guided GuidedSwitch
 	// Welcoming means this window is asking the first-run questions, which only a
 	// window in an install with no sessions does. Workbench-side knowledge too, so
 	// a file read never sets it.
@@ -72,6 +75,12 @@ type Fields struct {
 	Todos []TodoItem
 	// TodoDocuments are the shown session's todo documents, each with its open count.
 	TodoDocuments []TodoDocument
+}
+
+// GuidedSwitch is one of the Switch phases, or empty when nobody asked. Error is a failed one's reason.
+type GuidedSwitch struct {
+	Phase string
+	Error string
 }
 
 // SessionSummary is the manifest's summary as a window reads it. At is RFC 3339,

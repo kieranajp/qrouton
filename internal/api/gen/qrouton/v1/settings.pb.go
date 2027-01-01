@@ -36,8 +36,10 @@ type SettingsView struct {
 	Pinned           *SettingsPinned        `protobuf:"bytes,11,opt,name=pinned,proto3" json:"pinned,omitempty"`
 	Runners          []*RunnerLegend        `protobuf:"bytes,12,rep,name=runners,proto3" json:"runners,omitempty"`
 	SupportsBaseline bool                   `protobuf:"varint,13,opt,name=supports_baseline,json=supportsBaseline,proto3" json:"supports_baseline,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// Whether the saved folders wait for a restart. Absent from a daemon that can’t say.
+	RestartRequired *bool `protobuf:"varint,14,opt,name=restart_required,json=restartRequired,proto3,oneof" json:"restart_required,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *SettingsView) Reset() {
@@ -157,6 +159,13 @@ func (x *SettingsView) GetRunners() []*RunnerLegend {
 func (x *SettingsView) GetSupportsBaseline() bool {
 	if x != nil {
 		return x.SupportsBaseline
+	}
+	return false
+}
+
+func (x *SettingsView) GetRestartRequired() bool {
+	if x != nil && x.RestartRequired != nil {
+		return *x.RestartRequired
 	}
 	return false
 }
@@ -1314,7 +1323,7 @@ var File_qrouton_v1_settings_proto protoreflect.FileDescriptor
 const file_qrouton_v1_settings_proto_rawDesc = "" +
 	"\n" +
 	"\x19qrouton/v1/settings.proto\x12\n" +
-	"qrouton.v1\x1a\x17qrouton/v1/status.proto\"\xe9\x03\n" +
+	"qrouton.v1\x1a\x17qrouton/v1/status.proto\"\xae\x04\n" +
 	"\fSettingsView\x12\x12\n" +
 	"\x04orgs\x18\x01 \x03(\tR\x04orgs\x12\x12\n" +
 	"\x04root\x18\x02 \x01(\tR\x04root\x12\x16\n" +
@@ -1329,7 +1338,9 @@ const file_qrouton_v1_settings_proto_rawDesc = "" +
 	" \x01(\v2\x18.qrouton.v1.ThoughtsViewR\bthoughts\x122\n" +
 	"\x06pinned\x18\v \x01(\v2\x1a.qrouton.v1.SettingsPinnedR\x06pinned\x122\n" +
 	"\arunners\x18\f \x03(\v2\x18.qrouton.v1.RunnerLegendR\arunners\x12+\n" +
-	"\x11supports_baseline\x18\r \x01(\bR\x10supportsBaseline\"l\n" +
+	"\x11supports_baseline\x18\r \x01(\bR\x10supportsBaseline\x12.\n" +
+	"\x10restart_required\x18\x0e \x01(\bH\x00R\x0frestartRequired\x88\x01\x01B\x13\n" +
+	"\x11_restart_required\"l\n" +
 	"\n" +
 	"LinearView\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x18\n" +
@@ -1487,6 +1498,7 @@ func file_qrouton_v1_settings_proto_init() {
 		return
 	}
 	file_qrouton_v1_status_proto_init()
+	file_qrouton_v1_settings_proto_msgTypes[0].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

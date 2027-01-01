@@ -66,6 +66,7 @@ impl Settings {
                                         f.editor.update(cx, |e, cx| e.select_all(cx))
                                     }
                                 }
+                                this.commit(&Target::Editor, true, cx);
                             }
                             cx.notify()
                         }))
@@ -87,11 +88,12 @@ impl Settings {
                 files = files.child(warning(COMMAND_ERROR))
             }
         }
+        files = files.children(self.trouble(&Target::Editor, cx));
         let scale = (self.scale * 100.).round() as i32;
         let key = |caption: &'static str, name: &str, zoom: Zoom, enabled: bool| {
             let key = Control::button(format!("zoom-{caption}"), caption, Button::Neutral)
                 .named(name.into());
-            if enabled && self.writable() {
+            if enabled && self.rpc.active() {
                 key.on_activate(cx.listener(move |this, _, _, cx| this.zoom(zoom, cx)))
                     .reveal(self.scroll())
             } else {
@@ -114,12 +116,7 @@ impl Settings {
                 f.base.ui_scale_steps.iter().any(|&v| v > scale),
             ));
         let chime = Control::switch("chime", strings::CHIME, f.chime)
-            .on_activate(cx.listener(|this, _, _, cx| {
-                if let Some(f) = &mut this.form {
-                    f.chime = !f.chime;
-                    cx.notify()
-                }
-            }))
+            .on_activate(cx.listener(|this, _, _, cx| this.toggle_chime(cx)))
             .reveal(self.scroll());
         section()
             .child(files)
@@ -127,10 +124,12 @@ impl Settings {
                 group(DISPLAY).child(self.setting(strings::INTERFACE_SIZE, ZOOM_HINT).child(zoom)),
             )
             .child(
-                group(SOUND).child(
-                    self.setting(strings::CHIME, strings::CHIME_HINT)
-                        .child(row().child(chime)),
-                ),
+                group(SOUND)
+                    .child(
+                        self.setting(strings::CHIME, strings::CHIME_HINT)
+                            .child(row().child(chime)),
+                    )
+                    .children(self.trouble(&Target::Chime, cx)),
             )
     }
 }
@@ -152,20 +151,20 @@ fn settings_editor_preserves_custom_quotes_and_maps_every_preset(cx: &mut gpui::
         for (index, template) in (1..).zip(presets) {
             f.choose_editor(index, cx);
             assert_eq!(f.choice(cx), index);
-            assert_eq!(f.draft(cx).editor, template);
+            assert_eq!(f.editor.read(cx).text(), template);
         }
         let custom = "'My Editor' --open '{path}'";
         f.editor
             .update(cx, |field, cx| field.set(custom.into(), cx));
         assert_eq!(f.choice(cx), EDITORS.len() - 1);
         f.choose_editor(EDITORS.len() - 1, cx);
-        assert_eq!(f.draft(cx).editor, custom);
+        assert_eq!(f.editor.read(cx).text(), custom);
         assert!(!f.editor_invalid(cx));
         f.editor
             .update(cx, |field, cx| field.set("vi {path} {path}".into(), cx));
         assert!(f.editor_invalid(cx));
         f.choose_editor(0, cx);
         assert_eq!(f.choice(cx), 0);
-        assert_eq!(f.draft(cx).editor, "");
+        assert_eq!(f.editor.read(cx).text(), "");
     })
 }

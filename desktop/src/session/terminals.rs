@@ -1,4 +1,4 @@
-use super::{Action, Review, Scope, View, review};
+use super::{Action, Ask, Review, Scope, View, review};
 use crate::{
     artifacts::Kind,
     input::Mouse,
@@ -38,6 +38,7 @@ pub(super) trait TerminalRpc {
     async fn detach(&mut self, request: v1::DetachRequest) -> Result<(), Status>;
     async fn ack(&mut self, request: v1::AckRequest) -> Result<(), Status>;
     fn write(&self, request: v1::WriteRequest) -> JoinHandle<Result<(), Status>>;
+    fn guide(&self, ask: Ask, target: Target) -> JoinHandle<Result<(), Status>>;
     fn send(
         &self,
         window_id: String,
@@ -102,6 +103,9 @@ impl TerminalRpc for Connection {
         let mut api = TerminalServiceClient::new(self.channel.clone());
         tokio::spawn(async move { api.write(request).await.map(|_| ()) })
     }
+    fn guide(&self, ask: Ask, target: Target) -> JoinHandle<Result<(), Status>> {
+        ask.dispatch(self, target)
+    }
 }
 
 pub(super) enum Sync {
@@ -131,6 +135,7 @@ enum Input {
     Mouse(Mouse),
     Bytes(Vec<u8>),
     Send(Scope, review::Request),
+    Guide(Scope, Ask),
 }
 
 impl Input {
@@ -214,6 +219,7 @@ impl Terminals {
                 }
                 return Ok(());
             }
+            Action::Guide(ask) => return self.guide(conn, view, scope, ask).await,
             Action::Activate(target)
                 if view
                     .panes
@@ -290,6 +296,35 @@ impl Terminals {
             self.active = id.into();
             self.start_write(conn, view, &previous);
         }
+        Ok(())
+    }
+
+    /// Takes control of the agent's terminal, then asks from there. The keyboard stays where it is.
+    async fn guide(
+        &mut self,
+        conn: &mut impl TerminalRpc,
+        view: &mut View,
+        scope: Scope,
+        ask: Ask,
+    ) -> Result<(), Status> {
+        let id = view.chrome.terminal.clone();
+        let pane = |this: &Self| this.cache.get(&id).map(|t| t.pane.clone());
+        if ask.slug != view.chrome.slug || !pane(self).is_some_and(|p| p.accepts_input()) {
+            ask.refuse(strings::NO_AGENT);
+            return Ok(());
+        }
+        let acquired = self.acquire(conn, &id, true).await;
+        self.publish(view);
+        match pane(self).filter(|p| p.writable()) {
+            Some(pane) if acquired.is_ok() => {
+                self.enqueue(conn, view, pane.target, Input::Guide(scope, ask));
+            }
+            _ => ask.refuse(match &acquired {
+                Err(error) => error.message(),
+                Ok(()) => strings::NO_AGENT,
+            }),
+        }
+        view.command_result(acquired)?;
         Ok(())
     }
 
@@ -567,6 +602,7 @@ impl Terminals {
                     let pane = &self.cache[&target.id].pane;
                     pane.ready() && pane.screen.lock().unwrap().mouse_epoch == report.epoch
                 }
+                Input::Guide(..) => true,
                 _ => input.background() || self.active == target.id,
             }
     }
@@ -611,6 +647,9 @@ impl Terminals {
                 return;
             };
             if !self.accepts(&target, &input) {
+                if let Input::Guide(_, ask) = input {
+                    ask.refuse(strings::CANCELLED);
+                }
                 continue;
             }
             let writer = self.writers.get_mut(id).unwrap();
@@ -626,6 +665,11 @@ impl Terminals {
                 }
                 Input::Send(scope, request) if scope.matches(view) => {
                     request.dispatch(conn, view, target)
+                }
+                Input::Guide(scope, ask) if scope.matches(view) => Some(conn.guide(ask, target)),
+                Input::Guide(_, ask) => {
+                    ask.refuse(strings::CANCELLED);
+                    None
                 }
                 Input::Send(..) => None,
             };
@@ -906,6 +950,14 @@ pub(super) mod tests {
             tokio::spawn(self.gate(req.data))
         }
 
+        fn guide(&self, ask: Ask, target: Target) -> JoinHandle<Result<(), Status>> {
+            let gate = self.gate(format!("guide {} {}", target.id, target.generation).into());
+            tokio::spawn(async move {
+                ask.answer(gate.await);
+                Ok(())
+            })
+        }
+
         fn send(
             &self,
             id: String,
@@ -1007,6 +1059,78 @@ pub(super) mod tests {
         let result = terms.written().await;
         // Publishing here would copy the whole view for every hovered cell.
         assert_eq!(terms.finish_write(rpc, view, result), Change::Ignored);
+    }
+
+    fn guide(view: &View) -> (Action, Scope, oneshot::Receiver<Result<(), Status>>) {
+        let (mut commands, _, _task) = channels(
+            std::path::PathBuf::new().into(),
+            crate::session::Mode::Fixture,
+        );
+        let (actions, mut sent) = mpsc::channel(1);
+        commands.actions = actions;
+        let answer = commands.ask_for_summary(view, view.chrome.slug.clone(), Default::default());
+        let cmd = sent.try_recv().unwrap();
+        (cmd.action, cmd.scope, answer)
+    }
+
+    // Catches the request going to the shell in front, moving the keyboard to the agent, or
+    // overtaking keys typed before it.
+    #[tokio::test]
+    async fn guiding_takes_the_agents_terminal_and_leaves_the_keyboard_alone() {
+        let (mut terms, mut view, mut rpc) = review_fixture();
+        assert!(terms.write(&rpc, &mut view, &grant(), b"typed".to_vec()));
+        terms.active = "tab".into();
+        let (action, scope, answer) = guide(&view);
+        terms
+            .action(&mut rpc, &mut view, scope, action)
+            .await
+            .unwrap();
+        complete(&mut terms, &mut view, &rpc, b"typed").await;
+        assert_eq!(terms.active, "tab");
+        rpc.only_call(b"guide provider 3")
+            .send(Err(Status::failed_precondition("The agent is working.")))
+            .unwrap();
+        assert_eq!(
+            answer.await.unwrap().unwrap_err().message(),
+            "The agent is working."
+        );
+        let result = terms.written().await;
+        terms.finish_write(&rpc, &mut view, result);
+        assert_eq!(view.notice, None);
+    }
+
+    // Catches a request sent without control, or a refusal reported as maybe sent.
+    #[tokio::test]
+    async fn guiding_takes_control_first_and_sends_nothing_without_it() {
+        for taken in [true, false] {
+            let (mut terms, mut view, mut rpc) = review_fixture();
+            let provider = terms.cache.get_mut("provider").unwrap();
+            provider.release();
+            provider.pane.started = true;
+            if taken {
+                rpc.takeover = Some(v1::AcquireControlResponse {
+                    generation: 9,
+                    revision: 9,
+                });
+            } else {
+                rpc.acquire_failure = Some(Code::FailedPrecondition);
+            }
+            let (action, scope, answer) = guide(&view);
+            terms
+                .action(&mut rpc, &mut view, scope, action)
+                .await
+                .unwrap();
+            if taken {
+                rpc.only_call(b"guide provider 9").send(Ok(())).unwrap();
+                assert!(answer.await.unwrap().is_ok());
+            } else {
+                assert!(rpc.writes.lock().unwrap().is_empty());
+                assert_eq!(
+                    answer.await.unwrap().unwrap_err().code(),
+                    Code::FailedPrecondition
+                );
+            }
+        }
     }
 
     // Catches a dropped connection that loses typing without a word, and a warning

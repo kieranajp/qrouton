@@ -49,6 +49,12 @@ message PickerServiceConfirmRequest {
   string slug = 1;
   string request_id = 2;
   PickerInput input = 3;
+  // guided asks the agent for a summary, then switches the session with these
+  // repositories. The answer comes once the line is typed. The rest is the grant for its terminal.
+  bool guided = 4;
+  string terminal_id = 5;
+  string lifetime = 6;
+  uint64 generation = 7;
 }
 
 message PickerServiceConfirmResponse {}
@@ -56,6 +62,8 @@ message PickerServiceConfirmResponse {}
 message PickerServiceCancelRequest {
   string slug = 1;
   string request_id = 2;
+  // guided ends the wait for a summary, or dismisses a failed switch.
+  bool guided = 3;
 }
 
 message PickerServiceCancelResponse {}

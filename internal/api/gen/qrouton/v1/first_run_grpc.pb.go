@@ -20,6 +20,7 @@ const _ = grpc.SupportPackageIsVersion9
 
 const (
 	FirstRunService_Login_FullMethodName           = "/qrouton.v1.FirstRunService/Login"
+	FirstRunService_Accounts_FullMethodName        = "/qrouton.v1.FirstRunService/Accounts"
 	FirstRunService_ThoughtsDefault_FullMethodName = "/qrouton.v1.FirstRunService/ThoughtsDefault"
 	FirstRunService_Save_FullMethodName            = "/qrouton.v1.FirstRunService/Save"
 )
@@ -31,6 +32,9 @@ const (
 // FirstRunService answers the welcome screens.
 type FirstRunServiceClient interface {
 	Login(ctx context.Context, in *FirstRunServiceLoginRequest, opts ...grpc.CallOption) (*FirstRunServiceLoginResponse, error)
+	// Accounts lists the signed-in account and its organisations. A failure is an
+	// error, so it never reads as having none.
+	Accounts(ctx context.Context, in *FirstRunServiceAccountsRequest, opts ...grpc.CallOption) (*FirstRunServiceAccountsResponse, error)
 	ThoughtsDefault(ctx context.Context, in *FirstRunServiceThoughtsDefaultRequest, opts ...grpc.CallOption) (*FirstRunServiceThoughtsDefaultResponse, error)
 	// Save writes the answers. One that moves the sessions root starts a
 	// successor and asks this workbench to quit, after Save returns.
@@ -49,6 +53,16 @@ func (c *firstRunServiceClient) Login(ctx context.Context, in *FirstRunServiceLo
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(FirstRunServiceLoginResponse)
 	err := c.cc.Invoke(ctx, FirstRunService_Login_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *firstRunServiceClient) Accounts(ctx context.Context, in *FirstRunServiceAccountsRequest, opts ...grpc.CallOption) (*FirstRunServiceAccountsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FirstRunServiceAccountsResponse)
+	err := c.cc.Invoke(ctx, FirstRunService_Accounts_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -82,6 +96,9 @@ func (c *firstRunServiceClient) Save(ctx context.Context, in *FirstRunServiceSav
 // FirstRunService answers the welcome screens.
 type FirstRunServiceServer interface {
 	Login(context.Context, *FirstRunServiceLoginRequest) (*FirstRunServiceLoginResponse, error)
+	// Accounts lists the signed-in account and its organisations. A failure is an
+	// error, so it never reads as having none.
+	Accounts(context.Context, *FirstRunServiceAccountsRequest) (*FirstRunServiceAccountsResponse, error)
 	ThoughtsDefault(context.Context, *FirstRunServiceThoughtsDefaultRequest) (*FirstRunServiceThoughtsDefaultResponse, error)
 	// Save writes the answers. One that moves the sessions root starts a
 	// successor and asks this workbench to quit, after Save returns.
@@ -98,6 +115,9 @@ type UnimplementedFirstRunServiceServer struct{}
 
 func (UnimplementedFirstRunServiceServer) Login(context.Context, *FirstRunServiceLoginRequest) (*FirstRunServiceLoginResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Login not implemented")
+}
+func (UnimplementedFirstRunServiceServer) Accounts(context.Context, *FirstRunServiceAccountsRequest) (*FirstRunServiceAccountsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method Accounts not implemented")
 }
 func (UnimplementedFirstRunServiceServer) ThoughtsDefault(context.Context, *FirstRunServiceThoughtsDefaultRequest) (*FirstRunServiceThoughtsDefaultResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ThoughtsDefault not implemented")
@@ -140,6 +160,24 @@ func _FirstRunService_Login_Handler(srv interface{}, ctx context.Context, dec fu
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(FirstRunServiceServer).Login(ctx, req.(*FirstRunServiceLoginRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FirstRunService_Accounts_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(FirstRunServiceAccountsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FirstRunServiceServer).Accounts(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FirstRunService_Accounts_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FirstRunServiceServer).Accounts(ctx, req.(*FirstRunServiceAccountsRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -190,6 +228,10 @@ var FirstRunService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Login",
 			Handler:    _FirstRunService_Login_Handler,
+		},
+		{
+			MethodName: "Accounts",
+			Handler:    _FirstRunService_Accounts_Handler,
 		},
 		{
 			MethodName: "ThoughtsDefault",

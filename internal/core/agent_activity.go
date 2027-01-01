@@ -72,6 +72,8 @@ type agentRecord struct {
 	// background agents have not reported their outcome yet. Hooks race, so
 	// a stop or prompt older than the latest of the other is stale.
 	turnEnded bool
+	// interrupted is a turn the user stopped, so what it was writing may be half done.
+	interrupted bool
 	// quiet is a turn nothing said was over, whose terminal then fell silent.
 	quiet      bool
 	background map[string]bool
@@ -329,6 +331,56 @@ func (a *agentActivity) state() string {
 		return status.ActivityWorking
 	}
 	return status.ActivityIdle
+}
+
+// free is why nothing should be typed to the agent now, or the run a line would reach.
+func (a *agentActivity) free() (generation uint64, err error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	now := a.now()
+	a.settleLocked(now)
+	root := a.rootLocked()
+	if !a.running || root == nil || root.State != agentLive {
+		return 0, ErrAgentStopped
+	}
+	state, _, _, _ := a.displayLocked(root, now)
+	switch {
+	case state == agentStateNeedsYou:
+		return 0, ErrAgentNeedsYou
+	case state == agentStateWorking:
+		return 0, ErrAgentWorking
+	case state == agentStateWaitingAgents, !a.toolsLocked() && a.delegatingLocked():
+		return 0, ErrAgentDelegating
+	}
+	return a.generation, nil
+}
+
+func (a *agentActivity) runs(generation uint64) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.running && a.generation == generation
+}
+
+// turnEndedSince is whether the agent has finished a turn since then and is back
+// at its prompt. reports is false for an agent that never says.
+func (a *agentActivity) turnEndedSince(since time.Time) (ended, reports bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	root := a.rootLocked()
+	if root == nil || !a.toolsLocked() {
+		return false, false
+	}
+	state, _, _, _ := a.displayLocked(root, a.now())
+	return state == agentStateYourTurn && !root.interrupted && root.stopAt.After(since), true
+}
+
+// inTurnSince is whether the turn that was running then has neither ended, been
+// interrupted nor been followed by another prompt.
+func (a *agentActivity) inTurnSince(then time.Time) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	root := a.rootLocked()
+	return root != nil && !root.promptAt.After(then) && !root.stopAt.After(then)
 }
 
 // settleLocked ends a turn no event will: agy sends nothing when the user

@@ -101,6 +101,7 @@ const (
 	specAnswersInFormat = "I've answered the design questions in %s. Please fold them into Decisions."
 	auditTriageInFormat = "I've triaged the findings in %s. Please plan the accepted findings."
 	todoUpdatedFormat   = "I've updated the todos in %s."
+	summaryRequest      = "Please write a summary of this conversation in .qrouton/handoff.md: what the work is, what’s settled, what’s ruled out and what’s still open. qrouton then switches this session to guided, so don’t call escalate."
 	conversationSubmit  = "\r"
 	pasteStart          = "\x1b[200~"
 	pasteEnd            = "\x1b[201~"
@@ -132,6 +133,16 @@ const (
 )
 
 const documentPoll = time.Second
+
+const (
+	summaryPoll = 500 * time.Millisecond
+	// summaryQuiet is how long a summary has to stay the same before it counts as
+	// finished, from an agent that doesn't say when its turn ends.
+	summaryQuiet = 5 * time.Second
+	summaryLimit = 30 * time.Minute
+	// LineTimeout bounds typing one line into a terminal whose agent has stopped reading.
+	LineTimeout = 5 * time.Second
+)
 
 // vaultTimeout stays under the socket client's deadline, so a slow embed
 // answers with an error rather than a dropped connection.
@@ -317,4 +328,12 @@ const (
 	startAttempts = 5
 	// startsQueued is how many starts may wait behind the one running.
 	startsQueued = 4
+)
+
+// Why a clean up deleted nothing. A dialog shows these as they are.
+const (
+	cleanupChanged = "The uncommitted files changed, so nothing was deleted."
+	cleanupFound   = "There are uncommitted files after all, so nothing was deleted."
+	cleanupUnread  = "Couldn’t check the uncommitted files again, so nothing was deleted."
+	cleanupStopped = " The agent has stopped."
 )

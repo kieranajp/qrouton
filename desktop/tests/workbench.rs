@@ -2168,14 +2168,20 @@ async fn first_run_ticket_ownership_empty_draft_refusal_clone_retry_roles_and_cl
     let root = path.parent().unwrap().join(&pair);
     std::fs::write(root.join("src/api/pending"), "local").unwrap();
     let dirty = sessions
-        .uncommitted(id.request(v1::SessionServiceUncommittedRequest { slug: pair.clone() }))
+        .uncommitted(id.request(v1::SessionServiceUncommittedRequest {
+            slug: pair.clone(),
+            files: true,
+        }))
         .await
         .unwrap()
-        .into_inner()
-        .repositories;
-    assert_eq!(dirty, ["fixture/api"]);
+        .into_inner();
+    assert_eq!(dirty.repositories, ["fixture/api"]);
     sessions
-        .cleanup(id.request(v1::SessionServiceCleanupRequest { slug: pair }))
+        .cleanup(id.request(v1::SessionServiceCleanupRequest {
+            slug: pair,
+            state: dirty.state,
+            ..Default::default()
+        }))
         .await
         .unwrap();
     assert!(!root.exists());
@@ -2330,10 +2336,10 @@ fn dragging_a_session_asks_the_daemon_to_move_it(cx: &mut gpui::TestAppContext) 
     rt.block_on(other.shutdown());
 }
 
-// Catches files that appear after a failed check being deleted, and a check that keeps failing
-// leaving the session stuck.
+// Catches files that appear after a check being deleted unseen, a dialog that goes before it
+// has said why, and a second press that sends the first list.
 #[gpui::test]
-fn clean_up_after_a_failed_check_spares_files_it_then_finds(cx: &mut gpui::TestAppContext) {
+fn clean_up_deletes_files_only_once_they_have_been_listed(cx: &mut gpui::TestAppContext) {
     use gpui::{Modifiers, MouseButton};
     use qrouton_window::{strings, window::Workbench};
     let rt = tokio::runtime::Builder::new_current_thread()
@@ -2377,42 +2383,39 @@ fn clean_up_after_a_failed_check_spares_files_it_then_finds(cx: &mut gpui::TestA
         cx.update(|window, _| window.debug_a11y_tree_json().unwrap())
             .contains(text)
     };
-    let fail_the_check = |cx: &mut gpui::VisualTestContext| {
-        std::fs::write(&index, "not an index").unwrap();
-        until(cx, "session", &|cx| {
-            cx.debug_bounds("session-harbour").is_some()
-        });
-        let row = cx.debug_bounds("session-harbour").unwrap().center();
-        cx.simulate_mouse_down(row, MouseButton::Right, Modifiers::default());
-        cx.simulate_mouse_up(row, MouseButton::Right, Modifiers::default());
-        until(cx, "menu", &|cx| {
-            cx.debug_bounds("session-Clean up…").is_some()
-        });
-        let clean = cx.debug_bounds("session-Clean up…").unwrap().center();
-        cx.simulate_click(clean, Modifiers::default());
-        until(cx, "warning", &|cx| says(cx, strings::CHANGES_UNKNOWN));
-    };
+    std::fs::write(&index, "not an index").unwrap();
+    until(cx, "session", &|cx| {
+        cx.debug_bounds("session-harbour").is_some()
+    });
+    let row = cx.debug_bounds("session-harbour").unwrap().center();
+    cx.simulate_mouse_down(row, MouseButton::Right, Modifiers::default());
+    cx.simulate_mouse_up(row, MouseButton::Right, Modifiers::default());
+    until(cx, "menu", &|cx| {
+        cx.debug_bounds("session-Clean up…").is_some()
+    });
+    let clean = cx.debug_bounds("session-Clean up…").unwrap().center();
+    cx.simulate_click(clean, Modifiers::default());
+    let unchecked = strings::clean_up::unchecked(&["harbour/api".into()]);
+    until(cx, "warning", &|cx| says(cx, &unchecked));
     let press = |cx: &mut gpui::VisualTestContext| {
         let clean = cx.debug_bounds("apply-session").unwrap().center();
         cx.simulate_click(clean, Modifiers::default());
     };
 
-    fail_the_check(cx);
     std::fs::write(&index, &sound).unwrap();
-    let pending = checkout.join("pending");
+    let pending = checkout.join("folder/pending");
+    std::fs::create_dir(checkout.join("folder")).unwrap();
     std::fs::write(&pending, "local").unwrap();
     press(cx);
     until(cx, "refusal", &|cx| {
-        says(
-            cx,
-            "harbour/api has uncommitted changes, so nothing was deleted.",
-        )
+        says(cx, "The uncommitted files changed, so nothing was deleted.")
+            && says(cx, "new folder/pending")
     });
     assert_eq!(std::fs::read_to_string(&pending).unwrap(), "local");
 
-    fail_the_check(cx);
     press(cx);
-    until(cx, "deletion", &|_| !sessions.join("harbour").exists());
+    until(cx, "end", &|cx| cx.debug_bounds("apply-session").is_none());
+    assert!(!sessions.join("harbour").exists());
     assert!(sessions.join("orchard").exists());
     worker.abort();
 }
@@ -2691,7 +2694,7 @@ fn picker_enter_replaces_query_and_retains_role_after_resize(cx: &mut gpui::Test
 }
 
 #[gpui::test]
-fn settings_preserves_cross_page_drafts_and_close_focus_while_managing_profiles_and_targeting_login(
+fn settings_saves_each_change_and_keeps_focus_while_managing_profiles_and_targeting_login(
     cx: &mut gpui::TestAppContext,
 ) {
     use gpui::{VisualTestContext, px, size};
@@ -2739,51 +2742,6 @@ fn settings_preserves_cross_page_drafts_and_close_focus_while_managing_profiles_
             .unwrap_or_else(|| panic!("missing {id}"));
         cx.simulate_click(bounds.center(), Default::default())
     };
-    assert!(cx.debug_bounds("settings-save").is_none());
-    cx.simulate_keystrokes("tab tab tab tab tab tab enter");
-    cx.simulate_event(gpui::KeyUpEvent {
-        keystroke: gpui::Keystroke::parse("enter").unwrap(),
-    });
-    assert!(cx.debug_bounds("add-sticker").is_some());
-    click(cx, "input");
-    cx.simulate_keystrokes("x");
-    assert!(cx.debug_bounds("settings-save").is_some());
-    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
-        "cmd-z"
-    } else {
-        "ctrl-z"
-    });
-    assert!(cx.debug_bounds("settings-save").is_none());
-    cx.simulate_keystrokes("x escape");
-    assert!(cx.debug_bounds("discard-settings").is_some());
-    cx.simulate_keystrokes("escape");
-    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
-        "cmd-z"
-    } else {
-        "ctrl-z"
-    });
-    assert!(cx.debug_bounds("settings-save").is_none());
-    cx.simulate_keystrokes("x");
-    click(cx, "settings-0");
-    assert!(cx.debug_bounds("settings-save").is_some());
-    cx.simulate_resize(size(px(520.), px(690.)));
-    click(cx, "settings-picker");
-    click(cx, "settings-5");
-    assert!(cx.debug_bounds("settings-save").is_some());
-    click(cx, "settings-reload");
-    while cx.debug_bounds("add-sticker").is_none() {
-        assert!(
-            start.elapsed() < Duration::from_secs(10),
-            "settings did not reload"
-        );
-        rt.block_on(async { tokio::time::sleep(Duration::from_millis(5)).await });
-        cx.run_until_parked()
-    }
-    assert!(cx.debug_bounds("settings-save").is_none());
-    cx.simulate_resize(size(px(920.), px(960.)));
-    click(cx, "settings-0");
-    click(cx, "chime");
-    click(cx, "settings-1");
     let pump = |cx: &mut VisualTestContext| {
         rt.block_on(async { tokio::time::sleep(Duration::from_millis(8)).await });
         cx.run_until_parked()
@@ -2798,6 +2756,58 @@ fn settings_preserves_cross_page_drafts_and_close_focus_while_managing_profiles_
             pump(cx)
         }
     };
+    let (channel, identity) = (conn.channel.clone(), conn.identity.clone());
+    let load = || {
+        rt.block_on(async {
+            v1::settings_service_client::SettingsServiceClient::new(channel.clone())
+                .load(identity.request(v1::SettingsServiceLoadRequest {}))
+                .await
+                .unwrap()
+                .into_inner()
+                .view
+                .unwrap()
+        })
+    };
+    let stored =
+        |cx: &mut VisualTestContext, what: &str, is: &dyn Fn(&v1::SettingsView) -> bool| {
+            let start = std::time::Instant::now();
+            while !is(&load()) {
+                assert!(start.elapsed() < Duration::from_secs(5), "{what} not saved");
+                pump(cx)
+            }
+        };
+    let first = load();
+    cx.simulate_keystrokes("tab tab tab tab tab tab enter");
+    cx.simulate_event(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse("enter").unwrap(),
+    });
+    assert!(cx.debug_bounds("add-sticker").is_some());
+    click(cx, "input");
+    cx.simulate_keystrokes("x escape");
+    pump(cx);
+    assert!(cx.debug_bounds("add-sticker").is_some());
+    assert_eq!(load().stickers, first.stickers);
+    // Another window changes something else while this one has typed text.
+    cx.simulate_keystrokes("x");
+    let mut elsewhere = qrouton_window::settings::input_from(&first);
+    elsewhere.editor = "zed {path}".into();
+    rt.block_on(qrouton_window::settings::save_changes(
+        session.view.rpc.clone().unwrap(),
+        &first,
+        &elsewhere,
+    ))
+    .unwrap();
+    cx.simulate_resize(size(px(520.), px(690.)));
+    click(cx, "settings-picker");
+    click(cx, "settings-0");
+    let label = format!("{}x", first.stickers[0].label);
+    stored(cx, "the sticker", &|view| view.stickers[0].label == label);
+    assert_eq!(load().stickers[0].id, first.stickers[0].id);
+    cx.simulate_resize(size(px(920.), px(960.)));
+    click(cx, "chime");
+    stored(cx, "the chime", &|view| !view.chime);
+    assert_eq!(load().editor, elsewhere.editor);
+    click(cx, "settings-1");
     let tree = |cx: &mut VisualTestContext| {
         cx.update(|window, cx| {
             window.draw(cx).clear(cx);
@@ -2874,7 +2884,6 @@ fn settings_preserves_cross_page_drafts_and_close_focus_while_managing_profiles_
     wait(cx, "keep-profile", false);
     assert!(cx.debug_bounds("profile-codex-wait").is_some());
     assert!(cx.debug_bounds("reset-command-0").is_some());
-    assert!(cx.debug_bounds("settings-save").is_some());
     let mut other = Session::default();
     let mut b = rt.block_on(other.connect(&path)).unwrap();
     rt.block_on(other.show(&mut b, "orchard".into())).unwrap();
@@ -2941,22 +2950,9 @@ fn settings_preserves_cross_page_drafts_and_close_focus_while_managing_profiles_
         "orchard"
     );
     assert!(cx.debug_bounds("retry-profiles").is_none());
-    click(cx, "settings-save");
-    wait(cx, "add-profile", true);
-    let saved = rt.block_on(async {
-        v1::settings_service_client::SettingsServiceClient::new(conn.channel.clone())
-            .load(conn.identity.request(v1::SettingsServiceLoadRequest {}))
-            .await
-            .unwrap()
-            .into_inner()
-            .view
-            .unwrap()
-    });
-    assert!(!saved.chime);
-    assert!(saved.launch.contains("fake"));
-    assert!(cx.debug_bounds("settings-save").is_none());
+    stored(cx, "the command", &|view| view.launch.contains("fake"));
+    assert!(!load().chime);
     assert!(tree(cx).contains("fake"));
-    click(cx, "settings-reload");
     wait(cx, "profile-codex-wait", true);
     let profiles = rt.block_on(async {
         v1::profile_service_client::ProfileServiceClient::new(conn.channel.clone())

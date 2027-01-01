@@ -52,6 +52,19 @@ impl Decision {
 }
 
 impl Confirmation {
+    /// Whether the question stands when the window behind it shows something else.
+    pub fn moves(&self) -> bool {
+        matches!(&self.action, Decision::Session(req) if req.clean.tried)
+    }
+
+    /// Tells one question from the next in the same dialog.
+    pub fn version(&self) -> u64 {
+        match &self.action {
+            Decision::Session(req) => req.clean.version,
+            _ => 0,
+        }
+    }
+
     fn lifetime<'a>(view: &'a View, id: &str) -> Option<&'a str> {
         view.panes
             .iter()
@@ -61,7 +74,12 @@ impl Confirmation {
 
     pub fn valid(&self, workbench: &Workbench, cx: &gpui::App) -> bool {
         let view = &workbench.view;
-        self.selection == view.selection
+        if let Decision::Session(req) = &self.action
+            && req.stays()
+        {
+            return true;
+        }
+        (self.selection == view.selection || self.moves())
             && match &self.action {
                 Decision::Session(req) => {
                     matches!(view.status, crate::session::State::Connected)
@@ -847,7 +865,13 @@ impl Workbench {
                 sessions.find(|row| row.slug == slug)
             };
             let prompt = match &confirm.action {
-                Decision::Session(req) => req.prompt(&session(&req.slug)?.name),
+                Decision::Session(req) => {
+                    let row = session(&req.slug);
+                    if row.is_none() && !confirm.moves() {
+                        return None;
+                    }
+                    req.prompt(row.map(|row| row.name.as_str()))
+                }
                 Decision::Stop { id, .. } => {
                     let tab = self.view.surfaces.tabs.iter().find(|t| &t.id == id)?;
                     ui::Prompt::stop(&tab.label)
@@ -859,39 +883,46 @@ impl Workbench {
                         strings::machines::DISCARD_SESSION.into()
                     },
                     detail: if self.unsaved_answers() {
-                        strings::DISCARD_ANSWERS_DETAIL
+                        strings::DISCARD_ANSWERS_DETAIL.into()
                     } else {
-                        strings::machines::DISCARD_SESSION_DETAIL
+                        strings::machines::DISCARD_SESSION_DETAIL.into()
                     },
                     id: "discard",
-                    action: match leave {
+                    action: Some(match leave {
                         Leave::Quit => strings::DISCARD_QUIT,
                         Leave::Close => strings::DISCARD_CLOSE,
                         Leave::Swap(id) if self.swap_restarts(*id) => strings::DISCARD_RESTART,
                         Leave::Swap(_) => strings::DISCARD_SWITCH,
-                    },
+                    }),
                     safe: strings::KEEP_EDITING,
                 },
                 Decision::Send { target, .. } => ui::Prompt {
                     title: strings::CONFIRM_SEND.into(),
                     detail: if target.generation == 0 {
-                        strings::TAKE_AND_SEND_DETAIL
+                        strings::TAKE_AND_SEND_DETAIL.into()
                     } else {
-                        strings::SEND_DETAIL
+                        strings::SEND_DETAIL.into()
                     },
                     id: "confirm-send",
-                    action: strings::SEND,
+                    action: Some(strings::SEND),
                     safe: strings::CANCEL,
                 },
             };
             let dialog = ui::confirmation(
                 prompt,
                 match &confirm.action {
-                    Decision::Session(req) => req.warning(session(&req.slug)?),
+                    Decision::Session(req) => self.session_warning(req, cx),
                     _ => None,
                 },
                 |action| self.bind_in(Layer::Confirm, action, Intent::Confirm, cx),
-                |keep| self.bind_in(Layer::Confirm, keep.track(&confirm.keep), Intent::Keep, cx),
+                |keep| {
+                    let keep = keep.track(&confirm.keep);
+                    if self.cleaning_up() {
+                        keep.resting()
+                    } else {
+                        self.bind_in(Layer::Confirm, keep, Intent::Keep, cx)
+                    }
+                },
                 self.view.scale(),
             )
             .track_focus(&confirm.frame)

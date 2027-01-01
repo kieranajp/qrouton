@@ -1,8 +1,10 @@
 #[cfg(test)]
 pub(crate) mod burst;
 mod documents;
+mod guided;
 pub(crate) mod request;
 mod review;
+pub use guided::Ask;
 pub use review::{Request, Review};
 mod endpoint;
 pub use endpoint::Endpoint;
@@ -515,6 +517,7 @@ async fn bounded<T>(rpc: impl Future<Output = Result<T, Status>>) -> Result<T, S
 
 pub enum Action {
     Review(Request, Review),
+    Guide(Ask),
     Draw(String, String),
     Viewport(String, v1::ViewportReport),
     Zoom(Zoom),
@@ -645,6 +648,7 @@ impl Sent {
                 Action::Write(target, data) => format!("{} {}", target.id, data.escape_ascii()),
                 Action::Activate(target) => format!("{} activate", target.id),
                 Action::Mouse(target, _) => format!("{} mouse", target.id),
+                Action::Guide(ask) => format!("{} guide", ask.slug),
                 _ => "other".into(),
             })
             .collect()
@@ -809,6 +813,7 @@ impl Session {
             | Action::Click(_)
             | Action::Mouse(..)
             | Action::Review(_, Review::Send(_))
+            | Action::Guide(_)
             | Action::Write(..)) => {
                 self.terminals
                     .action(conn, &mut self.view, cmd.scope, action)

@@ -418,6 +418,33 @@ func TestFirstRunLoginAsksNothingWhenNoTokenResolves(t *testing.T) {
 	}
 }
 
+// Catches a missing or refused token reading as an account with nothing to pick.
+func TestFirstRunAccountsListsOwnersAndReportsEveryFailure(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer good-token" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_, _ = w.Write([]byte(`{"data":{"viewer":{"login":"octocat","repositories":{"totalCount":2,"nodes":[{"name":"hello"}]},"organizations":{"nodes":[]}}}}`))
+	}))
+	t.Cleanup(server.Close)
+	f := newFirstRun(&config.Config{}, func() {}, nil, nil, nil)
+	f.githubAPI = &http.Client{Transport: toServer{server}}
+
+	t.Setenv("GITHUB_TOKEN", "good-token")
+	got, err := f.Accounts(t.Context())
+	if err != nil || got.GetLogin() != "octocat" || len(got.GetAccounts()) != 1 || got.GetAccounts()[0].GetRepositories() != 2 {
+		t.Fatalf("Accounts() = %v, %v", got, err)
+	}
+	for _, token := range []string{"revoked-token", ""} {
+		t.Setenv("GITHUB_TOKEN", token)
+		if got, err := f.Accounts(t.Context()); err == nil || got != nil {
+			t.Fatalf("Accounts() with token %q = %v, %v, want an error", token, got, err)
+		}
+	}
+}
+
 func TestFirstRunStoresTheThoughtsFolderOnlyWhenItDiffersFromTheDerivedOne(t *testing.T) {
 	home, root := t.TempDir(), t.TempDir()
 	t.Setenv("HOME", home)

@@ -16,6 +16,16 @@ fn same_release(client: &str, daemon: &str) -> bool {
         && !matches!(client.trim(), "" | "dev" | "unknown" | "(devel)")
         && !client.starts_with("dev-")
 }
+
+/// Refuses a daemon that may not check the summary before it replaces the agent.
+pub(crate) fn check_release(client: &str, daemon: &str) -> Result<(), Status> {
+    if same_release(client, daemon) {
+        return Ok(());
+    }
+    Err(Status::failed_precondition(
+        "Switching to guided requires matching desktop and workbench builds to verify the outgoing summary.",
+    ))
+}
 impl Picker {
     pub fn pending(chrome: &v1::ChromeFields) -> Option<Self> {
         (chrome.picker && !chrome.picker_id.is_empty() && !chrome.slug.is_empty()).then(|| Self {
@@ -45,18 +55,15 @@ impl Picker {
             .cancel(rpc.identity.request(v1::PickerServiceCancelRequest {
                 slug: self.slug,
                 request_id: self.request,
+                guided: false,
             }))
             .await?;
         Ok(())
     }
 
     pub async fn confirm(self, rpc: Rpc, input: v1::PickerInput) -> Result<(), Status> {
-        if !self.request.is_empty()
-            && !same_release(crate::session::DESKTOP.build, &rpc.identity.build)
-        {
-            return Err(Status::failed_precondition(
-                "Switching to guided requires matching desktop and workbench builds to verify the outgoing summary.",
-            ));
+        if !self.request.is_empty() {
+            check_release(crate::session::DESKTOP.build, &rpc.identity.build)?;
         }
         check_picks(&rpc, &input.repos).await?;
         if !rpc.active() {
@@ -67,6 +74,7 @@ impl Picker {
                 slug: self.slug,
                 request_id: self.request,
                 input: Some(input),
+                ..Default::default()
             }))
             .await?;
         Ok(())

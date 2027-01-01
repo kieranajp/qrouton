@@ -6,8 +6,9 @@ mod ticket;
 
 use crate::strings;
 use crate::{
-    picker::{Picker, Repositories},
-    session::{Mode, Rpc, State},
+    picker::{Picker, Repositories, check_release},
+    session::{DESKTOP, Mode, Rpc, State},
+    session_menu::{Operation, Request},
     settings::Page,
     setup::Input,
     window::Workbench,
@@ -142,7 +143,8 @@ impl Workbench {
     }
 
     pub(crate) fn switch_guided(&mut self, cx: &mut Context<Self>) {
-        if self.assembly.visible() {
+        let switch = self.view.chrome.guided.clone().unwrap_or_default();
+        if self.assembly.visible() || !matches!(&*switch.phase, "" | FAILED) {
             return;
         }
         if let Some(picker) = Picker::pending(&self.view.chrome) {
@@ -151,9 +153,14 @@ impl Workbench {
             self.add_repos(cx);
             if let Some(dialog) = &self.assembly.dialog {
                 dialog.update(cx, |dialog, _| {
-                    dialog.ask_for_summary = true;
+                    dialog.asks = true;
+                    dialog.error = switch.error;
                     dialog.focus = Some(dialog.safe.clone());
                 });
+                if switch.phase == FAILED {
+                    let slug = self.view.chrome.slug.clone();
+                    self.apply_session(Request::new(slug, Operation::StopSwitch), cx);
+                }
             }
         }
     }
@@ -224,6 +231,20 @@ impl Workbench {
             });
         })
         .detach();
+        cx.subscribe(&dialog, |this, dialog, asked: &Asked, cx| {
+            let slug = dialog.read(cx).slug().to_owned();
+            let answer = this
+                .commands
+                .ask_for_summary(&this.view, slug, asked.0.clone());
+            dialog.update(cx, |_, cx| {
+                cx.spawn(async move |dialog, cx| {
+                    let answer = answer.await.ok();
+                    _ = dialog.update(cx, |dialog, cx| dialog.answered(answer, cx));
+                })
+                .detach();
+            });
+        })
+        .detach();
         self.assembly.dialog = Some(dialog);
         self.make_way_for_form();
         cx.notify();
@@ -252,7 +273,10 @@ impl Workbench {
             {
                 pending.abort();
             }
-            if expired {
+            // The header follows a switch that has begun, whichever window asked for it.
+            let begun = state.asks
+                && (self.view.chrome.guided.as_ref()).is_some_and(|switch| switch.phase != FAILED);
+            if expired || begun {
                 self.assembly.dialog = None;
             } else {
                 if !state.rpc.same_connection(&rpc) {
@@ -262,11 +286,15 @@ impl Workbench {
                         d.fetching = false;
                         d.stale = true;
                         d.menu = None;
-                        d.repos.refreshing = false;
+                        // Whatever was fetching went with the connection.
+                        d.fetched &= !std::mem::take(&mut d.repos.refreshing);
                         d.abort = None;
                         d.preview_seq += 1;
                         let busy = d.busy.take();
                         if d.picker.is_some() {
+                            if busy == Some(Busy::Asking) {
+                                d.error = strings::MAYBE_ASKED.into();
+                            }
                             if !d.ready || busy.is_some() {
                                 d.load(cx);
                             }
@@ -404,6 +432,11 @@ impl Workbench {
         });
     }
 
+    pub(crate) fn sample_refusal(&mut self, why: &str, cx: &mut Context<Self>) {
+        let dialog = self.assembly.dialog.as_ref().unwrap();
+        dialog.update(cx, |d, _| d.error = why.into());
+    }
+
     pub(crate) fn sample_picker(
         &mut self,
         available: Vec<v1::Repository>,
@@ -419,6 +452,13 @@ impl Workbench {
     }
 }
 
+/// A switch that ended without switching, as the daemon names it.
+pub(crate) const FAILED: &str = "failed";
+
+/// Asks this window to have the agent write its summary.
+struct Asked(v1::PickerInput);
+impl EventEmitter<Asked> for Dialog {}
+
 struct Closed;
 impl EventEmitter<Closed> for Dialog {}
 
@@ -431,6 +471,7 @@ enum Busy {
     Loading,
     Checking,
     Working,
+    Asking,
     Closing,
 }
 
@@ -518,9 +559,12 @@ enum Menu {
 struct Dialog {
     rpc: Rpc,
     picker: Option<Picker>,
-    ask_for_summary: bool,
+    /// The person asked to switch, so the agent still has to be asked for its summary.
+    asks: bool,
     seed: v1::AssemblySeed,
     repos: Repositories,
+    /// Whether an empty list has been fetched without being asked.
+    fetched: bool,
     name: Entity<Input>,
     description: Entity<Input>,
     branch: Entity<Input>,
@@ -617,9 +661,10 @@ impl Dialog {
         let mut this = Self {
             rpc,
             picker,
-            ask_for_summary: false,
+            asks: false,
             seed: Default::default(),
             repos: Default::default(),
+            fetched: false,
             name,
             description,
             branch,
@@ -700,20 +745,21 @@ impl Dialog {
         let generation = self.repos.generation;
         self.call(
             |rpc| async move {
-                Ok(RepositoryServiceClient::new(rpc.channel)
+                let list = RepositoryServiceClient::new(rpc.channel.clone())
                     .cached(rpc.identity.request(v1::RepositoryServiceCachedRequest {}))
                     .await?
                     .into_inner()
-                    .repos)
+                    .repos;
+                let owned = list.is_empty()
+                    && crate::setup::load(rpc).await.is_ok_and(|settings| {
+                        !settings.orgs.is_empty() || settings.pinned.is_some_and(|p| p.orgs)
+                    });
+                Ok((list, owned))
             },
-            move |this, result, _| {
+            move |this, result, cx| {
                 if generation == this.repos.generation {
                     match result {
-                        Ok(list) => {
-                            let current = this.highlight();
-                            this.repos.available = list;
-                            this.restore_highlight(current);
-                        }
+                        Ok((list, owned)) => this.cached(list, owned, cx),
                         Err(error) => this.repos.refresh_error = error.message().into(),
                     }
                 }
@@ -767,6 +813,38 @@ impl Dialog {
                 cx,
             );
         }
+    }
+
+    /// Takes the saved list. An empty one is fetched, once, if there is an owner to ask about.
+    fn cached(&mut self, list: Vec<v1::Repository>, owned: bool, cx: &mut Context<Self>) {
+        let fetch = list.is_empty() && owned && !self.fetched && !self.repos.refreshing;
+        let current = self.highlight();
+        self.repos.available = list;
+        self.restore_highlight(current);
+        if fetch {
+            self.fetched = true;
+            self.refresh_repos(cx);
+        }
+    }
+
+    fn refresh_repos(&mut self, cx: &mut Context<Self>) {
+        self.repos.refreshing = true;
+        self.repos.refresh_error.clear();
+        self.call(
+            |rpc| async move {
+                RepositoryServiceClient::new(rpc.channel)
+                    .refresh(rpc.identity.request(v1::RepositoryServiceRefreshRequest {}))
+                    .await?;
+                Ok(())
+            },
+            |d, result, _| {
+                if let Err(error) = result {
+                    d.repos.refreshing = false;
+                    d.repos.refresh_error = error.message().into()
+                }
+            },
+            cx,
+        );
     }
 
     fn reset_draft(&mut self, cx: &mut Context<Self>) {
@@ -955,9 +1033,8 @@ impl Dialog {
             self.load(cx);
             return;
         }
-        if self.ask_for_summary {
-            cx.write_to_clipboard(gpui::ClipboardItem::new_string("Please switch to guided. First write a summary of this conversation in .qrouton/handoff.md, then call escalate.".into()));
-            self.close(cx);
+        if self.asks {
+            self.ask(DESKTOP.build, cx);
             return;
         }
         if let Some(picker) = self.picker.clone() {
@@ -1026,6 +1103,38 @@ impl Dialog {
             },
             cx,
         );
+    }
+
+    fn ask(&mut self, build: &str, cx: &mut Context<Self>) {
+        if let Err(error) = check_release(build, &self.rpc.identity.build) {
+            self.error = error.message().into();
+            return;
+        }
+        self.busy = Some(Busy::Asking);
+        cx.emit(Asked(self.repos.input.clone()));
+    }
+
+    /// No answer, or a lost connection, can mean that the agent got the line.
+    fn answered(&mut self, answer: Option<Result<(), Status>>, cx: &mut Context<Self>) {
+        if self.busy != Some(Busy::Asking) {
+            return;
+        }
+        let unsure = |error: &Status| {
+            qrouton_rpc::transient(error)
+                || matches!(
+                    error.code(),
+                    tonic::Code::DeadlineExceeded | tonic::Code::Cancelled
+                )
+        };
+        self.complete(
+            match answer {
+                Some(Err(error)) if !unsure(&error) => Err(error),
+                Some(Ok(())) => Ok(()),
+                _ => Err(Status::unknown(strings::MAYBE_ASKED)),
+            },
+            cx,
+        );
+        cx.notify();
     }
 
     fn complete(&mut self, result: Result<(), Status>, cx: &mut Context<Self>) {

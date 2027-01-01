@@ -1702,6 +1702,31 @@ impl Control {
                 .child(caption)
         })
     }
+    /// A row in a list that opens to what it counts.
+    pub(crate) fn folded(
+        id: impl Into<ElementId>,
+        name: String,
+        count: String,
+        open: bool,
+    ) -> Self {
+        let arrow = if open { Icon::Down } else { Icon::Right };
+        Self::new(id, name.clone(), Role::Button).content(|el| {
+            el.aria_expanded(open)
+                .aria_description(count.clone())
+                .w_full()
+                .h(units(31.))
+                .px(units(12.))
+                .child(
+                    CODE.apply(mono(row()))
+                        .size_full()
+                        .gap(units(9.))
+                        .text_color(rgb(TEXT))
+                        .child(icon(arrow, DIM).flex_none().size(units(13.)))
+                        .child(div().flex_1().min_w_0().truncate().child(name))
+                        .child(div().flex_none().text_color(rgb(DIM)).child(count)),
+                )
+        })
+    }
     pub fn link(
         id: impl Into<ElementId>,
         name: String,
@@ -1868,9 +1893,10 @@ pub fn safe_enter(event: &ClickEvent) -> bool {
 
 pub struct Prompt {
     pub title: String,
-    pub detail: &'static str,
+    pub detail: gpui::SharedString,
     pub id: &'static str,
-    pub action: &'static str,
+    /// Missing where there is nothing left to do but close it.
+    pub action: Option<&'static str>,
     pub safe: &'static str,
 }
 
@@ -1878,15 +1904,13 @@ impl Prompt {
     pub fn stop(name: &str) -> Self {
         Self {
             title: format!("Stop and close {name}?"),
-            detail: strings::STOP_DETAIL,
+            detail: strings::STOP_DETAIL.into(),
             id: "stop",
-            action: strings::STOP_AND_CLOSE,
+            action: Some(strings::STOP_AND_CLOSE),
             safe: strings::KEEP_OPEN,
         }
     }
 }
-
-const REPOSITORY_ROW: f32 = 31.;
 
 /// Says how many agents a clean up will stop.
 pub(crate) fn still_working(agents: i32) -> Option<Div> {
@@ -1904,59 +1928,14 @@ pub(crate) fn still_working(agents: i32) -> Option<Div> {
     )
 }
 
-pub fn cleanup_status(check: Option<&Result<Vec<String>, String>>) -> Div {
-    let area = column().mt(units(16.)).text_color(rgb(DIM));
-    match check {
-        None => area.child(strings::CHECKING_CHANGES),
-        Some(Err(_)) => area.child(
-            div()
-                .id("changes-unknown")
-                .role(Role::Alert)
-                .aria_label(strings::CHANGES_UNKNOWN)
-                .text_color(rgb(GOLD))
-                .child(strings::CHANGES_UNKNOWN),
-        ),
-        Some(Ok(list)) if list.is_empty() => area.child(strings::NO_CHANGES),
-        Some(Ok(list)) => area
-            .child(
-                div()
-                    .text_color(rgb(RED))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(strings::CHANGES_LOST),
-            )
-            .child(
-                column()
-                    .mt(units(8.))
-                    .py(units(2.))
-                    .bg(rgb(WELL))
-                    .rounded(units(2.))
-                    .child(
-                        column()
-                            .id("dirty-repositories")
-                            // Half a row shows that a longer list scrolls.
-                            .max_h(units(4.5 * REPOSITORY_ROW))
-                            .overflow_y_scroll()
-                            .children(list.iter().map(|name| {
-                                CODE.apply(mono(row()))
-                                    .flex_none()
-                                    .h(units(REPOSITORY_ROW))
-                                    .px(units(12.))
-                                    .text_color(rgb(TEXT))
-                                    .child(div().min_w_0().truncate().child(name.clone()))
-                            })),
-                    )
-                    .child(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .left_0()
-                            .right_0()
-                            .h(units(2.))
-                            .rounded_t(units(2.))
-                            .bg(rgb(STRIP)),
-                    ),
-            ),
-    }
+/// A dark area cut into a dialog, with a shadow along its top.
+pub(crate) fn sunk(content: impl IntoElement) -> Div {
+    column()
+        .py(units(2.))
+        .bg(rgb(WELL))
+        .rounded(units(2.))
+        .child(content)
+        .child(shade().rounded_t(units(2.)))
 }
 
 pub fn confirmation(
@@ -1975,7 +1954,7 @@ pub fn confirmation(
     } = prompt;
     dialog(column(), "confirm", title.clone(), Edge::Crust, scale)
         .role(Role::AlertDialog)
-        .aria_description(detail)
+        .aria_description(detail.clone())
         .flex_none()
         .bg(rgb(RAISED))
         .rounded(units(RADIUS))
@@ -1992,7 +1971,7 @@ pub fn confirmation(
                 .gap(units(8.))
                 .justify_end()
                 .flex_wrap()
-                .child(confirm(Control::button(id, action, Button::Danger)))
+                .children(action.map(|action| confirm(Control::button(id, action, Button::Danger))))
                 .child(keep(Control::button("keep", safe, Button::Strong))),
         )
 }

@@ -53,7 +53,8 @@ impl Stamp {
 pub(crate) struct Drawn {
     pub stamp: Stamp,
     pub editor: Option<u64>,
-    pub dialog: Option<FocusHandle>,
+    /// The dialog, and which of its questions was on screen.
+    pub dialog: Option<(FocusHandle, u64)>,
 }
 
 /// Pushed to each pane so that it can bind the controls it draws.

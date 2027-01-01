@@ -362,7 +362,7 @@ impl Dialog {
     }
 
     fn guiding(&self) -> bool {
-        self.ask_for_summary || self.picker.as_ref().is_some_and(|p| !p.request.is_empty())
+        self.asks || self.picker.as_ref().is_some_and(|p| !p.request.is_empty())
     }
 
     fn label(&self) -> &'static str {
@@ -386,8 +386,6 @@ impl Dialog {
             } else {
                 strings::TRY_AGAIN
             }
-        } else if self.ask_for_summary {
-            strings::COPY_REQUEST
         } else if self.picker.is_some() {
             self.label()
         } else if self.agent_step {
@@ -460,14 +458,10 @@ impl Render for Dialog {
             self.reveal_field(window, cx);
         }
         self.menu_focus.clear();
-        let shelf =
-            self.busy.is_none() && !self.ask_for_summary && !self.finished && !self.uncertain;
+        let shelf = self.busy.is_none() && !self.finished && !self.uncertain;
         let narrow = self.stage.space.narrow();
         // Short waits keep the form's size, so it does not shrink and grow again.
-        let roomy = !self.ask_for_summary
-            && !self.finished
-            && !self.uncertain
-            && self.busy != Some(Busy::Working);
+        let roomy = !self.finished && !self.uncertain && self.busy != Some(Busy::Working);
         let mut main = crate::ui::raised_panel()
             .w(units(544.))
             .max_w_full()
@@ -478,6 +472,7 @@ impl Render for Dialog {
             main = main.child(div().p(units(40.)).child(match busy {
                 Busy::Loading => strings::LOADING,
                 Busy::Closing => "Closing…",
+                Busy::Asking => strings::ASKING_AGENT,
                 _ => "Checking…",
             }));
         } else {

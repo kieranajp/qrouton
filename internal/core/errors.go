@@ -35,6 +35,19 @@ func (n *notFound) Error() string { return n.text }
 
 func (n *notFound) Is(target error) bool { return target == ErrNotFound }
 
+// ErrCleanupRefused means that what a clean up would lose is not what the user
+// confirmed, so nothing was deleted.
+var ErrCleanupRefused = errors.New("clean up was refused")
+
+// ErrCleanupUnconfirmed means that the caller never said what its user was shown.
+var ErrCleanupUnconfirmed = &cleanupRefused{"Check what would be lost first, so nothing was deleted."}
+
+type cleanupRefused struct{ text string }
+
+func (c *cleanupRefused) Error() string { return c.text }
+
+func (c *cleanupRefused) Is(target error) bool { return target == ErrCleanupRefused }
+
 var ErrTerminalNotStarted = errors.New("terminal is not started")
 
 var ErrNoThoughtsRoot = errors.New("this session's thoughts are in no thoughts root")
@@ -85,6 +98,18 @@ var (
 	ErrNoConfig               = errors.New("workbench has no configuration to assemble sessions against")
 	ErrAddRunning             = errors.New("this session is already adding repositories")
 	ErrMissingHandoff         = errors.New("ask the outgoing agent to write a fresh handoff summary before switching to guided")
+	ErrSwitching              = errors.New("This session is already switching to guided.")
+	ErrAlreadyGuided          = errors.New("This session is already guided.")
+	ErrSwitchAsked            = errors.New("The agent has asked to switch by itself. Close this and answer its request.")
+	ErrSwitchStarted          = errors.New("The switch has already started, so it can’t be cancelled.")
+	ErrPicksChanged           = errors.New("A repository is no longer available. Refresh and check your selection.")
+	ErrAgentWorking           = errors.New("The agent is still working. Wait for it to finish, then try again.")
+	ErrAgentDelegating        = errors.New("The agent is waiting for its helpers. Wait for them to finish, then try again.")
+	ErrAgentNeedsYou          = errors.New("The agent needs you. Answer it, then try again.")
+	ErrAgentStopped           = errors.New("The agent isn’t running. Reload the session, then try again.")
+	ErrLineUncertain          = errors.New("The request may have been sent. Check the agent’s terminal before you try again.")
+	ErrSwitchAgentStopped     = errors.New("The agent stopped or was restarted before the switch, so nothing changed.")
+	ErrSwitchTimeout          = errors.New("The agent didn’t write a summary within 30 minutes, so nothing changed.")
 	ErrPickerStale            = errors.New("that escalation has already been answered or has expired")
 	ErrProfileUnswitchable    = errors.New("this session's runner cannot switch profile")
 	ErrGroupNotDrained        = errors.New("a process the session started outlived being killed")

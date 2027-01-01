@@ -62,6 +62,10 @@ impl Input {
         cx.notify();
         Secret::new(taken.text().to_owned())
     }
+    /// Whether the keyboard is in the field, or in the menu it opened.
+    pub(crate) fn in_use(&self, window: &Window) -> bool {
+        self.menu.is_some() || self.focus.is_focused(window)
+    }
     pub(crate) fn has_selection(&self) -> bool {
         !self.field.selected().is_empty()
     }

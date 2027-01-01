@@ -5,6 +5,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"time"
 
 	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/assembly"
@@ -28,14 +29,22 @@ type Picker struct {
 	ctx       context.Context
 	mu        sync.Mutex
 	decisions sync.Mutex
-	adding    map[string]context.CancelFunc
+	adding    map[string]addition
+	summary   summaryWait
 	running   sync.WaitGroup
+}
+
+// addition is what holds a session, and what anything else is refused with meanwhile.
+type addition struct {
+	cancel context.CancelFunc
+	busy   error
 }
 
 func newPicker(ctx context.Context, cfg *config.Config, reg *Sessions, repos *Repositories, events Events, signal func(string)) *Picker {
 	return &Picker{cfg: cfg, sessions: reg, repos: repos, events: events,
 		assembler: assembly.Assembler{Cfg: cfg, Signal: signal},
-		ctx:       ctx, adding: map[string]context.CancelFunc{}}
+		ctx:       ctx, adding: map[string]addition{},
+		summary: summaryWait{poll: summaryPoll, quiet: summaryQuiet, limit: summaryLimit}}
 }
 
 // Load is what the picker draws itself from: the branch anything added joins,
@@ -72,7 +81,7 @@ func (p *Picker) ConfirmFor(ctx context.Context, slug, requestID string, in *qro
 	if err != nil {
 		return err
 	}
-	ctx, done, err := p.begin(ctx, root)
+	ctx, done, err := p.begin(ctx, root, ErrAddRunning)
 	if err != nil {
 		return err
 	}
@@ -91,7 +100,7 @@ func (p *Picker) ConfirmFor(ctx context.Context, slug, requestID string, in *qro
 			if _, err := pendingFor(state, requestID); err != nil || !requireSummary {
 				return err
 			}
-			return checkHandoff(root, state, m)
+			return checkHandoff(root, state, m, time.Time{})
 		}
 		if err := assembler.BeforeEscalation(m); err != nil {
 			return err
@@ -136,20 +145,20 @@ func pendingFor(state *SessionState, requestID string) (*workbench.PickerRequest
 	return pending, nil
 }
 
-// begin registers an add for root, refusing a second while the first runs. Its
-// context ends with the caller's or the core's, whichever ends first.
-func (p *Picker) begin(ctx context.Context, root string) (context.Context, func(), error) {
+// begin takes root for an add or a switch, refusing a second while the first
+// runs. Its context ends with the caller's or the core's, whichever ends first.
+func (p *Picker) begin(ctx context.Context, root string, busy error) (context.Context, func(), error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if _, ok := p.adding[root]; ok {
-		return nil, nil, ErrAddRunning
+	if running, ok := p.adding[root]; ok {
+		return nil, nil, running.busy
 	}
 	if err := p.ctx.Err(); err != nil {
 		return nil, nil, err
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	unlink := context.AfterFunc(p.ctx, cancel)
-	p.adding[root] = cancel
+	p.adding[root] = addition{cancel, busy}
 	p.running.Add(1)
 	return ctx, func() {
 		unlink()
@@ -164,8 +173,8 @@ func (p *Picker) begin(ctx context.Context, root string) (context.Context, func(
 // stop cancels every running add and waits for each to return.
 func (p *Picker) stop() {
 	p.mu.Lock()
-	for _, cancel := range p.adding {
-		cancel()
+	for _, running := range p.adding {
+		running.cancel()
 	}
 	p.mu.Unlock()
 	p.running.Wait()
@@ -241,10 +250,14 @@ func (p *Picker) root(slug string) (*SessionState, string, error) {
 	return state, root, nil
 }
 
-func checkHandoff(root string, state *SessionState, m session.Manifest) error {
+// checkHandoff wants a summary from this run of the session that is newer than
+// its last escalation, and newer than since when a request was made then.
+func checkHandoff(root string, state *SessionState, m session.Manifest, since time.Time) error {
 	path := sessionpaths.Handoff(root)
 	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() || info.ModTime().Before(state.startedAt) || (m.Escalation != nil && !info.ModTime().After(m.Escalation.At)) {
+	if err != nil || !info.Mode().IsRegular() || info.ModTime().Before(state.startedAt) ||
+		(!since.IsZero() && !info.ModTime().After(since)) ||
+		(m.Escalation != nil && !info.ModTime().After(m.Escalation.At)) {
 		return ErrMissingHandoff
 	}
 	summary, err := os.ReadFile(path)
