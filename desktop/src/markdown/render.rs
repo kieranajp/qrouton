@@ -69,6 +69,8 @@ pub(crate) struct Marks<'a> {
     pub pointed: bool,
     pub plan: bool,
     pub tight: bool,
+    /// Whether the row is a line of a file, where comments are brighter than in a code block.
+    pub file: bool,
     /// Whether the code block's delimiter shows above this row, and below it.
     pub joined: (bool, bool),
 }
@@ -92,10 +94,12 @@ impl Cell {
         &self,
         hits: &[Range<usize>],
         selected: Option<&Range<usize>>,
+        file: bool,
     ) -> Vec<(Range<usize>, HighlightStyle)> {
         let mut inks = Vec::new();
         for (range, token) in self.tokens.borrow().iter() {
             let ink = match token {
+                Token::Comment if file => DIM,
                 Token::Comment => CODE_COMMENT,
                 Token::Keyword => CODE_KEYWORD,
                 Token::String => CODE_STRING,
@@ -134,7 +138,7 @@ impl Cell {
             .collect();
         if !marks.pointed {
             let ranges: Vec<_> = hits.iter().map(|(_, range)| range.clone()).collect();
-            styles.extend(self.inks(&ranges, selected.as_ref()));
+            styles.extend(self.inks(&ranges, selected.as_ref(), marks.file));
         }
         if let Some(selected) = selected {
             styles.push((
@@ -725,12 +729,18 @@ impl Element for Measured {
 fn find_ink_wins_over_syntax_ink() {
     let source = "```rs\nlet a = 1; // note\n```";
     let page = parse(source, false);
-    let snippet = ("rs".to_owned(), "let a = 1; // note\n".to_owned());
+    let snippet = (
+        syntax::Code::Block("rs".into()),
+        "let a = 1; // note\n".to_owned(),
+    );
     let mut inks = Inks::default();
-    assert_eq!(inks.want([&page[..]].into_iter()), [snippet.clone()]);
+    assert_eq!(
+        inks.want([(&page[..], None)].into_iter()),
+        [snippet.clone()]
+    );
     let lines = syntax::read(&snippet.0, &snippet.1).unwrap();
     assert!(inks.learn(vec![(snippet, lines)]));
-    inks.paint(&page);
+    inks.paint(&page, None);
     let cell = &page[1].cells[0];
     let at = |text: &str| {
         let start = source.find(text).unwrap();
@@ -761,7 +771,7 @@ fn find_ink_wins_over_syntax_ink() {
         ..Default::default()
     };
     let found: Vec<_> = hits.iter().map(|hit| cell.project(hit).unwrap()).collect();
-    for (range, _) in cell.inks(&found, None) {
+    for (range, _) in cell.inks(&found, None, false) {
         let clear = |hit: &Range<usize>| range.end <= hit.start || hit.end <= range.start;
         assert!(found.iter().all(clear), "{range:?}");
     }

@@ -1,5 +1,5 @@
 mod diff;
-use crate::markdown::{Block, Inks, Marks, Page, Sheet, Snippet, WELL_ABOVE, page_row};
+use crate::markdown::{Block, Inks, Listing, Marks, Page, Sheet, Snippet, WELL_ABOVE, page_row};
 pub(crate) use diff::Patch;
 mod controls;
 pub(crate) use controls::choice_name;
@@ -69,6 +69,8 @@ pub(crate) struct Source {
     lines: Vec<Line>,
     pub artifact: Artifact,
     blocks: Vec<Block>,
+    /// The lines of a file that may be coloured.
+    file: Option<Listing>,
     decision_details: Vec<String>,
     decision_count: usize,
     /// The first paragraph of the summary.
@@ -150,6 +152,14 @@ impl Source {
         } else {
             Vec::new()
         };
+        let name = path(&doc).rsplit('/').next().unwrap_or_default();
+        let listed = !matches!(doc.format.as_str(), "markdown" | "diff")
+            && !name.is_empty()
+            && doc.text.lines().count() <= crate::syntax::MOST_FILE_LINES;
+        let file = listed.then(|| {
+            let row = |line: &Line| Block::literal(&doc.text[line.span.clone()], line.span.start);
+            Listing::new(name, &doc.text, lines.iter().map(row).collect())
+        });
         let mut decision_count = 0;
         let decision_details = artifact
             .decisions
@@ -185,6 +195,7 @@ impl Source {
         Self {
             covered,
             blocks,
+            file,
             decision_details,
             decision_count,
             summary,
@@ -409,6 +420,9 @@ impl Reader {
         let drawings = (doc.hash == old.hash).then(|| std::mem::take(&mut self.drawings));
         *self = Self::new(doc);
         self.beside = beside;
+        if let (Some(new), Some(old)) = (&self.source.file, &old_source.file) {
+            new.resume(old);
+        }
         if let Some(drawings) = drawings {
             self.drawings = drawings;
         }
@@ -1015,14 +1029,18 @@ impl Workspace {
         if changed == 0 && !std::mem::take(&mut self.closed) {
             return Vec::new();
         }
-        let pages = self.readers.values().map(|r| &*r.source.blocks);
+        let pages = self
+            .readers
+            .values()
+            .map(|r| (&*r.source.blocks, r.source.file.as_ref()));
         let unread = self.inks.want(pages);
         self.paint();
         unread
     }
     fn paint(&self) {
         for reader in self.readers.values() {
-            self.inks.paint(&reader.source.blocks);
+            self.inks
+                .paint(&reader.source.blocks, reader.source.file.as_ref());
         }
     }
     pub fn begin_drag(&mut self, id: &str, edge: Range<usize>) {
@@ -1414,6 +1432,8 @@ impl DocumentPane {
                 return div().h_0().into_any_element();
             }
             block
+        } else if let Some(file) = &source.file {
+            &file.rows[i]
         } else {
             literal = Block::literal(text, span.end - text.len());
             if let Some(parsed) = parsed {
@@ -1638,6 +1658,7 @@ impl DocumentPane {
                 pointed: marked,
                 plan: structured == Some(crate::artifacts::Kind::Plan),
                 tight: false,
+                file: source.file.is_some(),
                 joined,
             },
             cx,
@@ -1705,6 +1726,7 @@ impl DocumentPane {
                 };
                 return column()
                     .w_full()
+                    .pt(units(5.))
                     .child(secondary().px(units(margin)).mb(units(7.)).child(badge))
                     .child(content)
                     .into_any_element();
@@ -2056,45 +2078,75 @@ mod tests {
         });
     }
 
+    fn show_file(root: &Entity<Workbench>, text: &str, cx: &mut VisualTestContext) {
+        root.update(cx, |w, cx| {
+            let mut next = w.view.clone();
+            let doc = Arc::make_mut(next.documents.get_mut("plan").unwrap());
+            (doc.format, doc.path) = (String::new(), "src/main.rs".into());
+            (doc.hash, doc.text, doc.kind) = (text.into(), text.into(), None);
+            w.receive(Arc::new(next), cx);
+        });
+    }
+
     // Colour comes back while someone is reading, so a jump would lose their place.
     #[gpui::test]
-    fn colour_arriving_late_moves_no_line_and_keeps_the_selection(cx: &mut TestAppContext) {
-        let (root, _worker, cx) = open(cx);
-        let code = "// a comment that is long enough to wrap in a narrow pane, twice over if need be\nlet a = \"b\";\n"
+    fn colour_arriving_late_moves_no_line_and_keeps_the_selection_and_matches(
+        cx: &mut TestAppContext,
+    ) {
+        for file in [false, true] {
+            let (root, _worker, cx) = open(cx);
+            let code = "// a comment that is long enough to wrap in a narrow pane, twice over if need be\nlet a = \"b\";\n"
             .repeat(30);
-        let text = format!("one\n\n```rs\n{code}```\n\nlast");
-        show_code(&root, &text, cx);
-        root.update(cx, |w, cx| {
-            w.reader.update(cx, |pane, cx| {
-                pane.change(cx, |ws| {
-                    let reader = ws.readers.get_mut("plan").unwrap();
-                    reader.at(10, true);
-                    reader.at(90, false);
-                    reader.scroll.scroll_to(ListOffset {
-                        item_ix: 5,
-                        offset_in_item: px(7.),
-                    });
+            let text = format!("one\n\n```rs\n{code}```\n\nlast");
+            if file {
+                show_file(&root, &code, cx);
+            } else {
+                show_code(&root, &text, cx);
+            }
+            root.update(cx, |w, cx| {
+                w.reader.update(cx, |pane, cx| {
+                    pane.change(cx, |ws| {
+                        let reader = ws.readers.get_mut("plan").unwrap();
+                        reader.find("enough", 1);
+                        reader.at(10, true);
+                        reader.at(90, false);
+                        reader.scroll.scroll_to(ListOffset {
+                            item_ix: 5,
+                            offset_in_item: px(7.),
+                        });
+                    })
                 })
-            })
-        });
-        let state = |cx: &mut VisualTestContext| {
-            let rows: Vec<_> = (3..20)
-                .map(|i| cx.debug_bounds(Box::leak(format!("document-plan-{i}").into_boxed_str())))
-                .collect();
-            root.read_with(cx, |w, cx| {
-                let reader = &w.reader.read(cx).workspace.readers["plan"];
-                let top = reader.scroll.logical_scroll_top();
-                let kept = (reader.selection(), top.item_ix, top.offset_in_item, rows);
-                (reader.source.blocks[5].cells[0].tokens().len(), kept)
-            })
-        };
-        let (plain, before) = state(cx);
-        assert_eq!(plain, 0);
-        assert!(before.3.iter().flatten().count() > 5);
-        cx.run_until_parked();
-        let (coloured, after) = state(cx);
-        assert!(coloured > 0);
-        assert_eq!(after, before);
+            });
+            let state = |cx: &mut VisualTestContext| {
+                let rows: Vec<_> = (3..20)
+                    .map(|i| {
+                        cx.debug_bounds(Box::leak(format!("document-plan-{i}").into_boxed_str()))
+                    })
+                    .collect();
+                root.read_with(cx, |w, cx| {
+                    let reader = &w.reader.read(cx).workspace.readers["plan"];
+                    let top = reader.scroll.logical_scroll_top();
+                    let copied = reader.selected().into_owned();
+                    let at = (top.item_ix, top.offset_in_item);
+                    let kept = (reader.selection(), copied, reader.matches.clone(), at, rows);
+                    let lines = reader.source.file.as_ref().map(|file| &file.rows);
+                    (
+                        lines.unwrap_or(&reader.source.blocks)[6].cells[0]
+                            .tokens()
+                            .len(),
+                        kept,
+                    )
+                })
+            };
+            let (plain, before) = state(cx);
+            assert_eq!(plain, 0);
+            assert!(!before.1.is_empty() && !before.2.is_empty());
+            assert!(before.4.iter().flatten().count() > 5);
+            cx.run_until_parked();
+            let (coloured, after) = state(cx);
+            assert!(coloured > 0);
+            assert_eq!(after, before);
+        }
     }
 
     // The daemon sends the whole file each time, so an edit elsewhere must not drop the colours.
@@ -2129,6 +2181,31 @@ mod tests {
             w.receive(Arc::new(next), cx);
             assert_eq!(w.reader.read(cx).workspace.inks.len(), 0);
         });
+    }
+
+    // Catches a file that goes to one colour at each save while an agent works on it, and colours
+    // that outlive a change that leaves it plain.
+    #[gpui::test]
+    fn an_edited_file_keeps_the_colours_around_the_edit(cx: &mut TestAppContext) {
+        let (root, _worker, cx) = open(cx);
+        let coloured = |cx: &mut VisualTestContext| -> Vec<bool> {
+            root.read_with(cx, |w, cx| {
+                let file = &w.reader.read(cx).workspace.readers["plan"].source.file;
+                let rows = file.as_ref().unwrap().rows.iter();
+                rows.map(|row| !row.cells[0].tokens().is_empty()).collect()
+            })
+        };
+        show_file(&root, "let a = 1;\nlet b = 2;\nlet c = 3;", cx);
+        assert_eq!(coloured(cx), [false; 3]);
+        cx.run_until_parked();
+        assert_eq!(coloured(cx), [true; 3]);
+        show_file(&root, "let a = 1;\nlet x = 4;\nlet y = 5;\nlet c = 3;", cx);
+        assert_eq!(coloured(cx), [true, false, false, true]);
+        cx.run_until_parked();
+        assert_eq!(coloured(cx), [true; 4]);
+        show_file(&root, &format!("let a = 1;\n{}", "b".repeat(1001)), cx);
+        cx.run_until_parked();
+        assert_eq!(coloured(cx), [false; 2]);
     }
 
     // The pointer can reach the field before the frame that shows the last keystroke.

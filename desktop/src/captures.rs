@@ -474,6 +474,31 @@ fn audit() -> String {
     text
 }
 
+const SOURCE: &str = r#"//! How long a refund waits before it is sent again.
+
+use std::time::Duration;
+
+/// Gives up after a day, because the provider forgets the key by then.
+const LIMIT: Duration = Duration::from_secs(24 * 60 * 60);
+
+pub struct Retry {
+    attempt: u32,
+    key: String,
+}
+
+impl Retry {
+    /// The wait before the next attempt, or nothing once it is time to stop.
+    pub fn wait(&self) -> Option<Duration> {
+        // One second, then twice as long each time.
+        let wait = Duration::from_secs(1) * 2u32.checked_pow(self.attempt)?;
+        (wait < LIMIT).then_some(wait)
+    }
+
+    pub fn header(&self) -> (&'static str, &str) {
+        ("Idempotency-Key", &self.key)
+    }
+}
+"#;
 const CODE: &str = "# Retry rules\n\nThe worker sends each event again until it lands.\n\n\
 ```go\n// Settle rounds once, at the end.\nfunc Settle(amount Money, tries int) (Money, error) {\n\tif tries > 24 {\n\t\treturn nil, errors.New(\"gave up\")\n\t}\n\n\treturn amount.RoundHalfEven(2), nil\n}\n```\n\n\
 The page asks for the same thing:\n\n\
@@ -523,6 +548,20 @@ fn spec_question() {
         review(this, Op::Pick("A".into()), window, cx);
         rewrite(this, "Whose viewport should", "Which viewport does", cx);
     });
+}
+
+/// A phase, and a section with no line above its title. Their titles stand at one height.
+#[test]
+#[ignore]
+fn plan_screens() {
+    let plan = format!("{PLAN}## Blockers\n\nNone.\n");
+    let path = "thoughts/shared/plans/P4-2026-12-19-one-workbench-several-clients.md";
+    for (name, screen) in [("plan-phase", 0), ("plan-blockers", 6)] {
+        let view = || reading("PLAN", "P4", path, &plan);
+        draw(name, &SIZES[1..2], None, view, |this, window, cx| {
+            review(this, Op::At(screen), window, cx)
+        });
+    }
 }
 
 /// A patch of every repository, with a path too long for its row.
@@ -601,6 +640,39 @@ fn pointed_note() {
         view
     };
     draw("document-file", &sizes, None, file, |_, _, _| ());
+}
+
+/// A source file with a match, with a selection and with a line the agent points at.
+#[test]
+#[ignore]
+fn source_file() {
+    let sizes = [SIZES[1], SIZES[4]];
+    let file = |line: i32| {
+        move || {
+            let mut view = reading("", "", "src/refunds/retry.rs", SOURCE);
+            let doc = Arc::make_mut(view.documents.get_mut("page").unwrap());
+            (doc.format, doc.line, doc.to) = (String::new(), line, line + i32::from(line > 0));
+            view.surfaces.tabs[1].format = String::new();
+            view.surfaces.tabs[1].label = "retry.rs".into();
+            view
+        }
+    };
+    draw("source", &sizes, None, file(0), |_, _, _| ());
+    draw("source-found", &sizes, None, file(0), |this, window, cx| {
+        this.run(Intent::Find("page".into()), window, cx);
+        this.paste_text(&this.address(), "attempt", cx);
+    });
+    draw("source-pointed", &sizes[..1], None, file(5), |_, _, _| ());
+    draw(
+        "source-selected",
+        &sizes[..1],
+        None,
+        file(0),
+        |this, _, cx| {
+            this.reader
+                .update(cx, |pane, cx| pane.change(cx, |ws| ws.select_all("page")));
+        },
+    );
 }
 
 /// Code in a page, in a spec's decision and in an open research section.
@@ -997,6 +1069,22 @@ fn dashboard() {
 }
 
 /// What the Dashboard says about GitHub, and an empty page once nothing is known.
+/// The window before its first session, here and on another machine.
+#[test]
+#[ignore]
+fn no_sessions() {
+    let sizes = [SIZES[1], SIZES[4]];
+    let view = || {
+        let mut view = dashboard_view();
+        view.chrome.sessions.clear();
+        view
+    };
+    draw("empty-window", &sizes, None, view, |_, _, _| ());
+    let forge = Machine::away("forge");
+    let remote = || away(&forge, view());
+    draw("empty-window-remote", &sizes, None, remote, |_, _, _| ());
+}
+
 #[test]
 #[ignore]
 fn dashboard_github() {
@@ -1885,6 +1973,21 @@ fn forms() {
 
 #[test]
 #[ignore]
+fn failed_refresh() {
+    let (_runtime, rpc) = offline();
+    let view = || View {
+        rpc: Some(rpc.clone()),
+        ..overview_view()
+    };
+    let sizes = [SIZES[1], SIZES[4]];
+    draw("failed-refresh", &sizes, None, view, |this, _, cx| {
+        draft(this, false, cx);
+        this.sample_failed_refresh("Get \"https://api.github.com\": no such host", cx);
+    });
+}
+
+#[test]
+#[ignore]
 fn switch_to_guided() {
     let (_runtime, rpc) = offline();
     let sizes = [(760., 874., 100), (1440., 874., 100)];
@@ -2173,34 +2276,40 @@ fn settings_folders_to_fix() {
 
 #[test]
 #[ignore]
-fn settings_over_a_draft() {
+fn settings_accounts() {
     let (_runtime, rpc) = offline();
-    for (width, scale) in [(920., 100), (640., 100), (920., 150)] {
-        capture(
-            "settings-agents-draft",
-            (width, 690., scale),
-            |window, cx| {
-                let view = v1::SettingsView {
-                    runners: vec![v1::RunnerLegend {
-                        id: "claude".into(),
-                        label: "Claude Code".into(),
-                        default_command: "claude --dangerously-skip-permissions".into(),
-                    }],
-                    ..Default::default()
-                };
-                Settings::sample(
-                    gpui::WeakEntity::new_invalid(),
-                    rpc.clone(),
-                    1,
-                    scale as f32 / 100.,
-                    view,
-                    window,
-                    cx,
-                )
-            },
-            |settings, _, _| settings.sample_draft(),
-            None,
-        );
+    for state in ["draft", "session", "dashboard"] {
+        for (width, scale) in [(920., 100), (640., 100), (920., 150)] {
+            capture(
+                &format!("settings-agents-{state}"),
+                (width, 690., scale),
+                |window, cx| {
+                    let view = v1::SettingsView {
+                        runners: vec![v1::RunnerLegend {
+                            id: "claude".into(),
+                            label: "Claude Code".into(),
+                            default_command: "claude --dangerously-skip-permissions".into(),
+                        }],
+                        ..Default::default()
+                    };
+                    Settings::sample(
+                        gpui::WeakEntity::new_invalid(),
+                        rpc.clone(),
+                        1,
+                        scale as f32 / 100.,
+                        view,
+                        window,
+                        cx,
+                    )
+                },
+                |settings, _, _| match state {
+                    "draft" => settings.sample_draft(),
+                    "session" => settings.sample_accounts("harbour"),
+                    _ => settings.sample_accounts(""),
+                },
+                None,
+            );
+        }
     }
 }
 
@@ -2246,16 +2355,41 @@ fn first_run() {
             },
         );
     }
-    window(
-        "first-run-landing",
-        || View {
-            rpc: Some(rpc.clone()),
-            ..base()
-        },
-        |this, _, cx| {
-            this.setup = Some(cx.new(|cx| Setup::sample_landing(rpc.clone(), 570, cx)));
-        },
-    );
+}
+
+/// The tour's pictures at the sizes that matter, at rest and part of the way through.
+#[test]
+#[ignore]
+fn first_run_pictures() {
+    let (_runtime, rpc) = offline();
+    let small = [(800., 490., 100)];
+    let normal = [(920., 600., 100)];
+    let view = || View {
+        rpc: Some(rpc.clone()),
+        ..base()
+    };
+    for page in 0..6 {
+        for sizes in [small, normal] {
+            let name = format!("first-run-{}", page + 1);
+            draw(&name, &sizes, None, view, |this, _, cx| {
+                this.setup = Some(cx.new(|cx| Setup::sample(rpc.clone(), page, cx)));
+            });
+        }
+    }
+    for (page, times) in [
+        (1, &[800, 1500][..]),
+        (2, &[570]),
+        (3, &[700, 1200, 1700]),
+        (4, &[1700, 2250, 4150]),
+        (5, &[700, 3200, 3600]),
+    ] {
+        for &ms in times {
+            let name = format!("first-run-{}-at-{ms}", page + 1);
+            draw(&name, &normal, None, view, |this, _, cx| {
+                this.setup = Some(cx.new(|cx| Setup::sample_landing(rpc.clone(), page, ms, cx)));
+            });
+        }
+    }
 }
 
 fn away(machine: &Machine, view: View) -> View {

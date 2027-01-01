@@ -1057,8 +1057,8 @@ impl Settings {
             .update(cx, |placement, cx| placement.sample_search(search, cx));
     }
 
-    /// Accounts and a folder change, while the main window has a new session half made.
-    pub(crate) fn sample_draft(&mut self) {
+    /// Accounts, with the session they sign in from, and no session for none.
+    pub(crate) fn sample_accounts(&mut self, session: &str) {
         let profile = |id: &str, label: &str| v1::ProfileRow {
             id: id.into(),
             label: label.into(),
@@ -1086,7 +1086,12 @@ impl Settings {
             status("work", "signed-in", "work@example.com"),
             status("client", "signed-out", ""),
         ]);
-        self.accounts.sample_session("harbour");
+        self.accounts.sample_session(session);
+    }
+
+    /// Accounts and a folder change, while the main window has a new session half made.
+    pub(crate) fn sample_draft(&mut self) {
+        self.sample_accounts("harbour");
         self.drafting = true;
         self.restart = true;
     }

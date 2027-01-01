@@ -1265,7 +1265,7 @@ impl Workbench {
                     Shortcut::About => {
                         self.popup = Some(Popup::Info(
                             "About qrouton",
-                            format!("qrouton · {}", crate::session::DESKTOP.build),
+                            crate::strings::about(crate::session::DESKTOP.build),
                         ))
                     }
                     _ => (),

@@ -44,6 +44,7 @@ A few values on the boards differ from the design. Build these versions.
 | Focus ring | Butter in some base styles, overridden to blue | Blue, always |
 | Refresh on the Dashboard | An arrow leaving a box | The Refresh icon, because it turns while a check runs |
 | A draft whose to-do is gone | “The agent rewrote this item” | “The agent changed or removed an item while you were editing it”, because the app can’t tell which |
+| Beside **Add profile…** in Settings | Two sentences about profiles and sign-in | Nothing, or why **Sign in** is off when there is no session |
 
 
 ---
@@ -203,7 +204,7 @@ That is the whole scale. If a design seems to need another size, use the nearest
 Space Grotesk is drawn slightly loose, and the boards tighten some headings by 1.5 to 3 percent. GPUI 0.3 has no letter-spacing setting, so the app bundles Qrouton Grotesk, a copy of Space Grotesk Bold with every letter 2.5 percent of the text size closer. It stands in for all three amounts.
 
 - **Use it for:** titles of dialogs, New session, first run and Settings pages; group headings in Settings, the dashboard, audits and to-dos; the open session’s name; the New session name field.
-- **Keep normal spacing for:** keys, tabs, session names in the sidebar, switcher and dashboard, document and question titles, the Dashboard title, the Overview summary and the first run’s wordmark.
+- **Keep normal spacing for:** keys, tabs, session names in the sidebar, switcher and dashboard, document and question titles, the Dashboard title and the Overview summary.
 
 Don’t position letters one at a time instead: selection, accessibility and wrapping all break.
 
@@ -1068,9 +1069,10 @@ Where the current app does something different, follow this table.
 Installing a new version and switching to it are two moments, and they never look alike. “Update to 1.8” means it’s out. “Restart to finish updating” means it’s installed, but qrouton is still running the old one.
 
 - Both sit above New session, and only one shows at a time. If a restart is waiting, it wins, even when a newer version is out.
-- The restart key has its own icon and the line “1.8 is installed” above it. It opens a panel when pressed, never by itself. On macOS it is also in the qrouton menu, and on Linux in the main menu.
+- The restart key has its own icon and stands alone, with “1.8 is installed” in its tooltip. It opens a panel when pressed, never by itself. On macOS it is also in the qrouton menu, and on Linux in the main menu.
 - The panel lists every session with something open: working first, then those that need you, then the rest. It stays up to date while it’s open. Pressing a row goes to that session. If nothing is running, there is no list.
-- Under the list are at most two lines of consequences. Agents are stopped, and their sessions reopen where they left off. Those that were working wait for you to continue. Shells and commands close for good. Leave out a line that has nothing to count, and mention cut-off work only when an agent is working.
+- Under the list are at most two lines of consequences. “5 agents will be stopped, and their sessions will reopen waiting for your input”, and “1 shell will close”. Helpers are counted but don’t come back, so the line names the sessions. Neither ends in a full stop. Leave out a line that has nothing to count.
+- No version is named under the title. Where a version is shown, a build without a release gives the first 8 characters of its hash.
 - Later is the stronger key and has the focus. It closes the panel, and the restart key stays. Enter never restarts.
 
 | Moment | What to show |

@@ -208,8 +208,8 @@ fn the_panel_lists_what_is_running_and_stays_current(cx: &mut TestAppContext) {
         assert!(said.contains(name) && said.contains(line), "{name}: {line}");
     }
     for line in [
-        "4 agents will be stopped. Their 3 sessions will reopen where they left off. Those that were working will wait for you to continue. What 2 of them are doing right now is cut off.",
-        "4 shells and commands will close, and won’t come back.",
+        "4 agents will be stopped, and their sessions will reopen waiting for your input",
+        "4 shells and commands will close",
     ] {
         assert!(said.contains(line), "{line}");
     }

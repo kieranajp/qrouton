@@ -323,13 +323,23 @@ impl Crumb {
     }
 }
 
+/// A session's crumb at a size of its own. Its crust hangs below its height.
+pub(crate) fn crumb(
+    name: &str,
+    size: (f32, f32),
+    pattern: f32,
+    face: u32,
+    crust: (f32, u32),
+) -> Div {
+    let crumb = Crumb::new(name);
+    crumb
+        .block(size, face, crust)
+        .child(div().size(units(pattern)).child(crumb.pattern()))
+}
+
 /// A session's crumb on a menu, whose colour would hide the usual tile.
 pub(crate) fn small_crumb(slug: &str) -> Div {
-    let crumb = Crumb::new(slug);
-    crumb
-        .block((24., 23.), EDGE, (KEY_DEPTH, STANDARD.edge))
-        .mb(units(3.))
-        .child(div().size(units(16.)).child(crumb.pattern()))
+    crumb(slug, (24., 23.), 16., EDGE, (KEY_DEPTH, STANDARD.edge)).mb(units(3.))
 }
 
 #[derive(Clone, Default)]

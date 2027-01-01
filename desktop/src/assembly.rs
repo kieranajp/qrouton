@@ -407,6 +407,14 @@ impl Workbench {
         });
     }
 
+    /// A refresh that came to nothing, for this reason.
+    pub(crate) fn sample_failed_refresh(&mut self, reason: &str, cx: &mut Context<Self>) {
+        self.assembly.dialog.as_ref().unwrap().update(cx, |d, _| {
+            d.repos.refreshing = false;
+            d.repos.refresh_error = reason.into();
+        });
+    }
+
     /// Records news of a clone, then ends the attempt if it `failed`.
     pub(crate) fn sample_progress(
         &mut self,

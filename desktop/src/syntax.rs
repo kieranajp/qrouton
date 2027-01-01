@@ -1,7 +1,9 @@
 use std::{ops::Range, sync::LazyLock};
-use syntect::parsing::{ParseState, Scope, ScopeStack, SyntaxSet};
+use syntect::parsing::{ParseState, Scope, ScopeStack, SyntaxReference, SyntaxSet};
 
 const MOST_LINES: usize = 2000;
+/// The longest file that is coloured.
+pub(crate) const MOST_FILE_LINES: usize = 10_000;
 const LONGEST_LINE: usize = 1000;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -77,18 +79,47 @@ fn token(stack: &ScopeStack) -> Option<Token> {
     None
 }
 
+/// What says how to read some code.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Code {
+    /// What a code block calls its language.
+    Block(String),
+    /// The name of a file, without its folder.
+    File(String),
+}
+
+impl Code {
+    fn most_lines(&self) -> usize {
+        match self {
+            Self::Block(_) => MOST_LINES,
+            Self::File(_) => MOST_FILE_LINES,
+        }
+    }
+
+    fn syntax(&self) -> Option<&'static SyntaxReference> {
+        let find = |name| SYNTAXES.find_syntax_by_token(known(name));
+        match self {
+            // D2 is drawn as a diagram.
+            Self::Block(language) if language.is_empty() || language.eq_ignore_ascii_case("d2") => {
+                None
+            }
+            Self::Block(language) => find(language),
+            Self::File(name) => find(name)
+                .or_else(|| find(name.rsplit_once('.')?.1))
+                .filter(|syntax| syntax.name != "Plain Text"),
+        }
+    }
+}
+
 /// Splits code into tokens, or returns nothing for code that stays in one colour.
 /// It is slow, so call it away from the main thread.
-pub(crate) fn read(language: &str, text: &str) -> Option<Lines> {
-    // D2 is drawn as a diagram.
-    if language.is_empty()
-        || language.eq_ignore_ascii_case("d2")
-        || text.lines().count() > MOST_LINES
+pub(crate) fn read(code: &Code, text: &str) -> Option<Lines> {
+    if text.lines().count() > code.most_lines()
         || text.lines().any(|line| line.chars().count() > LONGEST_LINE)
     {
         return None;
     }
-    let syntax = SYNTAXES.find_syntax_by_token(known(language))?;
+    let syntax = code.syntax()?;
     let mut state = ParseState::new(syntax);
     let mut stack = ScopeStack::new();
     text.lines()
@@ -136,11 +167,41 @@ fn known(language: &str) -> &str {
     }
 }
 
+#[cfg(test)]
+pub(crate) fn block(language: &str, text: &str) -> Option<Lines> {
+    read(&Code::Block(language.into()), text)
+}
+
+// A file that isn't recognised stays in one colour, and so does a huge one.
+#[test]
+fn files_are_known_by_their_whole_name_then_their_extension() {
+    let file = |name: &str, text: &str| read(&Code::File(name.into()), text);
+    for (name, text) in [
+        ("main.rs", "let a = 1; // b"),
+        ("Makefile", "# a"),
+        ("go.mod", "module a // b"),
+        ("CMakeLists.txt", "# a"),
+        ("Cargo.lock", "# a"),
+        ("Dockerfile", "# a"),
+        ("page.jsx", "// a"),
+    ] {
+        let lines = file(name, text).unwrap_or_else(|| panic!("{name} is not known"));
+        let comment = lines[0].iter().any(|(_, token)| *token == Token::Comment);
+        assert!(comment, "{name} {lines:?}");
+    }
+    for name in ["notes.txt", "LICENSE", "", "a.unheard-of"] {
+        assert_eq!(file(name, "let a = 1;"), None, "{name}");
+    }
+    let line = "let a = 1;\n";
+    assert!(file("main.rs", &line.repeat(MOST_LINES + 1)).is_some());
+    assert_eq!(file("main.rs", &line.repeat(MOST_FILE_LINES + 1)), None);
+}
+
 // Reading these would hold up the colours of the whole page, or fail.
 #[test]
 fn unknown_huge_and_minified_blocks_stay_plain() {
     let line = "let a = 1;\n";
-    assert!(read("rs", line).is_some());
+    assert!(block("rs", line).is_some());
     for (language, text) in [
         ("", line.into()),
         ("wat", line.into()),
@@ -149,7 +210,7 @@ fn unknown_huge_and_minified_blocks_stay_plain() {
         ("rs", line.repeat(MOST_LINES + 1)),
         ("rs", format!("{line}{}", "a".repeat(LONGEST_LINE + 1))),
     ] {
-        assert_eq!(read(language, &text), None, "{language} {}", text.len());
+        assert_eq!(block(language, &text), None, "{language} {}", text.len());
     }
 }
 
@@ -157,7 +218,7 @@ fn unknown_huge_and_minified_blocks_stay_plain() {
 #[test]
 fn ranges_fall_on_character_boundaries_in_unicode_code() {
     let text = "// é 中\r\nlet β = \"Å🦀\"; // e\u{301}\r\n\r\nfn ü() -> u32 { 42 }";
-    let lines = read("rs", text).unwrap();
+    let lines = block("rs", text).unwrap();
     assert_eq!(lines.len(), text.lines().count());
     let found: Vec<_> = text
         .lines()
@@ -197,7 +258,7 @@ fn common_languages_and_their_other_names_are_read() {
         ("html", "<p>a</p>", Token::Type),
         ("php", "<?php return null;", Token::Constant),
     ] {
-        let lines = read(language, text).unwrap();
+        let lines = block(language, text).unwrap();
         assert!(
             lines[0].iter().any(|(_, token)| *token == want),
             "{language}"

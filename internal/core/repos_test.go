@@ -1,9 +1,14 @@
 package core
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"log"
+	"os"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -297,6 +302,34 @@ func TestARefreshCancelsThePriorOne(t *testing.T) {
 	case <-firstCtx.Done():
 	case <-time.After(time.Second):
 		t.Fatal("the superseded refresh's context is still live")
+	}
+}
+
+// Catches a failure that only the window saw, and noise from a refresh that was replaced or stopped.
+func TestEachOwnerThatFailsARefreshIsLoggedOnce(t *testing.T) {
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	fake := newFakeGitHub()
+	fake.fails = map[string]error{"acme": errors.New("502 from GitHub"), "other": errors.New("no such owner")}
+	repos, finished, _ := testRepositories(t, []string{"acme", "other", "fine"}, fake)
+
+	gen := repos.Refresh()
+	<-finished
+	for _, want := range []string{"acme could not be refreshed: 502 from GitHub", "other could not be refreshed: no such owner"} {
+		if got := strings.Count(logged.String(), want); got != 1 {
+			t.Fatalf("logged %q %d times:\n%s", want, got, logged.String())
+		}
+	}
+	if got := strings.Count(logged.String(), "\n"); got != 2 {
+		t.Fatalf("logged %d lines for two failures:\n%s", got, logged.String())
+	}
+
+	logged.Reset()
+	repos.push(gen-1, github.RefreshMsg{Owner: "acme", State: github.RefreshFailed, Err: errors.New("late")})
+	repos.push(gen, github.RefreshMsg{Owner: "acme", State: github.RefreshFailed, Err: fmt.Errorf("github: %w", context.Canceled)})
+	if logged.Len() != 0 {
+		t.Fatalf("logged a refresh that was replaced or stopped:\n%s", logged.String())
 	}
 }
 

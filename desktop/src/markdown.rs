@@ -250,8 +250,57 @@ impl Block {
     }
 }
 
-/// A code block's language and text.
-pub(crate) type Snippet = (String, String);
+/// A code block's language, or a file's name, and its text.
+pub(crate) type Snippet = (syntax::Code, String);
+
+/// A file that isn't Markdown, with a row for each of its lines.
+pub(crate) struct Listing {
+    snippet: Snippet,
+    pub rows: Vec<Block>,
+}
+
+impl Listing {
+    pub fn new(name: &str, text: &str, rows: Vec<Block>) -> Self {
+        Self {
+            snippet: (syntax::Code::File(name.into()), text.into()),
+            rows,
+        }
+    }
+
+    /// Keeps the colours above and below an edit while the file is read again.
+    pub fn resume(&self, old: &Self) {
+        if self.snippet.0 != old.snippet.0 {
+            return;
+        }
+        let keep = |(new, old): (&Block, &Block)| {
+            let (Some(new), Some(old)) = (new.cells.first(), old.cells.first()) else {
+                return false;
+            };
+            let same = new.text == old.text;
+            if same {
+                new.tokens.replace(old.tokens.borrow().clone());
+            }
+            same
+        };
+        let (new, old) = (self.rows.iter(), old.rows.iter());
+        if !new.clone().zip(old.clone()).all(keep) {
+            _ = new.rev().zip(old.rev()).all(keep);
+        }
+    }
+}
+
+/// The code in a page or a file, with its rows from the first line on.
+fn snippets<'a>(
+    page: &'a [Block],
+    file: Option<&'a Listing>,
+) -> impl Iterator<Item = (Snippet, &'a [Block])> {
+    let blocks = page.iter().enumerate().filter_map(move |(i, block)| {
+        let text = block.copy.as_ref().filter(|_| !block.language.is_empty())?;
+        let code = syntax::Code::Block(block.language.clone());
+        Some(((code, text.clone()), &page[i..]))
+    });
+    blocks.chain(file.map(|file| (file.snippet.clone(), &file.rows[..])))
+}
 
 /// The colours of the code that is on show. Nothing stands for code that is still being read.
 #[derive(Default)]
@@ -259,12 +308,13 @@ pub(crate) struct Inks(HashMap<Snippet, Option<syntax::Lines>>);
 
 impl Inks {
     /// Forgets code that is no longer in `pages`, and returns what has yet to be read.
-    pub fn want<'a>(&mut self, pages: impl Iterator<Item = &'a [Block]>) -> Vec<Snippet> {
+    pub fn want<'a>(
+        &mut self,
+        pages: impl Iterator<Item = (&'a [Block], Option<&'a Listing>)>,
+    ) -> Vec<Snippet> {
         let mut kept = HashMap::new();
         let mut unread = Vec::new();
-        for block in pages.flatten().filter(|b| !b.language.is_empty()) {
-            let Some(text) = &block.copy else { continue };
-            let snippet = (block.language.clone(), text.clone());
+        for (snippet, _) in pages.flat_map(|(page, file)| snippets(page, file)) {
             if kept.contains_key(&snippet) {
                 continue;
             }
@@ -295,16 +345,16 @@ impl Inks {
         self.0.len()
     }
 
-    pub fn paint(&self, page: &[Block]) {
-        for (i, block) in page.iter().enumerate() {
-            let Some(text) = &block.copy else { continue };
-            let snippet = (block.language.clone(), text.clone());
+    pub fn paint(&self, page: &[Block], file: Option<&Listing>) {
+        for (snippet, rows) in snippets(page, file) {
             let Some(Some(lines)) = self.0.get(&snippet) else {
                 continue;
             };
-            for ((row, line), tokens) in page[i..].iter().zip(text.lines()).zip(lines) {
+            // Code that stays in one colour has no lines here.
+            let lines = lines.iter().map(Some).chain(std::iter::repeat(None));
+            for ((row, line), tokens) in rows.iter().zip(snippet.1.lines()).zip(lines) {
                 if let Some(cell) = row.cells.first().filter(|cell| cell.text == line) {
-                    cell.tokens.replace(tokens.clone());
+                    cell.tokens.replace(tokens.cloned().unwrap_or_default());
                 }
             }
         }

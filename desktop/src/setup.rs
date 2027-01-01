@@ -9,13 +9,14 @@ pub(crate) use placement::Placement;
 use crate::{
     machine::Here,
     session::{Mode, Rpc, State, request::Failure},
+    svg::Drawing,
     theme::*,
     ui::{self, Button, Control, KeySize},
     window::Workbench,
 };
 use gpui::{
     App, ClipboardItem, Context, Div, Entity, EventEmitter, FocusHandle, FontWeight, KeyDownEvent,
-    PathPromptOptions, Window, div, prelude::*, rgb,
+    PathPromptOptions, RenderImage, Window, div, prelude::*, rgb,
 };
 use owners::{Owner, Owners};
 use qrouton_rpc::v1::{
@@ -24,7 +25,7 @@ use qrouton_rpc::v1::{
     settings_service_client::SettingsServiceClient,
 };
 use stack::Stack;
-use std::time::Instant;
+use std::{sync::Arc, time::Instant};
 use tonic::Status;
 
 pub(crate) fn request<
@@ -258,7 +259,12 @@ pub struct Setup {
     loaded: bool,
     busy: bool,
     error: Option<String>,
+    /// The logo, and the width in device pixels it was drawn for.
+    logo: Option<(f32, Arc<RenderImage>)>,
 }
+
+/// The width and height of the logo.
+const LOGO: (f32, f32) = (156., 40.);
 
 impl Setup {
     fn new(rpc: Rpc, epoch: u64, welcome: bool, cx: &mut Context<Self>) -> Self {
@@ -287,11 +293,24 @@ impl Setup {
             loaded: false,
             busy: false,
             error: None,
+            logo: None,
         };
         if welcome {
             this.read_settings(cx)
         }
         this
+    }
+    fn logo(&mut self, window: &Window, cx: &mut App) -> Option<Arc<RenderImage>> {
+        let width = f32::from(pixels(window, LOGO.0)) * window.scale_factor();
+        if self.logo.as_ref().is_none_or(|(drawn, _)| *drawn != width) {
+            let image = Drawing::parse(include_str!("../assets/lockup.svg"))
+                .ok()?
+                .image(width)?;
+            if let Some((_, old)) = self.logo.replace((width, image)) {
+                cx.drop_image(old, None);
+            }
+        }
+        self.logo.as_ref().map(|(_, image)| image.clone())
     }
     fn read_settings(&mut self, cx: &mut Context<Self>) {
         self.busy = true;
@@ -755,7 +774,12 @@ impl Render for Setup {
                 .on_key_down(cx.listener(Self::key))
                 .into_any_element();
         }
-        let narrow = window.viewport_size().width < pixels(window, 790.);
+        let view = window.viewport_size();
+        let (width, height) = (
+            view.width / pixels(window, 1.),
+            view.height / pixels(window, 1.),
+        );
+        let narrow = width < 790.;
         let base = crate::ui::dialog(
             crate::ui::scrim().flex_col(),
             "setup",
@@ -767,7 +791,7 @@ impl Render for Setup {
         .items_center()
         .on_key_down(cx.listener(Self::key));
         let (head, body) = scene::PAGES[self.page];
-        let marks = row().flex_1().children((0..scene::PAGES.len()).map(|i| {
+        let marks = row().flex_none().children((0..scene::PAGES.len()).map(|i| {
             let style = if i == self.page { PRIMARY } else { STANDARD };
             div()
                 .w(units(16.))
@@ -786,22 +810,31 @@ impl Render for Setup {
             strings::NEXT
         };
         let button = Control::button("setup-next", next, Button::Primary).size(KeySize::Form);
+        // The keys go under the marks when a narrow window has no room beside them.
         let footer = row()
             .flex_none()
+            .flex_wrap()
+            .gap_y(units(12.))
             .py(units(18.))
             .child(marks)
-            .when(self.page > 0, |d| {
-                d.child(
-                    Control::button("setup-back", strings::BACK, Button::Neutral)
-                        .size(KeySize::Form)
-                        .on_activate(cx.listener(|this, _, _, cx| this.advance(true, cx))),
-                )
-            })
-            .child(if self.busy {
-                button.busy()
-            } else {
-                button.on_activate(cx.listener(|this, _, _, cx| this.advance(false, cx)))
-            });
+            .child(
+                row()
+                    .flex_none()
+                    .ml_auto()
+                    .when(self.page > 0, |d| {
+                        d.child(
+                            Control::button("setup-back", strings::BACK, Button::Neutral)
+                                .size(KeySize::Form)
+                                .on_activate(cx.listener(|this, _, _, cx| this.advance(true, cx))),
+                        )
+                    })
+                    .child(if self.busy {
+                        button.busy()
+                    } else {
+                        button.on_activate(cx.listener(|this, _, _, cx| this.advance(false, cx)))
+                    }),
+            );
+        let logo = (self.page == 0).then(|| self.logo(window, cx)).flatten();
         let story = self.page < 2;
         let mut panel = column()
             .w(units(920.))
@@ -822,15 +855,23 @@ impl Render for Setup {
                     .flex_1()
                     .id("tour-scroll")
                     .overflow_y_scroll()
-                    .pt(units(if story { 24. } else { 36. }))
+                    .pt(units(match story {
+                        true if height < scene::SHORT => 12.,
+                        true => 24.,
+                        false => 36.,
+                    }))
                     .gap(units(11.))
                     .when(self.page == 0, |d| {
                         d.child(
-                            row()
-                                .gap(units(12.))
+                            div()
+                                .id("wordmark")
+                                .role(gpui::Role::Image)
+                                .aria_label("qrouton")
+                                .flex_none()
+                                .w(units(LOGO.0))
+                                .h(units(LOGO.1))
                                 .mb(units(6.))
-                                .child(mark_at(36.))
-                                .child(heading(Metrics(36., 40.)).child("qrouton")),
+                                .children(logo.map(|image| gpui::img(image).size_full())),
                         )
                     })
                     .child(tight(title()).child(head))
@@ -842,7 +883,7 @@ impl Render for Setup {
             })
             .child(footer);
         let content = crate::ui::raised_panel().flex_1();
-        if narrow || window.viewport_size().height < pixels(window, 460.) {
+        if narrow || height < 490. {
             panel = panel.child(content.child(details))
         } else {
             let now = cx.background_executor().now();
@@ -856,7 +897,7 @@ impl Render for Setup {
             if t < end || self.page == 2 && self.stack.moving(now) {
                 window.request_animation_frame()
             }
-            let stage = scene::stage(self.page, t.min(end), &self.stack, now);
+            let stage = scene::stage(self.page, t.min(end), (width, height), &self.stack, now);
             panel = panel.child(if story {
                 content.child(stage).child(details)
             } else {
@@ -898,9 +939,9 @@ impl Setup {
         this
     }
 
-    /// The third step, `ms` into its scene.
-    pub(crate) fn sample_landing(rpc: Rpc, ms: u64, cx: &mut Context<Self>) -> Self {
-        let mut this = Self::sample(rpc, 2, cx);
+    /// A step, `ms` into its scene.
+    pub(crate) fn sample_landing(rpc: Rpc, page: usize, ms: u64, cx: &mut Context<Self>) -> Self {
+        let mut this = Self::sample(rpc, page, cx);
         cx.set_reduce_motion(false);
         let now = cx.background_executor().now();
         this.started = now.checked_sub(std::time::Duration::from_millis(ms));

@@ -373,19 +373,34 @@ impl Dialog {
                     .when(self.repos.refreshing, |el| {
                         el.child(secondary().child(strings::REFRESHING))
                     })
+                    .when(
+                        !self.repos.refreshing && !self.repos.refresh_error.is_empty(),
+                        |el| {
+                            let reason = &self.repos.refresh_error;
+                            el.child(
+                                secondary()
+                                    .id("repos-refresh-failed")
+                                    .debug_selector(|| "repos-refresh-failed".into())
+                                    .role(gpui::Role::Alert)
+                                    .aria_label(format!("{}. {reason}", strings::NOT_REFRESHED))
+                                    .tip(reason.clone())
+                                    .flex()
+                                    .flex_none()
+                                    .items_center()
+                                    .gap(units(7.))
+                                    .whitespace_nowrap()
+                                    .text_color(rgb(GOLD))
+                                    .child(icon(Icon::Warning, GOLD).size(units(13.)))
+                                    .child(strings::NOT_REFRESHED),
+                            )
+                        },
+                    )
                     .child(if self.repos.refreshing {
                         refresh.disabled()
                     } else {
                         bind(cx, refresh, Dialog::refresh_repos)
                     }),
             );
-        if !self.repos.refresh_error.is_empty() {
-            content = content.child(
-                secondary()
-                    .text_color(rgb(GOLD))
-                    .child(self.repos.refresh_error.clone()),
-            );
-        }
         let picks = &self.repos.input.repos;
         let mut list = column()
             .id("repository-list")
