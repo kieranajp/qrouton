@@ -110,6 +110,16 @@ servers with no desktop.
 - [Design decisions](docs/decisions.md)
 - [Contribute](AGENTS.md)
 
+## Licence
+
+Copyright © 2026 Kieran Patel.
+
+qrouton is free software under the [GNU GPL](LICENSE), version 3 or later.
+You can use it, change it and share it. If you share a changed version, you
+have to share its source under the GPL too.
+
+The bundled fonts have [their own licences](desktop/assets/fonts/).
+
 ## Why “qrouton”?
 
 It’s based on a workflow called QRSPI, which stands for questions, research,
