@@ -1,9 +1,18 @@
 use super::*;
-use std::collections::BTreeMap;
 
-type Overrides = BTreeMap<String, Vec<String>>;
+/// An empty text has no commands of its own.
+pub(super) fn json(values: &Overrides) -> String {
+    if values.is_empty() {
+        return String::new();
+    }
+    serde_json::to_string_pretty(values).unwrap_or_default()
+}
 
-fn parse(raw: &str) -> Result<Overrides, ()> {
+pub(super) fn joined(args: &[String]) -> String {
+    shlex::try_join(args.iter().map(String::as_str)).unwrap_or_default()
+}
+
+pub(super) fn parse(raw: &str) -> Result<Overrides, ()> {
     if raw.trim().is_empty() {
         return Ok(Overrides::new());
     }
@@ -24,28 +33,33 @@ fn parse(raw: &str) -> Result<Overrides, ()> {
 pub(super) struct Commands {
     pub(super) raw: Entity<Input>,
     pub(super) fields: Vec<(String, Entity<Input>)>,
-    advanced: bool,
+    pub(super) advanced: bool,
+    /// What the user last saw saved, for the fields and for the box.
+    pub(super) seen: Overrides,
+    pub(super) raw_seen: String,
 }
 impl Commands {
+    pub(super) fn field(runner: &v1::RunnerLegend, cx: &mut App) -> Entity<Input> {
+        let hint = match runner.default_command.as_str() {
+            "" => DEFAULT.to_owned(),
+            command => command.to_owned(),
+        };
+        cx.new(|cx| Input::setting(START, String::new(), cx).hint(hint))
+    }
     pub(super) fn new(base: &v1::SettingsView, cx: &mut App) -> Self {
         let raw =
             cx.new(|cx| Input::new(strings::START_COMMANDS, base.launch.clone(), cx).multiline());
         let fields = base
             .runners
             .iter()
-            .map(|runner| {
-                let hint = match runner.default_command.as_str() {
-                    "" => DEFAULT.to_owned(),
-                    command => command.to_owned(),
-                };
-                let field = cx.new(|cx| Input::setting(START, String::new(), cx).hint(hint));
-                (runner.id.clone(), field)
-            })
+            .map(|runner| (runner.id.clone(), Self::field(runner, cx)))
             .collect();
         let mut commands = Self {
             raw,
             fields,
             advanced: true,
+            seen: Overrides::new(),
+            raw_seen: base.launch.clone(),
         };
         commands.toggle(cx);
         commands
@@ -62,13 +76,25 @@ impl Commands {
                 };
                 field.update(cx, |field, cx| field.set(command, cx))
             }
+            self.seen = parse(&self.raw_seen).unwrap_or_default();
         } else {
             let Ok(value) = self.value(cx) else { return };
             self.raw.update(cx, |e, cx| e.set(value, cx));
+            // A field may hold a value that another window has changed since.
+            let mut seen = parse(&self.raw_seen).unwrap_or_default();
+            for (id, _) in &self.fields {
+                match self.seen.get(id) {
+                    Some(args) => _ = seen.insert(id.clone(), args.clone()),
+                    None => _ = seen.remove(id),
+                }
+            }
+            if parse(&self.raw_seen).as_ref() != Ok(&seen) {
+                self.raw_seen = json(&seen);
+            }
         }
         self.advanced = !self.advanced;
     }
-    fn args(field: &Entity<Input>, cx: &App) -> Result<Option<Vec<String>>, ()> {
+    pub(super) fn args(field: &Entity<Input>, cx: &App) -> Result<Option<Vec<String>>, ()> {
         let input = field.read(cx).text();
         if input.is_empty() {
             return Ok(None);
@@ -98,16 +124,14 @@ impl Commands {
         }
         if values == original {
             Ok(raw.into())
-        } else if values.is_empty() {
-            Ok(String::new())
         } else {
-            serde_json::to_string_pretty(&values).map_err(|_| ())
+            Ok(json(&values))
         }
     }
 }
 impl Settings {
     pub(super) fn profiles(&mut self, cx: &mut Context<Self>) {
-        if !self.writable() || self.accounts.saving {
+        if !self.rpc.active() || self.accounts.saving {
             return;
         }
         let ticket = self.accounts.next_probe();
@@ -124,7 +148,7 @@ impl Settings {
                     .view)
             },
             move |this, r, cx| {
-                if !this.accounts.current(ticket) || !this.writable() {
+                if !this.accounts.current(ticket) || !this.rpc.active() {
                     return;
                 }
                 match r {
@@ -153,7 +177,7 @@ impl Settings {
                             .statuses)
                     },
                     move |this, result, _| {
-                        if this.accounts.current(ticket) && this.writable() {
+                        if this.accounts.current(ticket) && this.rpc.active() {
                             match result {
                                 Ok(statuses) => this.statuses = Some(statuses),
                                 Err(e) => this.profile_error = Some(e),
@@ -211,7 +235,10 @@ impl Settings {
             let field = &f.commands.fields[index].1;
             let custom = !field.read(cx).text().is_empty();
             let invalid = !f.commands.advanced && Commands::args(field, cx).is_err();
-            let (summary, out) = if self.accounts.editing(&runner.id) {
+            let target = Target::Command(runner.id.clone());
+            let (summary, out) = if self.troubled(&target) {
+                (NOT_SAVED.into(), true)
+            } else if self.accounts.editing(&runner.id) {
                 (RESUME_PROFILE.into(), false)
             } else if invalid {
                 (ARGS_ERROR.into(), true)
@@ -277,12 +304,13 @@ impl Settings {
                 if !f.commands.advanced {
                     let mut line = row().child(div().flex_1().child(START));
                     if custom {
-                        let target = field.clone();
+                        let (own, target) = (field.clone(), target.clone());
                         line = line.child(
                             Control::button(("reset-command", index), RESET, Button::Neutral)
-                                .on_activate(move |_, _, cx| {
-                                    target.update(cx, |field, cx| field.set(String::new(), cx))
-                                })
+                                .on_activate(cx.listener(move |this, _, _, cx| {
+                                    own.update(cx, |field, cx| field.set(String::new(), cx));
+                                    this.commit(&target, true, cx);
+                                }))
                                 .reveal(self.scroll()),
                         )
                     }
@@ -293,7 +321,8 @@ impl Settings {
                             .gap(units(6.))
                             .child(line)
                             .child(mono(row()).child(field.clone()))
-                            .when(invalid, |d| d.child(warning(ARGS_ERROR))),
+                            .when(invalid, |d| d.child(warning(ARGS_ERROR)))
+                            .children(self.trouble(&target, cx)),
                     );
                 }
                 body = body.child(pane);
@@ -308,8 +337,12 @@ impl Settings {
                     key.disabled()
                 } else {
                     key.on_activate(cx.listener(|this, _, _, cx| {
+                        this.commit_all(cx);
                         if let Some(f) = &mut this.form {
                             f.commands.toggle(cx);
+                            // The box now holds what the fields could not save.
+                            this.troubles
+                                .retain(|t| !matches!(t.target, Target::Command(_)));
                             cx.notify()
                         }
                     }))
@@ -326,6 +359,7 @@ impl Settings {
                     }),
             )
         }
+        body = body.children(self.trouble(&Target::Json, cx));
         body
     }
 }
@@ -347,7 +381,7 @@ fn overrides_preserve_unknown_commands_quoted_and_empty_arguments_and_reject_ope
             ..Default::default()
         };
         let mut f = Form::new(view.clone(), cx);
-        assert_eq!(f.draft(cx), input_from(&view));
+        assert!(f.unsaved(cx).is_empty());
         let commands = &mut f.commands;
         commands.fields[1]
             .1
@@ -396,9 +430,9 @@ fn a_default_command_is_shown_and_never_saved(cx: &mut gpui::TestAppContext) {
             let field = field.1.read(cx);
             assert_eq!((field.text(), field.placeholder()), ("", hint));
         }
-        assert_eq!(f.draft(cx), input_from(&view));
+        assert!(f.unsaved(cx).is_empty());
         f.commands.toggle(cx);
         f.commands.toggle(cx);
-        assert_eq!(f.draft(cx), input_from(&view));
+        assert!(f.unsaved(cx).is_empty());
     })
 }

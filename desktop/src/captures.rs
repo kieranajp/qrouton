@@ -5,7 +5,10 @@ use crate::{
     machine::Machine,
     machines::Halt,
     session::{self, ChoiceResult, Mode, Rpc, State, View},
-    session_menu::{Operation, Request},
+    session_menu::{
+        Operation, Request,
+        clean_up::{Check, Found, Stage},
+    },
     settings::Settings,
     setup::Setup,
     slides, strings,
@@ -1663,40 +1666,96 @@ fn clean_up() {
         view.chrome.sessions[3].name = "Settle ledger rounding".into();
         view
     };
-    let many = || (1..=12).map(|n| format!("ledger-service-{n}")).collect();
-    let ask = |check: Result<Vec<String>, String>| {
+    let ask = |stage: fn(&mut Request), check: Check| {
         move |this: &mut Workbench, _: &mut Window, cx: &mut Context<Workbench>| {
-            this.confirm_action(
-                Decision::Session(Request {
-                    slug: "webhook-retries".into(),
-                    operation: Operation::Clean,
-                    check: Some(check.clone()),
-                }),
-                cx,
-            )
+            let mut request = Request::new("webhook-retries".into(), Operation::Clean);
+            request.check = Some(check.clone());
+            stage(&mut request);
+            this.confirm_action(Decision::Session(request), cx);
         }
     };
-    window(
-        "clean-up",
-        view,
-        ask(Ok(vec!["webhooks".into(), "provider-sdk".into()])),
-    );
-    window("clean-up-many", view, ask(Ok(many())));
-    window("clean-up-failed", view, ask(Err("offline".into())));
-    let wheel = Pointer {
-        x: 720.,
-        y: 460.,
-        pressed: false,
-        carried: None,
-        wheel: -100.,
-        rest: Duration::ZERO,
+    let repo = |name: &str, total, files: &[(&str, &str)]| v1::UncommittedRepository {
+        name: name.into(),
+        total,
+        files: files
+            .iter()
+            .map(|(state, path)| v1::UncommittedFile {
+                path: (*path).into(),
+                state: (*state).into(),
+            })
+            .collect(),
     };
-    draw(
-        "clean-up-scrolled",
-        &SIZES[1..2],
-        Some(wheel),
+    let found = |changes: Vec<v1::UncommittedRepository>, unchecked: &[&str]| {
+        Ok(Found {
+            repositories: changes.iter().map(|repo| repo.name.clone()).collect(),
+            changes,
+            unchecked: unchecked.iter().map(|name| (*name).into()).collect(),
+            state: "sample".into(),
+        })
+    };
+    let few = || {
+        vec![
+            repo(
+                "harbour/ledger",
+                2,
+                &[
+                    ("changed", "settle/round.go"),
+                    ("new", "settle/round_test.go"),
+                ],
+            ),
+            repo(
+                "harbour/payments-api",
+                1,
+                &[("changed", "refunds/amount.go")],
+            ),
+        ]
+    };
+    let many = || {
+        let files = [
+            ("changed", "settle/round.go"),
+            ("deleted", "settle/legacy/half_even.go"),
+            (
+                "new",
+                "settle/testdata/exports/2026/quarter-four/rounding-differences-by-currency.csv",
+            ),
+        ];
+        vec![
+            repo("harbour/ledger", 212, &files),
+            repo("harbour/payments-api", 61, &files),
+            repo("harbour/merchant-web", 24, &files),
+            repo("harbour/infra", 3, &files),
+        ]
+    };
+    let asks: fn(&mut Request) = |_| ();
+    window("clean-up-files", view, ask(asks, found(few(), &[])));
+    window("clean-up-folded", view, ask(asks, found(many(), &[])));
+    window(
+        "clean-up-open",
         view,
-        ask(Ok(many())),
+        ask(
+            |request| request.clean.unfold("harbour/ledger"),
+            found(many(), &[]),
+        ),
+    );
+    window(
+        "clean-up-unchecked",
+        view,
+        ask(asks, found(few(), &["harbour/webhooks"])),
+    );
+    window(
+        "clean-up-failed",
+        view,
+        ask(
+            |request| {
+                request.clean.turn(Stage::Failed {
+                    reason:
+                        "remove harbour/ledger worktree after git cleanup failed: permission denied"
+                            .into(),
+                    unheard: false,
+                })
+            },
+            found(few(), &[]),
+        ),
     );
 }
 
@@ -1816,16 +1875,65 @@ fn forms() {
             this.sample_pick("harbour/ledger", cx);
         },
     );
-    window("switch-to-guided", view, |this, _, cx| {
-        this.switch_guided(cx);
-        this.sample_picker(repositories(), session(), cx);
-    });
     window("move-documents", view, |this, _, cx| {
         this.setup = Some(cx.new(|cx| Setup::sample_move(rpc.clone(), false, cx)));
     });
     window("move-documents-left", view, |this, _, cx| {
         this.setup = Some(cx.new(|cx| Setup::sample_move(rpc.clone(), true, cx)));
     });
+}
+
+#[test]
+#[ignore]
+fn switch_to_guided() {
+    let (_runtime, rpc) = offline();
+    let sizes = [(760., 874., 100), (1440., 874., 100)];
+    let phase = |phase: &'static str, error: &'static str| {
+        let rpc = rpc.clone();
+        move || {
+            let mut view = View {
+                rpc: Some(rpc.clone()),
+                ..overview_view()
+            };
+            view.chrome.mode = "ASSISTANT".into();
+            view.chrome.guided = (!phase.is_empty()).then(|| v1::GuidedSwitch {
+                phase: phase.into(),
+                error: error.into(),
+            });
+            view
+        }
+    };
+    let held = |id: &str, role: &str| v1::HeldRepo {
+        id: id.into(),
+        role: role.into(),
+        ..Default::default()
+    };
+    let refusal = "The agent is still working. Wait for it to finish, then try again.";
+    for (name, error) in [("dialog", ""), ("refused", refusal)] {
+        let name = format!("guided-{name}");
+        draw(&name, &sizes, None, phase("", ""), |this, _, cx| {
+            this.switch_guided(cx);
+            let held = vec![
+                held("harbour/payments-api", "editing"),
+                held("harbour/webhooks", "reference"),
+            ];
+            this.sample_picker(repositories(), held, cx);
+            this.sample_refusal(error, cx);
+        });
+    }
+    for (name, view) in [
+        ("writing", phase("writing", "")),
+        ("switching", phase("switching", "")),
+        (
+            "failed",
+            phase(
+                "failed",
+                "git clone: Permission denied (publickey). Could not read from the remote repository.",
+            ),
+        ),
+    ] {
+        draw(&format!("guided-{name}"), &sizes, None, view, |_, _, _| ());
+    }
 }
 
 #[test]
@@ -1943,6 +2051,42 @@ fn settings() {
                     )
                 },
                 |_, _, _| (),
+                None,
+            );
+        }
+    }
+}
+
+/// What a change leaves behind: saved, refused, waiting for a restart, or undone.
+#[test]
+#[ignore]
+fn settings_changes() {
+    let (_runtime, rpc) = offline();
+    for (page, name) in [
+        (0, "saved"),
+        (0, "refused"),
+        (3, "blocked"),
+        (3, "ready"),
+        (5, "undo"),
+        (5, "new"),
+    ] {
+        for (width, scale) in [(920., 100), (640., 100), (920., 150)] {
+            let view = v1::SettingsView {
+                root: "~/work".into(),
+                editor: "code --wait {path}".into(),
+                chime: true,
+                stickers: base().chrome.stickers,
+                ..Default::default()
+            };
+            capture(
+                &format!("settings-change-{name}"),
+                (width, 690., scale),
+                |window, cx| {
+                    let scale = scale as f32 / 100.;
+                    let owner = gpui::WeakEntity::new_invalid();
+                    Settings::sample(owner, rpc.clone(), page, scale, view, window, cx)
+                },
+                |settings, _, cx| settings.sample_change(name, cx),
                 None,
             );
         }
@@ -2084,6 +2228,32 @@ fn first_run() {
         },
         |this, _, cx| {
             this.setup = Some(cx.new(|cx| Setup::sample_without_agents(rpc.clone(), cx)));
+        },
+    );
+    for (name, state, check) in [
+        ("signed-out", "signed-out", ""),
+        ("no-cli", "missing", ""),
+        ("typed", "cli", "valid"),
+    ] {
+        window(
+            &format!("first-run-{name}"),
+            || View {
+                rpc: Some(rpc.clone()),
+                ..base()
+            },
+            |this, _, cx| {
+                this.setup = Some(cx.new(|cx| Setup::sample_github(rpc.clone(), state, check, cx)));
+            },
+        );
+    }
+    window(
+        "first-run-landing",
+        || View {
+            rpc: Some(rpc.clone()),
+            ..base()
+        },
+        |this, _, cx| {
+            this.setup = Some(cx.new(|cx| Setup::sample_landing(rpc.clone(), 570, cx)));
         },
     );
 }

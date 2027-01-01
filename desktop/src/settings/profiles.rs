@@ -191,9 +191,8 @@ impl Login {
 
 impl Settings {
     fn can_manage(&self) -> bool {
-        self.writable()
+        self.rpc.active()
             && !self.installing
-            && self.recovery.pending.is_none()
             && !self.accounts.saving
             && self.accounts.login.is_none()
             && !self.accounts.uncertain
@@ -627,6 +626,8 @@ impl Settings {
                         }
                     }
                 }
+                // Closing may have waited for this.
+                this.pump(cx);
             },
         );
         cx.notify()
@@ -1041,7 +1042,8 @@ mod tests {
         })
     }
 
-    // Catches an account changed in Settings that the form is never told about.
+    // Catches an account changed in Settings that the form is never told about, and a
+    // close that waits for good once the change has failed.
     #[gpui::test]
     fn an_account_change_reaches_the_open_draft(cx: &mut gpui::TestAppContext) {
         let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -1060,12 +1062,16 @@ mod tests {
                 s.profile_for_test("Client", window, cx);
                 s.submit_profile(cx);
                 assert!(s.accounts.saving);
+                assert!(!s.allow_close(cx) && !s.discard);
             })
             .unwrap();
         for _ in 0..400 {
             std::thread::sleep(std::time::Duration::from_millis(10));
             cx.run_until_parked();
             if bench.asked(cx) != asked {
+                // The name typed is the one it had, so there is nothing to ask about.
+                let open = handle.update(cx, |_, _, _| ()).is_ok();
+                assert!(!open, "closing never went on after the save");
                 return;
             }
         }

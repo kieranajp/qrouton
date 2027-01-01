@@ -59,7 +59,7 @@ impl Settings {
     ) {
         if self.page == Page::Folders
             && self.rpc.same_connection(rpc)
-            && self.writable()
+            && self.rpc.active()
             && self.download.accept(&status.state)
         {
             self.next_probe();
@@ -82,7 +82,7 @@ impl Settings {
                     Button::Primary
                 },
             );
-            if self.writable() {
+            if self.rpc.active() {
                 key.on_activate(cx.listener(move |this, _, _, cx| this.search(operation, cx)))
                     .reveal(self.scroll())
             } else {

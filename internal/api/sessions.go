@@ -69,16 +69,40 @@ func (s *sessionService) CopyAsset(ctx context.Context, req *qroutonv1.SessionSe
 	return &qroutonv1.SessionServiceCopyAssetResponse{}, s.sessions.CopyAsset(s.remote.caller(ctx), req.GetSlug(), req.GetPath())
 }
 
-func (s *sessionService) Uncommitted(_ context.Context, req *qroutonv1.SessionServiceUncommittedRequest) (*qroutonv1.SessionServiceUncommittedResponse, error) {
-	dirty, err := s.sessions.Uncommitted(req.GetSlug())
+func (s *sessionService) Uncommitted(ctx context.Context, req *qroutonv1.SessionServiceUncommittedRequest) (*qroutonv1.SessionServiceUncommittedResponse, error) {
+	if !req.GetFiles() {
+		dirty, err := s.sessions.Uncommitted(req.GetSlug())
+		if err != nil {
+			return nil, err
+		}
+		return &qroutonv1.SessionServiceUncommittedResponse{Repositories: dirty}, nil
+	}
+	found, err := s.sessions.Changes(ctx, req.GetSlug())
 	if err != nil {
 		return nil, err
 	}
-	return &qroutonv1.SessionServiceUncommittedResponse{Repositories: dirty}, nil
+	reply := &qroutonv1.SessionServiceUncommittedResponse{State: found.State, Unchecked: found.Unchecked}
+	for _, repo := range found.Repos {
+		reply.Repositories = append(reply.Repositories, repo.Name)
+		reply.Changes = append(reply.Changes, &qroutonv1.UncommittedRepository{
+			Name: repo.Name, Total: int32(repo.Total), Files: each(repo.Files, uncommittedFile),
+		})
+	}
+	return reply, nil
 }
 
+func uncommittedFile(file session.UncommittedFile) *qroutonv1.UncommittedFile {
+	return &qroutonv1.UncommittedFile{Path: file.Path, State: string(file.State)}
+}
+
+// Cleanup runs to the end even when its caller goes, as a session half deleted
+// helps nobody.
 func (s *sessionService) Cleanup(_ context.Context, req *qroutonv1.SessionServiceCleanupRequest) (*qroutonv1.SessionServiceCleanupResponse, error) {
-	return &qroutonv1.SessionServiceCleanupResponse{}, s.sessions.Cleanup(req.GetSlug())
+	confirmed := core.Confirmed{State: req.GetState(), Unchecked: req.GetUnchecked()}
+	if confirmed == (core.Confirmed{}) {
+		return nil, core.ErrCleanupUnconfirmed
+	}
+	return &qroutonv1.SessionServiceCleanupResponse{}, s.sessions.CleanupConfirmed(req.GetSlug(), confirmed)
 }
 
 func (s *sessionService) Start(ctx context.Context, req *qroutonv1.SessionServiceStartRequest) (*qroutonv1.SessionServiceStartResponse, error) {

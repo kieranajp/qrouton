@@ -9,10 +9,10 @@ Desktop. Opening a ticket opens a window if
 none is attached.
 
 Choose **Open-ended** for a conversation or **Guided (RPI)** for Research →
-Plan → Implement. You can ask the agent to switch to guided later.
-Switching starts a fresh conversation from a written handoff. Save what
-matters before you switch. The [GPUI instructions](../desktop/README.md)
-cover its manual handoff and matching build requirement.
+Plan → Implement. To switch later, press **Switch to guided** above the
+agent’s terminal, or ask the agent. The agent writes a summary first, and a
+fresh conversation starts from it. The [GPUI instructions](../desktop/README.md)
+cover what is sent to the agent and the matching build it needs.
 
 ## Add repositories as you go
 
@@ -32,8 +32,10 @@ working with sensitive repos.
 
 **Clean up** removes the session files and its worktrees, including
 uncommitted edits. It also removes `.qrouton/`, with any scratch work in it.
-Check each repo and commit or copy anything you want to keep first. The
-branches and separate thoughts folder survive.
+The dialog lists each repo’s uncommitted files, but not the ones Git ignores.
+Commit or copy anything you want to keep first. If the files change after you
+have seen the list, nothing is deleted and you are asked again. The branches
+and separate thoughts folder survive.
 
 If a file cannot be removed, the session stays listed and you can clean it
 up again once the cause is fixed. The exception is the very last step,

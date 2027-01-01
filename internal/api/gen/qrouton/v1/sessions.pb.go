@@ -855,8 +855,11 @@ func (*SessionServiceCopyAssetResponse) Descriptor() ([]byte, []int) {
 }
 
 type SessionServiceUncommittedRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Slug          string                 `protobuf:"bytes,1,opt,name=slug,proto3" json:"slug,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Slug  string                 `protobuf:"bytes,1,opt,name=slug,proto3" json:"slug,omitempty"`
+	// files says that the caller reads every field of the answer. Without it only
+	// repositories is set, and one that cannot be read fails the call.
+	Files         bool `protobuf:"varint,2,opt,name=files,proto3" json:"files,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -898,9 +901,21 @@ func (x *SessionServiceUncommittedRequest) GetSlug() string {
 	return ""
 }
 
+func (x *SessionServiceUncommittedRequest) GetFiles() bool {
+	if x != nil {
+		return x.Files
+	}
+	return false
+}
+
 type SessionServiceUncommittedResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Repositories  []string               `protobuf:"bytes,1,rep,name=repositories,proto3" json:"repositories,omitempty"`
+	state        protoimpl.MessageState   `protogen:"open.v1"`
+	Repositories []string                 `protobuf:"bytes,1,rep,name=repositories,proto3" json:"repositories,omitempty"`
+	Changes      []*UncommittedRepository `protobuf:"bytes,2,rep,name=changes,proto3" json:"changes,omitempty"`
+	// state is a fingerprint of everything found, and is never empty in an answer with files.
+	State string `protobuf:"bytes,3,opt,name=state,proto3" json:"state,omitempty"`
+	// unchecked names the repositories that hold something that could not be read.
+	Unchecked     []string `protobuf:"bytes,4,rep,name=unchecked,proto3" json:"unchecked,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -942,16 +957,157 @@ func (x *SessionServiceUncommittedResponse) GetRepositories() []string {
 	return nil
 }
 
+func (x *SessionServiceUncommittedResponse) GetChanges() []*UncommittedRepository {
+	if x != nil {
+		return x.Changes
+	}
+	return nil
+}
+
+func (x *SessionServiceUncommittedResponse) GetState() string {
+	if x != nil {
+		return x.State
+	}
+	return ""
+}
+
+func (x *SessionServiceUncommittedResponse) GetUnchecked() []string {
+	if x != nil {
+		return x.Unchecked
+	}
+	return nil
+}
+
+type UncommittedRepository struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Total int32                  `protobuf:"varint,2,opt,name=total,proto3" json:"total,omitempty"`
+	// files holds the first 500 of total.
+	Files         []*UncommittedFile `protobuf:"bytes,3,rep,name=files,proto3" json:"files,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UncommittedRepository) Reset() {
+	*x = UncommittedRepository{}
+	mi := &file_qrouton_v1_sessions_proto_msgTypes[22]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UncommittedRepository) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UncommittedRepository) ProtoMessage() {}
+
+func (x *UncommittedRepository) ProtoReflect() protoreflect.Message {
+	mi := &file_qrouton_v1_sessions_proto_msgTypes[22]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UncommittedRepository.ProtoReflect.Descriptor instead.
+func (*UncommittedRepository) Descriptor() ([]byte, []int) {
+	return file_qrouton_v1_sessions_proto_rawDescGZIP(), []int{22}
+}
+
+func (x *UncommittedRepository) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *UncommittedRepository) GetTotal() int32 {
+	if x != nil {
+		return x.Total
+	}
+	return 0
+}
+
+func (x *UncommittedRepository) GetFiles() []*UncommittedFile {
+	if x != nil {
+		return x.Files
+	}
+	return nil
+}
+
+type UncommittedFile struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// path has any byte that is not UTF-8 replaced, so it is for showing only.
+	Path string `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	// state is changed, new or deleted.
+	State         string `protobuf:"bytes,2,opt,name=state,proto3" json:"state,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UncommittedFile) Reset() {
+	*x = UncommittedFile{}
+	mi := &file_qrouton_v1_sessions_proto_msgTypes[23]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UncommittedFile) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UncommittedFile) ProtoMessage() {}
+
+func (x *UncommittedFile) ProtoReflect() protoreflect.Message {
+	mi := &file_qrouton_v1_sessions_proto_msgTypes[23]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UncommittedFile.ProtoReflect.Descriptor instead.
+func (*UncommittedFile) Descriptor() ([]byte, []int) {
+	return file_qrouton_v1_sessions_proto_rawDescGZIP(), []int{23}
+}
+
+func (x *UncommittedFile) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *UncommittedFile) GetState() string {
+	if x != nil {
+		return x.State
+	}
+	return ""
+}
+
+// SessionServiceCleanupRequest is refused when neither state nor unchecked is set.
 type SessionServiceCleanupRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Slug          string                 `protobuf:"bytes,1,opt,name=slug,proto3" json:"slug,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Slug  string                 `protobuf:"bytes,1,opt,name=slug,proto3" json:"slug,omitempty"`
+	// state is from the answer the user confirmed. The call is refused if it no longer matches.
+	State string `protobuf:"bytes,2,opt,name=state,proto3" json:"state,omitempty"`
+	// unchecked says that the whole check failed and the user was warned.
+	Unchecked     bool `protobuf:"varint,3,opt,name=unchecked,proto3" json:"unchecked,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SessionServiceCleanupRequest) Reset() {
 	*x = SessionServiceCleanupRequest{}
-	mi := &file_qrouton_v1_sessions_proto_msgTypes[22]
+	mi := &file_qrouton_v1_sessions_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -963,7 +1119,7 @@ func (x *SessionServiceCleanupRequest) String() string {
 func (*SessionServiceCleanupRequest) ProtoMessage() {}
 
 func (x *SessionServiceCleanupRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_sessions_proto_msgTypes[22]
+	mi := &file_qrouton_v1_sessions_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -976,7 +1132,7 @@ func (x *SessionServiceCleanupRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SessionServiceCleanupRequest.ProtoReflect.Descriptor instead.
 func (*SessionServiceCleanupRequest) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_sessions_proto_rawDescGZIP(), []int{22}
+	return file_qrouton_v1_sessions_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *SessionServiceCleanupRequest) GetSlug() string {
@@ -984,6 +1140,20 @@ func (x *SessionServiceCleanupRequest) GetSlug() string {
 		return x.Slug
 	}
 	return ""
+}
+
+func (x *SessionServiceCleanupRequest) GetState() string {
+	if x != nil {
+		return x.State
+	}
+	return ""
+}
+
+func (x *SessionServiceCleanupRequest) GetUnchecked() bool {
+	if x != nil {
+		return x.Unchecked
+	}
+	return false
 }
 
 type SessionServiceCleanupResponse struct {
@@ -994,7 +1164,7 @@ type SessionServiceCleanupResponse struct {
 
 func (x *SessionServiceCleanupResponse) Reset() {
 	*x = SessionServiceCleanupResponse{}
-	mi := &file_qrouton_v1_sessions_proto_msgTypes[23]
+	mi := &file_qrouton_v1_sessions_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1006,7 +1176,7 @@ func (x *SessionServiceCleanupResponse) String() string {
 func (*SessionServiceCleanupResponse) ProtoMessage() {}
 
 func (x *SessionServiceCleanupResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_sessions_proto_msgTypes[23]
+	mi := &file_qrouton_v1_sessions_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1019,7 +1189,7 @@ func (x *SessionServiceCleanupResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SessionServiceCleanupResponse.ProtoReflect.Descriptor instead.
 func (*SessionServiceCleanupResponse) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_sessions_proto_rawDescGZIP(), []int{23}
+	return file_qrouton_v1_sessions_proto_rawDescGZIP(), []int{25}
 }
 
 type SessionServiceStartRequest struct {
@@ -1046,7 +1216,7 @@ type SessionServiceStartRequest struct {
 
 func (x *SessionServiceStartRequest) Reset() {
 	*x = SessionServiceStartRequest{}
-	mi := &file_qrouton_v1_sessions_proto_msgTypes[24]
+	mi := &file_qrouton_v1_sessions_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1058,7 +1228,7 @@ func (x *SessionServiceStartRequest) String() string {
 func (*SessionServiceStartRequest) ProtoMessage() {}
 
 func (x *SessionServiceStartRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_sessions_proto_msgTypes[24]
+	mi := &file_qrouton_v1_sessions_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1071,7 +1241,7 @@ func (x *SessionServiceStartRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SessionServiceStartRequest.ProtoReflect.Descriptor instead.
 func (*SessionServiceStartRequest) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_sessions_proto_rawDescGZIP(), []int{24}
+	return file_qrouton_v1_sessions_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *SessionServiceStartRequest) GetRepo() string {
@@ -1141,7 +1311,7 @@ type SessionServiceStartResponse struct {
 
 func (x *SessionServiceStartResponse) Reset() {
 	*x = SessionServiceStartResponse{}
-	mi := &file_qrouton_v1_sessions_proto_msgTypes[25]
+	mi := &file_qrouton_v1_sessions_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1153,7 +1323,7 @@ func (x *SessionServiceStartResponse) String() string {
 func (*SessionServiceStartResponse) ProtoMessage() {}
 
 func (x *SessionServiceStartResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_sessions_proto_msgTypes[25]
+	mi := &file_qrouton_v1_sessions_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1166,7 +1336,7 @@ func (x *SessionServiceStartResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SessionServiceStartResponse.ProtoReflect.Descriptor instead.
 func (*SessionServiceStartResponse) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_sessions_proto_rawDescGZIP(), []int{25}
+	return file_qrouton_v1_sessions_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *SessionServiceStartResponse) GetSession() string {
@@ -1230,13 +1400,26 @@ const file_qrouton_v1_sessions_proto_rawDesc = "" +
 	"\x1eSessionServiceCopyAssetRequest\x12\x12\n" +
 	"\x04slug\x18\x01 \x01(\tR\x04slug\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\"!\n" +
-	"\x1fSessionServiceCopyAssetResponse\"6\n" +
+	"\x1fSessionServiceCopyAssetResponse\"L\n" +
 	" SessionServiceUncommittedRequest\x12\x12\n" +
-	"\x04slug\x18\x01 \x01(\tR\x04slug\"G\n" +
+	"\x04slug\x18\x01 \x01(\tR\x04slug\x12\x14\n" +
+	"\x05files\x18\x02 \x01(\bR\x05files\"\xb8\x01\n" +
 	"!SessionServiceUncommittedResponse\x12\"\n" +
-	"\frepositories\x18\x01 \x03(\tR\frepositories\"2\n" +
+	"\frepositories\x18\x01 \x03(\tR\frepositories\x12;\n" +
+	"\achanges\x18\x02 \x03(\v2!.qrouton.v1.UncommittedRepositoryR\achanges\x12\x14\n" +
+	"\x05state\x18\x03 \x01(\tR\x05state\x12\x1c\n" +
+	"\tunchecked\x18\x04 \x03(\tR\tunchecked\"t\n" +
+	"\x15UncommittedRepository\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
+	"\x05total\x18\x02 \x01(\x05R\x05total\x121\n" +
+	"\x05files\x18\x03 \x03(\v2\x1b.qrouton.v1.UncommittedFileR\x05files\";\n" +
+	"\x0fUncommittedFile\x12\x12\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\x12\x14\n" +
+	"\x05state\x18\x02 \x01(\tR\x05state\"f\n" +
 	"\x1cSessionServiceCleanupRequest\x12\x12\n" +
-	"\x04slug\x18\x01 \x01(\tR\x04slug\"\x1f\n" +
+	"\x04slug\x18\x01 \x01(\tR\x04slug\x12\x14\n" +
+	"\x05state\x18\x02 \x01(\tR\x05state\x12\x1c\n" +
+	"\tunchecked\x18\x03 \x01(\bR\tunchecked\"\x1f\n" +
 	"\x1dSessionServiceCleanupResponse\"\xe4\x01\n" +
 	"\x1aSessionServiceStartRequest\x12\x12\n" +
 	"\x04repo\x18\x01 \x01(\tR\x04repo\x12\x12\n" +
@@ -1280,7 +1463,7 @@ func file_qrouton_v1_sessions_proto_rawDescGZIP() []byte {
 	return file_qrouton_v1_sessions_proto_rawDescData
 }
 
-var file_qrouton_v1_sessions_proto_msgTypes = make([]protoimpl.MessageInfo, 26)
+var file_qrouton_v1_sessions_proto_msgTypes = make([]protoimpl.MessageInfo, 28)
 var file_qrouton_v1_sessions_proto_goTypes = []any{
 	(*SessionServiceShowRequest)(nil),           // 0: qrouton.v1.SessionServiceShowRequest
 	(*SessionServiceShowResponse)(nil),          // 1: qrouton.v1.SessionServiceShowResponse
@@ -1304,45 +1487,49 @@ var file_qrouton_v1_sessions_proto_goTypes = []any{
 	(*SessionServiceCopyAssetResponse)(nil),     // 19: qrouton.v1.SessionServiceCopyAssetResponse
 	(*SessionServiceUncommittedRequest)(nil),    // 20: qrouton.v1.SessionServiceUncommittedRequest
 	(*SessionServiceUncommittedResponse)(nil),   // 21: qrouton.v1.SessionServiceUncommittedResponse
-	(*SessionServiceCleanupRequest)(nil),        // 22: qrouton.v1.SessionServiceCleanupRequest
-	(*SessionServiceCleanupResponse)(nil),       // 23: qrouton.v1.SessionServiceCleanupResponse
-	(*SessionServiceStartRequest)(nil),          // 24: qrouton.v1.SessionServiceStartRequest
-	(*SessionServiceStartResponse)(nil),         // 25: qrouton.v1.SessionServiceStartResponse
-	(*structpb.Value)(nil),                      // 26: google.protobuf.Value
+	(*UncommittedRepository)(nil),               // 22: qrouton.v1.UncommittedRepository
+	(*UncommittedFile)(nil),                     // 23: qrouton.v1.UncommittedFile
+	(*SessionServiceCleanupRequest)(nil),        // 24: qrouton.v1.SessionServiceCleanupRequest
+	(*SessionServiceCleanupResponse)(nil),       // 25: qrouton.v1.SessionServiceCleanupResponse
+	(*SessionServiceStartRequest)(nil),          // 26: qrouton.v1.SessionServiceStartRequest
+	(*SessionServiceStartResponse)(nil),         // 27: qrouton.v1.SessionServiceStartResponse
+	(*structpb.Value)(nil),                      // 28: google.protobuf.Value
 }
 var file_qrouton_v1_sessions_proto_depIdxs = []int32{
-	26, // 0: qrouton.v1.SessionServiceStartRequest.context:type_name -> google.protobuf.Value
-	0,  // 1: qrouton.v1.SessionService.Show:input_type -> qrouton.v1.SessionServiceShowRequest
-	2,  // 2: qrouton.v1.SessionService.Reload:input_type -> qrouton.v1.SessionServiceReloadRequest
-	4,  // 3: qrouton.v1.SessionService.Unload:input_type -> qrouton.v1.SessionServiceUnloadRequest
-	6,  // 4: qrouton.v1.SessionService.ShowDashboard:input_type -> qrouton.v1.SessionServiceShowDashboardRequest
-	8,  // 5: qrouton.v1.SessionService.SwitchProfile:input_type -> qrouton.v1.SessionServiceSwitchProfileRequest
-	10, // 6: qrouton.v1.SessionService.Reorder:input_type -> qrouton.v1.SessionServiceReorderRequest
-	12, // 7: qrouton.v1.SessionService.CycleSticker:input_type -> qrouton.v1.SessionServiceCycleStickerRequest
-	14, // 8: qrouton.v1.SessionService.Reveal:input_type -> qrouton.v1.SessionServiceRevealRequest
-	16, // 9: qrouton.v1.SessionService.RevealPath:input_type -> qrouton.v1.SessionServiceRevealPathRequest
-	18, // 10: qrouton.v1.SessionService.CopyAsset:input_type -> qrouton.v1.SessionServiceCopyAssetRequest
-	20, // 11: qrouton.v1.SessionService.Uncommitted:input_type -> qrouton.v1.SessionServiceUncommittedRequest
-	22, // 12: qrouton.v1.SessionService.Cleanup:input_type -> qrouton.v1.SessionServiceCleanupRequest
-	24, // 13: qrouton.v1.SessionService.Start:input_type -> qrouton.v1.SessionServiceStartRequest
-	1,  // 14: qrouton.v1.SessionService.Show:output_type -> qrouton.v1.SessionServiceShowResponse
-	3,  // 15: qrouton.v1.SessionService.Reload:output_type -> qrouton.v1.SessionServiceReloadResponse
-	5,  // 16: qrouton.v1.SessionService.Unload:output_type -> qrouton.v1.SessionServiceUnloadResponse
-	7,  // 17: qrouton.v1.SessionService.ShowDashboard:output_type -> qrouton.v1.SessionServiceShowDashboardResponse
-	9,  // 18: qrouton.v1.SessionService.SwitchProfile:output_type -> qrouton.v1.SessionServiceSwitchProfileResponse
-	11, // 19: qrouton.v1.SessionService.Reorder:output_type -> qrouton.v1.SessionServiceReorderResponse
-	13, // 20: qrouton.v1.SessionService.CycleSticker:output_type -> qrouton.v1.SessionServiceCycleStickerResponse
-	15, // 21: qrouton.v1.SessionService.Reveal:output_type -> qrouton.v1.SessionServiceRevealResponse
-	17, // 22: qrouton.v1.SessionService.RevealPath:output_type -> qrouton.v1.SessionServiceRevealPathResponse
-	19, // 23: qrouton.v1.SessionService.CopyAsset:output_type -> qrouton.v1.SessionServiceCopyAssetResponse
-	21, // 24: qrouton.v1.SessionService.Uncommitted:output_type -> qrouton.v1.SessionServiceUncommittedResponse
-	23, // 25: qrouton.v1.SessionService.Cleanup:output_type -> qrouton.v1.SessionServiceCleanupResponse
-	25, // 26: qrouton.v1.SessionService.Start:output_type -> qrouton.v1.SessionServiceStartResponse
-	14, // [14:27] is the sub-list for method output_type
-	1,  // [1:14] is the sub-list for method input_type
-	1,  // [1:1] is the sub-list for extension type_name
-	1,  // [1:1] is the sub-list for extension extendee
-	0,  // [0:1] is the sub-list for field type_name
+	22, // 0: qrouton.v1.SessionServiceUncommittedResponse.changes:type_name -> qrouton.v1.UncommittedRepository
+	23, // 1: qrouton.v1.UncommittedRepository.files:type_name -> qrouton.v1.UncommittedFile
+	28, // 2: qrouton.v1.SessionServiceStartRequest.context:type_name -> google.protobuf.Value
+	0,  // 3: qrouton.v1.SessionService.Show:input_type -> qrouton.v1.SessionServiceShowRequest
+	2,  // 4: qrouton.v1.SessionService.Reload:input_type -> qrouton.v1.SessionServiceReloadRequest
+	4,  // 5: qrouton.v1.SessionService.Unload:input_type -> qrouton.v1.SessionServiceUnloadRequest
+	6,  // 6: qrouton.v1.SessionService.ShowDashboard:input_type -> qrouton.v1.SessionServiceShowDashboardRequest
+	8,  // 7: qrouton.v1.SessionService.SwitchProfile:input_type -> qrouton.v1.SessionServiceSwitchProfileRequest
+	10, // 8: qrouton.v1.SessionService.Reorder:input_type -> qrouton.v1.SessionServiceReorderRequest
+	12, // 9: qrouton.v1.SessionService.CycleSticker:input_type -> qrouton.v1.SessionServiceCycleStickerRequest
+	14, // 10: qrouton.v1.SessionService.Reveal:input_type -> qrouton.v1.SessionServiceRevealRequest
+	16, // 11: qrouton.v1.SessionService.RevealPath:input_type -> qrouton.v1.SessionServiceRevealPathRequest
+	18, // 12: qrouton.v1.SessionService.CopyAsset:input_type -> qrouton.v1.SessionServiceCopyAssetRequest
+	20, // 13: qrouton.v1.SessionService.Uncommitted:input_type -> qrouton.v1.SessionServiceUncommittedRequest
+	24, // 14: qrouton.v1.SessionService.Cleanup:input_type -> qrouton.v1.SessionServiceCleanupRequest
+	26, // 15: qrouton.v1.SessionService.Start:input_type -> qrouton.v1.SessionServiceStartRequest
+	1,  // 16: qrouton.v1.SessionService.Show:output_type -> qrouton.v1.SessionServiceShowResponse
+	3,  // 17: qrouton.v1.SessionService.Reload:output_type -> qrouton.v1.SessionServiceReloadResponse
+	5,  // 18: qrouton.v1.SessionService.Unload:output_type -> qrouton.v1.SessionServiceUnloadResponse
+	7,  // 19: qrouton.v1.SessionService.ShowDashboard:output_type -> qrouton.v1.SessionServiceShowDashboardResponse
+	9,  // 20: qrouton.v1.SessionService.SwitchProfile:output_type -> qrouton.v1.SessionServiceSwitchProfileResponse
+	11, // 21: qrouton.v1.SessionService.Reorder:output_type -> qrouton.v1.SessionServiceReorderResponse
+	13, // 22: qrouton.v1.SessionService.CycleSticker:output_type -> qrouton.v1.SessionServiceCycleStickerResponse
+	15, // 23: qrouton.v1.SessionService.Reveal:output_type -> qrouton.v1.SessionServiceRevealResponse
+	17, // 24: qrouton.v1.SessionService.RevealPath:output_type -> qrouton.v1.SessionServiceRevealPathResponse
+	19, // 25: qrouton.v1.SessionService.CopyAsset:output_type -> qrouton.v1.SessionServiceCopyAssetResponse
+	21, // 26: qrouton.v1.SessionService.Uncommitted:output_type -> qrouton.v1.SessionServiceUncommittedResponse
+	25, // 27: qrouton.v1.SessionService.Cleanup:output_type -> qrouton.v1.SessionServiceCleanupResponse
+	27, // 28: qrouton.v1.SessionService.Start:output_type -> qrouton.v1.SessionServiceStartResponse
+	16, // [16:29] is the sub-list for method output_type
+	3,  // [3:16] is the sub-list for method input_type
+	3,  // [3:3] is the sub-list for extension type_name
+	3,  // [3:3] is the sub-list for extension extendee
+	0,  // [0:3] is the sub-list for field type_name
 }
 
 func init() { file_qrouton_v1_sessions_proto_init() }
@@ -1356,7 +1543,7 @@ func file_qrouton_v1_sessions_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_qrouton_v1_sessions_proto_rawDesc), len(file_qrouton_v1_sessions_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   26,
+			NumMessages:   28,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

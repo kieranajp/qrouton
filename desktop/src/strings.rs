@@ -129,14 +129,8 @@ pub fn checks(met: usize, total: usize) -> String {
 
 pub const SETTINGS_OFFLINE: &str =
     "Disconnected. Your edits are still here. Waiting for the workbench to reconnect.";
-pub const SETTINGS_REPLACED: &str =
-    "The workbench restarted. Copy any edits you need, then discard and reload before saving.";
-pub const SETTINGS_UNCONFIRMED: &str =
-    "Save could not be confirmed. Check your changes, then reload or save again.";
 pub const SETTINGS_CONFLICT: &str =
     "These settings changed elsewhere. Reload before editing again.";
-pub const SETTINGS_SAVED_REFRESH_FAILED: &str =
-    "Settings were saved. Reload to see the latest values.";
 
 pub const INTERRUPTED: &str = "The workbench request was interrupted. Check the current selection.";
 pub const RESUME_DRAFT: &str =
@@ -157,6 +151,7 @@ pub const SESSION_RESULTS: &str = "Session results";
 pub const MOVE_DOCUMENTS: &str = "Move documents";
 pub const WELCOME: &str = "Welcome to qrouton";
 pub const SWITCH_GUIDED: &str = "Switch to guided";
+pub const REPOSITORIES: &str = "Repositories";
 pub const ADD_REPOSITORIES: &str = "Add repositories";
 pub const CHECK_CREATION: &str = "Checking session creation";
 pub const SESSION_SAVED: &str = "Session saved";
@@ -230,18 +225,74 @@ pub const STOP_DETAIL: &str =
     "The process in this terminal will stop. The session and other tabs stay open.";
 pub const STOP_AND_CLOSE: &str = "Stop and close";
 pub const KEEP_OPEN: &str = "Keep open";
-pub const CHECKING_CHANGES: &str = "Checking for uncommitted changes…";
+pub const CHECKING_CHANGES: &str = "Checking for uncommitted files…";
 pub const NO_CHANGES: &str = "No uncommitted changes.";
 pub const CHANGES_LOST: &str = "Uncommitted changes will be lost";
 pub const CHANGES_UNKNOWN: &str =
     "Couldn’t check for uncommitted files. Any that are there will be lost.";
-pub const SESSION_CHANGED: &str = "The session changed. Check again before cleaning up.";
+pub const SESSION_CHANGED: &str = "The session changed, so nothing was deleted.";
 pub fn changes_found(repositories: &[String]) -> String {
     let subject = match repositories {
         [one] => format!("{one} has"),
         many => format!("{} repositories have", many.len()),
     };
-    format!("{subject} uncommitted changes, so nothing was deleted. Choose Clean up again.")
+    format!("{subject} uncommitted changes, so nothing was deleted.")
+}
+pub mod clean_up {
+    pub const CLEAN_UP: &str = "Clean up";
+    pub const LOSE_THEM: &str = "Clean up and lose them";
+    pub const CLEANING: &str = "Cleaning up…";
+    pub const KEEP_IT: &str = "Keep it";
+    pub const DETAIL: &str =
+        "Its worktrees and session files will be deleted. Commits, branches and documents stay.";
+    pub const LOST: &str =
+        "The connection was lost. This closes once the session is known to be gone.";
+    pub const UNHEARD: &str =
+        "The connection was lost before it finished, and the session is still here.";
+
+    pub fn failed(name: &str) -> String {
+        format!("Couldn’t clean up {name}")
+    }
+
+    /// Groups thousands, as in 1,204.
+    fn grouped(count: i32) -> String {
+        let digits = count.to_string();
+        let mut text = String::new();
+        for (i, digit) in digits.chars().enumerate() {
+            if i > 0 && (digits.len() - i).is_multiple_of(3) {
+                text.push(',');
+            }
+            text.push(digit);
+        }
+        text
+    }
+
+    pub fn files(count: i32) -> String {
+        format!(
+            "{} {}",
+            grouped(count),
+            if count == 1 { "file" } else { "files" }
+        )
+    }
+
+    pub fn files_lost(count: i32) -> String {
+        let files = files(count);
+        files.replacen(' ', " uncommitted ", 1) + " will be lost"
+    }
+
+    pub fn and_more(count: i32) -> String {
+        format!("and {} more", grouped(count))
+    }
+
+    pub fn unchecked(names: &[String]) -> String {
+        let names = match names {
+            [rest @ .., last] if !rest.is_empty() => format!("{} or {last}", rest.join(", ")),
+            names => names.concat(),
+        };
+        format!(
+            "Couldn’t check all of {names} for uncommitted files. Any that are there will be lost."
+        )
+    }
 }
 pub const COPY_DRAFT: &str = "Copy it";
 pub const DISCARD_DRAFT: &str = "Discard it";
@@ -288,6 +339,37 @@ pub const SESSIONS_FOLDER: &str = "Sessions folder";
 pub const THOUGHTS_FOLDER: &str = "Thoughts folder";
 pub const USE_DEFAULT_FOLDER: &str = "Use the default folder";
 pub const ORG_NAME: &str = "Org or account name";
+pub const ADD_ANOTHER: &str = "Add another…";
+pub const FIRST_SESSION: &str = "Start your first session";
+pub fn signed_in_to_github(login: &str) -> String {
+    format!("Signed in to GitHub as {login}")
+}
+pub fn repositories(count: i32) -> String {
+    if count == 1 {
+        "1 repository".into()
+    } else {
+        format!("{count} repositories")
+    }
+}
+/// What stops first run listing accounts, how to fix it, and the command that does.
+pub fn setup_github(
+    status: &qrouton_rpc::v1::GitHubStatus,
+    machine: &Machine,
+) -> (String, String, Option<&'static str>) {
+    if status.check.is_empty() && status.state == "signed-out" {
+        return (
+            "You’re not signed in to GitHub".into(),
+            repair("Run this in a terminal, then check again.".into(), machine),
+            Some("gh auth login"),
+        );
+    }
+    let source = if status.state == "cli" {
+        prefs::CLI
+    } else {
+        &status.variable
+    };
+    prefs::github_repair(status, source, machine)
+}
 pub const CHECKING_GITHUB: &str = "Checking GitHub…";
 pub const OPEN_CONFIG: &str = "Open config.json";
 pub const SETTINGS_EDITOR: &str = "Open files in";
@@ -305,12 +387,12 @@ pub const MEANING: &str = "Meaning";
 pub const COLOUR: &str = "Colour";
 pub const SYMBOL: &str = "Symbol";
 pub const REMOVE: &str = "Remove";
-pub const RESTART_FOLDERS: &str = "Restart to use the new folders";
+pub const UNDO: &str = "Undo";
+pub const FOLDER_UNUSABLE: &str = "Couldn’t use this folder. Enter a UTF-8 path.";
+pub const RESTART_FOLDERS: &str = "Saved. qrouton uses the new folder after a restart";
 pub const RESTART_HINT: &str = "Finish or unload running agents and shells first.";
 pub const RESTART_ENDS_DRAFT: &str =
     "A restart would end the session you are making. Create or cancel it first.";
-pub const DISCARD_RELOAD: &str = "Discard and reload";
-pub const SAVE_CHANGES: &str = "Save changes";
 
 pub const DIAGRAM_FAILED: &str = "Couldn’t display the diagram.";
 
@@ -343,7 +425,13 @@ pub const NO_RUNNERS: &str = "No coding agent found. Install one and reopen New 
 pub const GUIDED_DETAIL: &str = "Research, plan, then implement. You can read the plan first.";
 pub const OPEN_DETAIL: &str = "No set workflow. You can switch to guided at any point.";
 pub const SWITCH_DETAIL: &str = "The agent starts a new conversation with a summary of this one, then researches and plans before it changes anything.";
-pub const COPY_GUIDED: &str = "Copy the request and paste it into your conversation. The current agent writes a summary, then opens the repository picker. You can switch without adding repositories.";
+pub const SWITCH_WARNING: &str = "qrouton will send one line to the agent and press Enter. Send or clear any unfinished text there, and answer any question, first.";
+pub const ASKING_AGENT: &str = "Asking the agent…";
+pub const MAYBE_ASKED: &str =
+    "The request may have been sent. Check the agent’s terminal before you try again.";
+pub const NO_AGENT: &str = "The agent isn’t running. Reload the session, then try again.";
+pub const WRITING_SUMMARY: &str = "Writing a summary…";
+pub const SWITCHING: &str = "Switching…";
 pub const TICKET_FROM: &str = "Or enter a ticket number from";
 pub const LINEAR: &str = "Linear";
 pub const GITHUB: &str = "GitHub";
@@ -361,7 +449,6 @@ pub const WAITING: &str = "Waiting";
 pub const STOP_ADDING: &str = "Stop adding";
 pub const WAIT_WINDOW: &str = "The window will close when creation finishes.";
 pub const RECONNECT_DRAFT: &str = "Reconnect draft";
-pub const COPY_REQUEST: &str = "Copy request";
 pub const MANAGE_ACCOUNTS: &str = "Manage accounts";
 pub const ACCOUNT_DELETED: &str = "That account was deleted. Check who runs this.";
 pub const UNKNOWN_SIGN_IN: &str = "Sign-in unknown";
@@ -638,7 +725,6 @@ pub(crate) mod machines {
     pub const ANSWER_FIRST: &str = "Answer the question in this window first.";
     pub const DISCARD_SESSION: &str = "Discard the unfinished new session?";
     pub const DISCARD_SESSION_DETAIL: &str = "It can’t be finished until the connection is back.";
-    pub const SAVING: &str = "Settings is still saving. Try again when it has finished.";
     pub fn connect_to(name: &str) -> String {
         format!("Connect to {name}")
     }
@@ -717,9 +803,67 @@ pub(crate) mod prefs {
     pub const ATTENTION: &str = "Needs attention";
     pub const PAGE_PICKER: &str = "Settings page";
     pub const CLOSE_SETTINGS: &str = "Close Settings";
-    pub const RELOAD: &str = "Reload Settings";
     pub const SAVING: &str = "Saving…";
     pub const LOADING: &str = "Loading settings…";
+    pub const NOT_SAVED: &str = "Couldn’t save this";
+    pub const SAVE_AGAIN: &str = "Save again";
+    pub const UNCONFIRMED: &str = "Couldn’t confirm that this was saved.";
+    pub const KEEPS_CHANGING: &str = "These settings keep changing elsewhere.";
+    pub const REMOVED_ELSEWHERE: &str = "This was removed elsewhere. Yours isn’t saved.";
+    pub fn not_saved(reason: &str) -> String {
+        sentence(NOT_SAVED, reason)
+    }
+    /// The daemon begins its reason with a field's name in config.json, which means nothing here.
+    fn sentence(lead: &str, reason: &str) -> String {
+        let reason = match reason.split_once(": ") {
+            Some((field, rest)) if !field.contains(' ') => rest,
+            _ => reason,
+        };
+        let reason = reason.trim().trim_end_matches('.');
+        let mut letters = reason.chars();
+        match letters.next() {
+            Some(first) => format!("{lead}. {}{}.", first.to_uppercase(), letters.as_str()),
+            None => format!("{lead}."),
+        }
+    }
+    pub fn changed_elsewhere(value: &str) -> String {
+        if value.is_empty() {
+            "This changed elsewhere. Yours isn’t saved.".into()
+        } else {
+            format!("This changed elsewhere to “{value}”. Yours isn’t saved.")
+        }
+    }
+    pub fn removed(name: &str) -> String {
+        format!("Removed {name}")
+    }
+    pub fn not_removed(name: &str, reason: &str) -> String {
+        sentence(&format!("Couldn’t remove {name}"), reason)
+    }
+    /// What stops a restart, if anything does.
+    pub fn running_now(agents: i32, shells: i32, commands: i32) -> Option<String> {
+        let counts = [(agents, "agent"), (shells, "shell"), (commands, "command")];
+        let mut parts: Vec<_> = counts
+            .iter()
+            .filter(|(n, _)| *n > 0)
+            .map(|(n, what)| format!("{n} {what}{}", if *n == 1 { "" } else { "s" }))
+            .collect();
+        let last = parts.pop()?;
+        let (are, them) = if agents + shells + commands == 1 {
+            ("is", "it")
+        } else {
+            ("are", "them")
+        };
+        let all = if parts.is_empty() {
+            last
+        } else {
+            format!("{} and {last}", parts.join(", "))
+        };
+        Some(format!(
+            "{all} {are} running. Finish or unload {them} first."
+        ))
+    }
+    pub const UNTITLED: &str = "Untitled";
+    pub const WHAT_IT_MEANS: &str = "What it means";
     pub const RESTART: &str = "Restart";
     pub const FILES: &str = "Files";
     pub const DISPLAY: &str = "Display";

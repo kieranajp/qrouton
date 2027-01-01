@@ -290,14 +290,19 @@ impl Workbench {
             Leave::Swap(id) => Some(*id),
             _ => None,
         };
-        if self.confirm.is_some() {
+        // The daemon finishes a clean up without this window.
+        if self.confirm.is_some() && !(swap.is_none() && self.cleaning_up()) {
             if swap.is_some() {
                 self.warning = Some(strings::machines::ANSWER_FIRST.into());
                 window.activate_window();
             }
             return false;
         }
-        if !self.settings_can_close(swap, cx) {
+        let clear = match swap {
+            Some(_) => self.settings_can_close(swap, cx),
+            None => self.settings_let_go(leave == Leave::Quit, cx),
+        };
+        if !clear {
             return false;
         }
         if swap.is_some() && self.reports.creating(cx) {

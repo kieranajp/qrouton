@@ -1591,3 +1591,29 @@ func TestSettingsConflictCannotReuseAnExistingStickerIDOrCreateADraftFolder(t *t
 		t.Fatalf("refused save created %s: %v", draft.Root, err)
 	}
 }
+
+// Catches a restart notice that goes when Settings is closed, or stays once the folder is back.
+func TestSettingsLoadReportsAWaitingRestartUntilTheFolderIsPutBack(t *testing.T) {
+	root, shared := t.TempDir(), t.TempDir()
+	writeConfigFile(t, &config.Config{Root: root})
+	s := testSettings(t, &config.Config{Root: root}, nil, nil, nil)
+	moved := settingsInput(&config.Config{Root: t.TempDir()})
+	routed := settingsInput(&config.Config{Root: root, Thoughts: config.Thoughts{Default: shared}})
+	for _, step := range []struct {
+		name string
+		in   *qroutonv1.SettingsInput
+		want bool
+	}{
+		{"moved", moved, true},
+		{"put back", settingsInput(&config.Config{Root: root}), false},
+		{"thoughts moved", routed, true},
+		{"thoughts put back", settingsInput(&config.Config{Root: root}), false},
+	} {
+		if _, err := s.Save(step.in); err != nil {
+			t.Fatal(err)
+		}
+		if view := s.Load(); view.RestartRequired == nil || view.GetRestartRequired() != step.want {
+			t.Fatalf("%s: Load says a restart waits = %v, want %v", step.name, view.RestartRequired, step.want)
+		}
+	}
+}

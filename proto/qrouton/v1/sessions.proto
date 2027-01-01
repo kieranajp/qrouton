@@ -92,14 +92,41 @@ message SessionServiceCopyAssetResponse {}
 
 message SessionServiceUncommittedRequest {
   string slug = 1;
+  // files says that the caller reads every field of the answer. Without it only
+  // repositories is set, and one that cannot be read fails the call.
+  bool files = 2;
 }
 
 message SessionServiceUncommittedResponse {
   repeated string repositories = 1;
+  repeated UncommittedRepository changes = 2;
+  // state is a fingerprint of everything found, and is never empty in an answer with files.
+  string state = 3;
+  // unchecked names the repositories that hold something that could not be read.
+  repeated string unchecked = 4;
 }
 
+message UncommittedRepository {
+  string name = 1;
+  int32 total = 2;
+  // files holds the first 500 of total.
+  repeated UncommittedFile files = 3;
+}
+
+message UncommittedFile {
+  // path has any byte that is not UTF-8 replaced, so it is for showing only.
+  string path = 1;
+  // state is changed, new or deleted.
+  string state = 2;
+}
+
+// SessionServiceCleanupRequest is refused when neither state nor unchecked is set.
 message SessionServiceCleanupRequest {
   string slug = 1;
+  // state is from the answer the user confirmed. The call is refused if it no longer matches.
+  string state = 2;
+  // unchecked says that the whole check failed and the user was warned.
+  bool unchecked = 3;
 }
 
 message SessionServiceCleanupResponse {}

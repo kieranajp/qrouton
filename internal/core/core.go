@@ -314,7 +314,10 @@ func (c *Core) wire(events Events) {
 		// The destructive paths address a session by the sessions root and the
 		// manifest's slug, so opts.Root is what they take and not the session's own.
 		uncommitted: func(root string) ([]string, error) { return session.Uncommitted(opts.Root, root) },
-		cleanup:     func(root string) error { return session.Remove(opts.Root, root) },
+		changes: func(ctx context.Context, root string) (session.Changes, error) {
+			return session.FindChanges(ctx, opts.Root, root)
+		},
+		cleanup: func(root string) error { return session.Remove(opts.Root, root) },
 		profile: func(runnerID, profileID string) (config.RunnerProfile, bool) {
 			if opts.Config == nil {
 				return config.RunnerProfile{}, false

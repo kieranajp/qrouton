@@ -35,6 +35,15 @@ message ChromeFields {
   repeated RunnerProfiles profiles = 25;
   repeated TodoItem todos = 26;
   repeated TodoDocument todo_documents = 27;
+  GuidedSwitch guided = 28;
+}
+
+// GuidedSwitch is a person's request to switch the session to guided. It is absent when nobody asked.
+message GuidedSwitch {
+  // phase is writing, switching or failed.
+  string phase = 1;
+  // error says why a failed one ended.
+  string error = 2;
 }
 
 message SessionSummary {

@@ -29,7 +29,8 @@ The Go daemon owns live sessions. Closing a desktop leaves them running.
   leave the keyboard where the user put it. Never replay uncertain input.
 - Keep provider output opaque. Preserve conversation resume. Never infer
   completion or type into a conversation on the agent’s behalf.
-  Only explicit document controls may send their fixed lines.
+  Only explicit document controls and a confirmed **Switch to guided**
+  may send their fixed lines.
 
 ## Change the source
 

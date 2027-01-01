@@ -85,8 +85,13 @@ func (w *Windows) SaveAnswers(id, hash, text string) (string, error) {
 	return saved, err
 }
 
+// submitted is line pasted whole, then Enter.
+func submitted(line string) []byte {
+	return []byte(pasteStart + line + pasteEnd + conversationSubmit)
+}
+
 func fixedLine(format, source string) []byte {
-	return []byte(pasteStart + fmt.Sprintf(format, source) + pasteEnd + conversationSubmit)
+	return submitted(fmt.Sprintf(format, source))
 }
 
 // SendSpecAnswers pastes one fixed line into the spec's conversation and

@@ -277,10 +277,16 @@ func (x *PickerServiceLoadResponse) GetFields() *PickerFields {
 }
 
 type PickerServiceConfirmRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Slug          string                 `protobuf:"bytes,1,opt,name=slug,proto3" json:"slug,omitempty"`
-	RequestId     string                 `protobuf:"bytes,2,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
-	Input         *PickerInput           `protobuf:"bytes,3,opt,name=input,proto3" json:"input,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Slug      string                 `protobuf:"bytes,1,opt,name=slug,proto3" json:"slug,omitempty"`
+	RequestId string                 `protobuf:"bytes,2,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	Input     *PickerInput           `protobuf:"bytes,3,opt,name=input,proto3" json:"input,omitempty"`
+	// guided asks the agent for a summary, then switches the session with these
+	// repositories. The answer comes once the line is typed. The rest is the grant for its terminal.
+	Guided        bool   `protobuf:"varint,4,opt,name=guided,proto3" json:"guided,omitempty"`
+	TerminalId    string `protobuf:"bytes,5,opt,name=terminal_id,json=terminalId,proto3" json:"terminal_id,omitempty"`
+	Lifetime      string `protobuf:"bytes,6,opt,name=lifetime,proto3" json:"lifetime,omitempty"`
+	Generation    uint64 `protobuf:"varint,7,opt,name=generation,proto3" json:"generation,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -336,6 +342,34 @@ func (x *PickerServiceConfirmRequest) GetInput() *PickerInput {
 	return nil
 }
 
+func (x *PickerServiceConfirmRequest) GetGuided() bool {
+	if x != nil {
+		return x.Guided
+	}
+	return false
+}
+
+func (x *PickerServiceConfirmRequest) GetTerminalId() string {
+	if x != nil {
+		return x.TerminalId
+	}
+	return ""
+}
+
+func (x *PickerServiceConfirmRequest) GetLifetime() string {
+	if x != nil {
+		return x.Lifetime
+	}
+	return ""
+}
+
+func (x *PickerServiceConfirmRequest) GetGeneration() uint64 {
+	if x != nil {
+		return x.Generation
+	}
+	return 0
+}
+
 type PickerServiceConfirmResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -373,9 +407,11 @@ func (*PickerServiceConfirmResponse) Descriptor() ([]byte, []int) {
 }
 
 type PickerServiceCancelRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Slug          string                 `protobuf:"bytes,1,opt,name=slug,proto3" json:"slug,omitempty"`
-	RequestId     string                 `protobuf:"bytes,2,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Slug      string                 `protobuf:"bytes,1,opt,name=slug,proto3" json:"slug,omitempty"`
+	RequestId string                 `protobuf:"bytes,2,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	// guided ends the wait for a summary, or dismisses a failed switch.
+	Guided        bool `protobuf:"varint,3,opt,name=guided,proto3" json:"guided,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -422,6 +458,13 @@ func (x *PickerServiceCancelRequest) GetRequestId() string {
 		return x.RequestId
 	}
 	return ""
+}
+
+func (x *PickerServiceCancelRequest) GetGuided() bool {
+	if x != nil {
+		return x.Guided
+	}
+	return false
 }
 
 type PickerServiceCancelResponse struct {
@@ -479,17 +522,25 @@ const file_qrouton_v1_picker_proto_rawDesc = "" +
 	"\x18PickerServiceLoadRequest\x12\x12\n" +
 	"\x04slug\x18\x01 \x01(\tR\x04slug\"M\n" +
 	"\x19PickerServiceLoadResponse\x120\n" +
-	"\x06fields\x18\x01 \x01(\v2\x18.qrouton.v1.PickerFieldsR\x06fields\"\x7f\n" +
+	"\x06fields\x18\x01 \x01(\v2\x18.qrouton.v1.PickerFieldsR\x06fields\"\xf4\x01\n" +
 	"\x1bPickerServiceConfirmRequest\x12\x12\n" +
 	"\x04slug\x18\x01 \x01(\tR\x04slug\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x02 \x01(\tR\trequestId\x12-\n" +
-	"\x05input\x18\x03 \x01(\v2\x17.qrouton.v1.PickerInputR\x05input\"\x1e\n" +
-	"\x1cPickerServiceConfirmResponse\"O\n" +
+	"\x05input\x18\x03 \x01(\v2\x17.qrouton.v1.PickerInputR\x05input\x12\x16\n" +
+	"\x06guided\x18\x04 \x01(\bR\x06guided\x12\x1f\n" +
+	"\vterminal_id\x18\x05 \x01(\tR\n" +
+	"terminalId\x12\x1a\n" +
+	"\blifetime\x18\x06 \x01(\tR\blifetime\x12\x1e\n" +
+	"\n" +
+	"generation\x18\a \x01(\x04R\n" +
+	"generation\"\x1e\n" +
+	"\x1cPickerServiceConfirmResponse\"g\n" +
 	"\x1aPickerServiceCancelRequest\x12\x12\n" +
 	"\x04slug\x18\x01 \x01(\tR\x04slug\x12\x1d\n" +
 	"\n" +
-	"request_id\x18\x02 \x01(\tR\trequestId\"\x1d\n" +
+	"request_id\x18\x02 \x01(\tR\trequestId\x12\x16\n" +
+	"\x06guided\x18\x03 \x01(\bR\x06guided\"\x1d\n" +
 	"\x1bPickerServiceCancelResponse2\x9d\x02\n" +
 	"\rPickerService\x12S\n" +
 	"\x04Load\x12$.qrouton.v1.PickerServiceLoadRequest\x1a%.qrouton.v1.PickerServiceLoadResponse\x12\\\n" +

@@ -57,6 +57,8 @@ type SessionState struct {
 	// picker is the escalation waiting for the user to arrive at this session.
 	// Agent requests expire with their caller; one opened by the user does not.
 	picker *workbench.PickerRequest
+	// guided is the user's own request to switch, until it ends or its failure is dismissed.
+	guided *guidedSwitch
 	// shells counts the shells the session has had rather than the ones still
 	// open: a number freed by a close would name two terminals at once.
 	shells int
@@ -101,11 +103,17 @@ func (s *SessionState) holdConversation() {
 
 // RequestPicker queues an escalation on this session under a fresh id. A later
 // request replaces an earlier one: both pollers then read the one stanza the
-// confirm writes.
+// confirm writes. An agent asked to write its summary has its answer coming, so
+// its request joins that switch.
 func (s *SessionState) RequestPicker(req workbench.PickerRequest) {
 	req.ID = randomid.Hex(pickerIDBytes)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.guided.running() {
+		s.guided.escalated, s.guided.escalatedAt, s.guided.escalateEnds = true, time.Now(), req.Deadline
+		return
+	}
+	s.guided = nil
 	s.picker = &req
 }
 
@@ -115,6 +123,10 @@ func (s *SessionState) PendingPicker() *workbench.PickerRequest {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.pendingPickerLocked()
+}
+
+func (s *SessionState) pendingPickerLocked() *workbench.PickerRequest {
 	if s.picker == nil || (!s.picker.Deadline.IsZero() && !time.Now().Before(s.picker.Deadline)) {
 		return nil
 	}
@@ -351,6 +363,7 @@ type booting struct {
 	presented   func(state *SessionState)
 	teardown    func(state *SessionState)
 	uncommitted func(sessionRoot string) ([]string, error)
+	changes     func(ctx context.Context, sessionRoot string) (session.Changes, error)
 	cleanup     func(sessionRoot string) error
 	stickers    func() []session.Sticker
 	profile     func(runnerID, profileID string) (config.RunnerProfile, bool)
@@ -832,24 +845,86 @@ func (s *Sessions) Uncommitted(slug string) ([]string, error) {
 	return s.boot.uncommitted(root)
 }
 
+// Changes lists the files a cleanup would lose, for a caller that shows them.
+func (s *Sessions) Changes(ctx context.Context, slug string) (session.Changes, error) {
+	root := s.boot.root(slug)
+	if root == "" {
+		return session.Changes{}, UnknownSession(slug)
+	}
+	return s.boot.changes(ctx, root)
+}
+
+// Confirmed is what the user knew when they confirmed a cleanup. The zero value
+// is a caller that says nothing about it.
+type Confirmed struct {
+	// State is the fingerprint of the files they were shown.
+	State string
+	// Unchecked means they were warned that nobody could look.
+	Unchecked bool
+}
+
+func (c Confirmed) silent() bool { return c.State == "" && !c.Unchecked }
+
+// allows refuses a cleanup that would lose something they were neither shown nor
+// warned about.
+func (c Confirmed) allows(found session.Changes, err error) error {
+	switch {
+	case c.State != "" && err != nil:
+		return &cleanupRefused{cleanupUnread}
+	case err != nil || found.Clean() || c.State == found.State:
+		return nil
+	case c.State != "":
+		return &cleanupRefused{cleanupChanged}
+	case len(found.Repos) > 0:
+		return &cleanupRefused{cleanupFound}
+	}
+	return nil
+}
+
 // Cleanup ends a session and removes it from disk: its worktrees and its
 // directory go, and the mirrors, its branch inside them and its documents stay.
-func (s *Sessions) Cleanup(slug string) error {
+func (s *Sessions) Cleanup(slug string) error { return s.CleanupConfirmed(slug, Confirmed{}) }
+
+// CleanupConfirmed looks again before it stops the agent, and once more after,
+// because an agent can write until it stops.
+func (s *Sessions) CleanupConfirmed(slug string, confirmed Confirmed) error {
 	if err := settled(); err != nil {
 		return err
 	}
-	s.showMu.Lock()
-	defer s.showMu.Unlock()
+	recheck := func(root string) error {
+		if confirmed.silent() {
+			return nil
+		}
+		return confirmed.allows(s.boot.changes(context.Background(), root))
+	}
 	root := s.boot.root(slug)
 	if root == "" {
 		return UnknownSession(slug)
 	}
+	// Outside the lock, so a slow check holds up no other session.
+	if err := recheck(root); err != nil {
+		return err
+	}
+	s.showMu.Lock()
+	defer s.showMu.Unlock()
+	if root = s.boot.root(slug); root == "" {
+		return UnknownSession(slug)
+	}
 	// Retiring first is what stops a supervisor running on an unlinked directory
 	// and what stops the window recorder writing the manifest back after removal.
-	if state := s.BySlug(slug); state != nil {
-		s.retireLocked(state)
+	state := s.BySlug(slug)
+	if state != nil {
+		if err := s.retireLocked(state); err != nil && !confirmed.silent() {
+			return err
+		}
 	} else if pid, alive := session.AgentAlive(root); alive {
 		return agentAlreadyRunning(filepath.Base(root), pid)
+	}
+	if err := recheck(root); err != nil {
+		if state != nil {
+			return &cleanupRefused{err.Error() + cleanupStopped}
+		}
+		return err
 	}
 	if err := s.boot.cleanup(root); err != nil {
 		return err
@@ -987,16 +1062,18 @@ func (s *Sessions) retire(state *SessionState) {
 	s.retireLocked(state)
 }
 
-func (s *Sessions) retireLocked(state *SessionState) {
+// retireLocked says whether a process of the session outlived it.
+func (s *Sessions) retireLocked(state *SessionState) error {
 	s.boot.teardown(state)
-	state.stop()
+	err := state.stop()
 	_, wasShown := s.forget(state)
 	s.closed(state.Slug())
 	if wasShown {
 		s.reveal(nil)
-		return
+	} else {
+		s.Touch()
 	}
-	s.Touch()
+	return err
 }
 
 // Live names the sessions that have an agent running.

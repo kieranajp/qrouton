@@ -1,7 +1,7 @@
 use super::*;
 
 impl Form {
-    fn owner(&self, cx: &App) -> Option<String> {
+    pub(super) fn owner(&self, cx: &App) -> Option<String> {
         let name = self.new_owner.read(cx).text().trim();
         (!name.is_empty()
             && !name.contains([',', ' '])
@@ -11,21 +11,8 @@ impl Form {
                 .any(|owner| owner.eq_ignore_ascii_case(name)))
         .then(|| name.into())
     }
-    fn add_owner(&mut self, cx: &mut App) {
-        if let Some(owner) = self.owner(cx) {
-            self.owners.push(owner);
-            self.new_owner
-                .update(cx, |field, cx| field.set(String::new(), cx));
-        }
-    }
 }
 impl Settings {
-    pub(super) fn add_owner(&mut self, cx: &mut Context<Self>) {
-        if let Some(f) = &mut self.form {
-            f.add_owner(cx);
-            cx.notify()
-        }
-    }
     fn credential(&self, cx: &mut Context<Self>) -> Div {
         let check = |primary| {
             Control::button(
@@ -106,12 +93,9 @@ impl Settings {
                     .child(div().flex_1().truncate().child(owner.clone()))
                     .child(
                         remove(("remove-owner", index), owner)
-                            .on_activate(cx.listener(move |this, _, _, cx| {
-                                if let Some(f) = &mut this.form {
-                                    f.owners.remove(index);
-                                    cx.notify()
-                                }
-                            }))
+                            .on_activate(
+                                cx.listener(move |this, _, _, cx| this.remove_owner(index, cx)),
+                            )
                             .reveal(self.scroll()),
                     ),
             )
@@ -127,6 +111,7 @@ impl Settings {
         if !valid && !f.new_owner.read(cx).text().is_empty() {
             list = list.child(warning(OWNER_ERROR))
         }
+        list = list.children(self.trouble(&Target::NewOwner, cx));
         let owners = divider(self.setting(
             strings::SHOW_REPOS_FROM,
             if f.base.pinned.as_ref().is_some_and(|p| p.orgs) {
@@ -180,7 +165,7 @@ impl Settings {
             .when(!installed, |d| {
                 d.child(if self.installing {
                     install.busy()
-                } else if !self.writable() || !linear.error.is_empty() {
+                } else if !self.rpc.active() || !linear.error.is_empty() {
                     install.disabled()
                 } else {
                     install
@@ -229,16 +214,17 @@ fn install_by_hand(path: &str) -> Div {
 }
 
 #[gpui::test]
-fn adding_owners_preserves_order_and_rejects_empty_or_repeated_accounts(
-    cx: &mut gpui::TestAppContext,
-) {
+fn an_owner_is_trimmed_and_refused_when_empty_or_repeated(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| {
-        let mut f = Form::new(Default::default(), cx);
-        for owner in ["one", " two ", "ONE", " ", "three"] {
+        let view = v1::SettingsView {
+            orgs: vec!["one".into()],
+            ..Default::default()
+        };
+        let f = Form::new(view, cx);
+        for (typed, owner) in [(" two ", Some("two")), ("ONE", None), (" ", None)] {
             f.new_owner
-                .update(cx, |field, cx| field.set(owner.into(), cx));
-            f.add_owner(cx)
+                .update(cx, |field, cx| field.set(typed.into(), cx));
+            assert_eq!(f.owner(cx).as_deref(), owner);
         }
-        assert_eq!(f.draft(cx).orgs, ["one", "two", "three"])
     })
 }

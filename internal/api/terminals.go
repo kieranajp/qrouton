@@ -311,18 +311,31 @@ func (t *terminalService) fixedLine(ctx context.Context, g grant) func(string, [
 		if id != g.GetTerminalId() {
 			return ErrNoControl
 		}
-		return t.write(ctx, g, data)
+		return t.write(ctx, g, data, nil)
+	}
+}
+
+// checkedLine types a line whose caller may leave, asking it once more when the
+// line's turn comes.
+func (t *terminalService) checkedLine(ctx context.Context, g grant) core.SendLine {
+	return func(id string, data []byte, before func() error) error {
+		if id != g.GetTerminalId() {
+			return ErrNoControl
+		}
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), core.LineTimeout)
+		defer cancel()
+		return t.write(ctx, g, data, before)
 	}
 }
 
 // write returns when its caller goes, even if the PTY has yet to take the data.
-func (t *terminalService) write(ctx context.Context, g grant, data []byte) error {
+func (t *terminalService) write(ctx context.Context, g grant, data []byte, before func() error) error {
 	c, sub, err := t.hub.controlFor(ctx, g)
 	if err != nil {
 		return err
 	}
 	done := make(chan error, 1)
-	t.writes.Go(func() { done <- t.writeAs(ctx, c, sub, g, data) })
+	t.writes.Go(func() { done <- t.writeAs(ctx, c, sub, g, data, before) })
 	select {
 	case err := <-done:
 		return err
@@ -333,7 +346,7 @@ func (t *terminalService) write(ctx context.Context, g grant, data []byte) error
 
 // writeAs checks the grant once its turn comes, so input queued behind a
 // blocked write is refused if another client took over meanwhile.
-func (t *terminalService) writeAs(ctx context.Context, c *control, sub *subscriber, g grant, data []byte) error {
+func (t *terminalService) writeAs(ctx context.Context, c *control, sub *subscriber, g grant, data []byte, before func() error) error {
 	c.writes.Lock()
 	defer c.writes.Unlock()
 	if err := ctx.Err(); err != nil {
@@ -345,6 +358,11 @@ func (t *terminalService) writeAs(ctx context.Context, c *control, sub *subscrib
 	if err != nil {
 		return err
 	}
+	if before != nil {
+		if err := before(); err != nil {
+			return err
+		}
+	}
 	id := g.GetTerminalId()
 	if t.conversation(id) {
 		return t.core.Term.Write(id, data)
@@ -353,7 +371,7 @@ func (t *terminalService) writeAs(ctx context.Context, c *control, sub *subscrib
 }
 
 func (t *terminalService) Write(ctx context.Context, req *qroutonv1.WriteRequest) (*qroutonv1.WriteResponse, error) {
-	return &qroutonv1.WriteResponse{}, t.write(ctx, req, req.GetData())
+	return &qroutonv1.WriteResponse{}, t.write(ctx, req, req.GetData(), nil)
 }
 
 func (t *terminalService) Resize(ctx context.Context, req *qroutonv1.ResizeRequest) (*qroutonv1.ResizeResponse, error) {

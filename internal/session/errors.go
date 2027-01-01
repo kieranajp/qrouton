@@ -71,6 +71,8 @@ func mismatchedManifest(dir, slug string) error {
 // ErrUnreadableNumstat means git diff --numstat printed a line that is not two counts and a path.
 var ErrUnreadableNumstat = errors.New("unreadable git numstat output")
 
+var ErrUnreadableStatus = errors.New("unreadable git status output")
+
 // ErrInvalidConversation means a conversation ID or transcript path is not one a runner writes.
 var ErrInvalidConversation = errors.New("invalid conversation record")
 

@@ -48,6 +48,27 @@ func (f *FirstRun) Login(ctx context.Context) string {
 	return login
 }
 
+// Accounts are the owners the signed-in account can pick from. Every failure is
+// an error, so the screen never mistakes one for having none.
+func (f *FirstRun) Accounts(ctx context.Context) (*qroutonv1.FirstRunServiceAccountsResponse, error) {
+	_ = environ.Settle(ctx)
+	ctx, cancel := context.WithTimeout(ctx, loginTimeout)
+	defer cancel()
+	token, err := github.TokenContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	login, accounts, err := github.Accounts(ctx, f.githubAPI, token)
+	if err != nil {
+		return nil, err
+	}
+	out := &qroutonv1.FirstRunServiceAccountsResponse{Login: login}
+	for _, a := range accounts {
+		out.Accounts = append(out.Accounts, &qroutonv1.FirstRunAccount{Name: a.Name, Repositories: int32(a.Repositories), Names: a.Names})
+	}
+	return out, nil
+}
+
 func (f *FirstRun) ThoughtsDefault(root string) string {
 	root = strings.TrimSpace(root)
 	if root == "" {

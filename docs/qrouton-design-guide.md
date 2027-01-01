@@ -715,6 +715,7 @@ The orange square from the logo plays the agent. It hops from block to block, sq
 | 6 Thoughts | Documents drop into the folder. A later session starts, and its agent hops up and brings back the old research | 5 s |
 
 - **Landing** is the same press as a key: the block goes down onto its crust and comes back up. Blocks fall for about 300 ms and settle in 170.
+- **Blocks don’t tilt** as they fall, though the boards draw it. GPUI 0.3 can only rotate icons.
 - **Text types out** at 13 to 17 ms a character, only in the terminal blocks.
 - **Every scene ends on the still picture** drawn on its board, so stopping at any point loses nothing.
 - **Next works at any point.** It stops the scene and starts the next one. Back shows the finished picture without playing it.
@@ -1051,7 +1052,7 @@ Where the current app does something different, follow this table.
 | To-dos | Finished items stay in place. If the agent rewrites the list while you’re typing, your note is kept |
 | Audits | A list, then one finding at a time, with a number index above and no charts. Findings are grouped by impact, or by section in an audit that names its own sections. Planning needs at least one accepted finding |
 | Find | Searches the whole document, including closed sections, other questions and every finding, and opens what holds the match |
-| Clean up | Lists the uncommitted files under their repos. The safe key has the focus, so Enter never deletes. The dialog opens while it is still checking. If the check fails, it says so in butter and allows Clean up. If a second check then finds changes, nothing is deleted |
+| Clean up | Lists up to eight uncommitted files under their repos, and folds longer lists to a row for each repo. The safe key has the focus, so Enter never deletes. The dialog opens while it is still checking. If a repo can’t be checked, it says so in butter and allows Clean up. If the files have changed since, nothing is deleted and they are listed again. The dialog stays until the session has gone, and shows why if that fails |
 | Open-ended sessions | The three stages are replaced by “Open-ended” and a Switch to guided key. Switching opens the repos dialog, where adding repos is optional. The old agent writes a summary first, whoever asked for the switch, and the new one starts from it |
 | Updates | A key above New session, shown only when there is a newer version. On macOS it opens a panel with the Homebrew command. On Linux it opens the release page. A restart that is waiting takes its place |
 | Gallery | The same viewer as slides. There is no thumbnail strip, because All does that job. Copy and Show file are keys as well as menu items |

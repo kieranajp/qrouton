@@ -49,10 +49,19 @@ func chromeFields(f status.Fields) *qroutonv1.ChromeFields {
 		PullRequests:        &qroutonv1.PullRequestList{Items: each(f.PullRequests.Items, pullRequest), SignedOut: f.PullRequests.SignedOut},
 		SessionBrief:        &qroutonv1.SessionBrief{Text: f.SessionBrief.Text, At: f.SessionBrief.At, PlainText: f.SessionBrief.PlainText},
 		PickerId:            f.PickerID,
+		Guided:              guidedSwitch(f.Guided),
 		Profiles:            each(f.Profiles, runnerProfiles),
 		Todos:               each(f.Todos, todoItem),
 		TodoDocuments:       each(f.TodoDocuments, todoDocument),
 	}
+}
+
+// guidedSwitch is absent when nobody has asked to switch.
+func guidedSwitch(g status.GuidedSwitch) *qroutonv1.GuidedSwitch {
+	if g.Phase == "" {
+		return nil
+	}
+	return &qroutonv1.GuidedSwitch{Phase: g.Phase, Error: g.Error}
 }
 
 func pullRequest(p status.PullRequest) *qroutonv1.GitHubPullRequest {
