@@ -63,7 +63,7 @@ func TestCIChangesClassifier(t *testing.T) {
 		{"root markdown", []string{"README.md"}, wantJobs()},
 		{"comment policy", []string{"comment-discipline.json"}, wantJobs()},
 		{"release workflow", []string{".github/workflows/release.yml"}, wantJobs()},
-		{"logo mark", []string{"docs/brand/logo-mark.svg"}, wantJobs("go", "deb", "macos")},
+		{"app icon", []string{"docs/brand/app-icon.svg"}, wantJobs("go", "deb", "macos")},
 		{"window only", []string{"desktop/src/main.rs"}, wantJobs("window", "deb")},
 		{"rpc-rs", []string{"rpc-rs/src/lib.rs"}, wantJobs("go", "window", "deb")},
 		{"vault markdown fixture", []string{"internal/vault/testdata/corpus/note.md"}, wantJobs(goFam...)},
