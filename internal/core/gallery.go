@@ -66,8 +66,8 @@ func (w *Windows) showGallery(slug, folder string, choose func(*SessionState, st
 	if opts, err = admittedWindowOptions(owner, opts); err != nil {
 		return "", err
 	}
-	opts.Source = folder
-	old, replaces := w.showing(owner, folder)
+	opts.Gallery = folder
+	old, replaces := w.showingGallery(owner, folder)
 	if replaces && w.holdsAssets(old, opts.Assets) {
 		return old, choose(owner, old)
 	}
@@ -84,6 +84,18 @@ func (w *Windows) showGallery(slug, folder string, choose func(*SessionState, st
 		w.discard(old)
 	}
 	return id, nil
+}
+
+// showingGallery finds the tab of a folder. Its source is empty, so showing never finds it.
+func (r *registry) showingGallery(owner *SessionState, folder string) (string, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for id, window := range r.open {
+		if window.session == owner && window.opts.Gallery == folder {
+			return id, true
+		}
+	}
+	return "", false
 }
 
 func (r *registry) holdsAssets(id string, assets []workbench.AssetRef) bool {

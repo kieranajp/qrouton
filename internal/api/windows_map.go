@@ -22,6 +22,7 @@ func surfaces(s core.Surfaces) *qroutonv1.Surfaces {
 			Stopped:     tab.Stopped,
 			CommandName: tab.CommandName,
 			Source:      tab.Source,
+			Gallery:     tab.Gallery,
 			Format:      string(tab.Format),
 			Deck:        tab.Deck,
 		})

@@ -83,21 +83,23 @@ func (x *Surfaces) GetTabs() []*Tab {
 }
 
 type Tab struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Label         string                 `protobuf:"bytes,2,opt,name=label,proto3" json:"label,omitempty"`
-	Badge         string                 `protobuf:"bytes,3,opt,name=badge,proto3" json:"badge,omitempty"`
-	Icon          string                 `protobuf:"bytes,4,opt,name=icon,proto3" json:"icon,omitempty"`
-	Kind          string                 `protobuf:"bytes,5,opt,name=kind,proto3" json:"kind,omitempty"`
-	Status        string                 `protobuf:"bytes,6,opt,name=status,proto3" json:"status,omitempty"`
-	Pinned        bool                   `protobuf:"varint,7,opt,name=pinned,proto3" json:"pinned,omitempty"`
-	Artifact      string                 `protobuf:"bytes,8,opt,name=artifact,proto3" json:"artifact,omitempty"`
-	ExitCode      *int32                 `protobuf:"varint,9,opt,name=exit_code,json=exitCode,proto3,oneof" json:"exit_code,omitempty"`
-	Stopped       bool                   `protobuf:"varint,10,opt,name=stopped,proto3" json:"stopped,omitempty"`
-	CommandName   string                 `protobuf:"bytes,11,opt,name=command_name,json=commandName,proto3" json:"command_name,omitempty"`
-	Source        string                 `protobuf:"bytes,12,opt,name=source,proto3" json:"source,omitempty"`
-	Format        string                 `protobuf:"bytes,13,opt,name=format,proto3" json:"format,omitempty"`
-	Deck          bool                   `protobuf:"varint,14,opt,name=deck,proto3" json:"deck,omitempty"`
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	Id          string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Label       string                 `protobuf:"bytes,2,opt,name=label,proto3" json:"label,omitempty"`
+	Badge       string                 `protobuf:"bytes,3,opt,name=badge,proto3" json:"badge,omitempty"`
+	Icon        string                 `protobuf:"bytes,4,opt,name=icon,proto3" json:"icon,omitempty"`
+	Kind        string                 `protobuf:"bytes,5,opt,name=kind,proto3" json:"kind,omitempty"`
+	Status      string                 `protobuf:"bytes,6,opt,name=status,proto3" json:"status,omitempty"`
+	Pinned      bool                   `protobuf:"varint,7,opt,name=pinned,proto3" json:"pinned,omitempty"`
+	Artifact    string                 `protobuf:"bytes,8,opt,name=artifact,proto3" json:"artifact,omitempty"`
+	ExitCode    *int32                 `protobuf:"varint,9,opt,name=exit_code,json=exitCode,proto3,oneof" json:"exit_code,omitempty"`
+	Stopped     bool                   `protobuf:"varint,10,opt,name=stopped,proto3" json:"stopped,omitempty"`
+	CommandName string                 `protobuf:"bytes,11,opt,name=command_name,json=commandName,proto3" json:"command_name,omitempty"`
+	Source      string                 `protobuf:"bytes,12,opt,name=source,proto3" json:"source,omitempty"`
+	Format      string                 `protobuf:"bytes,13,opt,name=format,proto3" json:"format,omitempty"`
+	Deck        bool                   `protobuf:"varint,14,opt,name=deck,proto3" json:"deck,omitempty"`
+	// gallery is the folder OpenGallery took, and source is then empty.
+	Gallery       string `protobuf:"bytes,15,opt,name=gallery,proto3" json:"gallery,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -228,6 +230,13 @@ func (x *Tab) GetDeck() bool {
 		return x.Deck
 	}
 	return false
+}
+
+func (x *Tab) GetGallery() string {
+	if x != nil {
+		return x.Gallery
+	}
+	return ""
 }
 
 type ListTerminalsRequest struct {
@@ -2020,7 +2029,7 @@ const file_qrouton_v1_windows_proto_rawDesc = "" +
 	"\bSurfaces\x12\x18\n" +
 	"\asession\x18\x01 \x01(\tR\asession\x12\x1a\n" +
 	"\bselected\x18\x02 \x01(\tR\bselected\x12#\n" +
-	"\x04tabs\x18\x03 \x03(\v2\x0f.qrouton.v1.TabR\x04tabs\"\xe6\x02\n" +
+	"\x04tabs\x18\x03 \x03(\v2\x0f.qrouton.v1.TabR\x04tabs\"\x80\x03\n" +
 	"\x03Tab\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
 	"\x05label\x18\x02 \x01(\tR\x05label\x12\x14\n" +
@@ -2036,7 +2045,8 @@ const file_qrouton_v1_windows_proto_rawDesc = "" +
 	"\fcommand_name\x18\v \x01(\tR\vcommandName\x12\x16\n" +
 	"\x06source\x18\f \x01(\tR\x06source\x12\x16\n" +
 	"\x06format\x18\r \x01(\tR\x06format\x12\x12\n" +
-	"\x04deck\x18\x0e \x01(\bR\x04deckB\f\n" +
+	"\x04deck\x18\x0e \x01(\bR\x04deck\x12\x18\n" +
+	"\agallery\x18\x0f \x01(\tR\agalleryB\f\n" +
 	"\n" +
 	"_exit_code\"0\n" +
 	"\x14ListTerminalsRequest\x12\x18\n" +

@@ -211,7 +211,7 @@ impl Workbench {
         let selected = self
             .view
             .selected_tab()
-            .is_some_and(|id| tabs.iter().any(|t| t.id == id && t.source == *folder));
+            .is_some_and(|id| tabs.iter().any(|t| t.id == id && t.gallery == *folder));
         let control = Control::menu_row(format!("gallery-{folder}"), name.clone())
             .selected(selected)
             .content(|el| {

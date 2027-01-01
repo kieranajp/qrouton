@@ -102,7 +102,7 @@ func (window *agentWindow) document() (*documentContent, bool) {
 type registry struct {
 	events   Events
 	sessions *Sessions
-	// sourceMu serialises the check and open for windows with a Source.
+	// sourceMu serialises the check and open for windows with a Source or a Gallery.
 	sourceMu     sync.Mutex
 	assetFocusMu sync.Mutex
 	announceMu   sync.Mutex
@@ -416,7 +416,7 @@ func (r *registry) discard(id string) {
 			fallback := r.leftmost(window.session)
 			// A tab that replaces this one is already open beside it.
 			for other, twin := range r.open {
-				if twin.session == window.session && twin.opts.Source != "" && twin.opts.Source == window.opts.Source {
+				if twin.session == window.session && twin.opts.Gallery != "" && twin.opts.Gallery == window.opts.Gallery {
 					fallback = other
 				}
 			}
@@ -512,6 +512,7 @@ type DrawnWindow struct {
 	Stopped     bool
 	CommandName string
 	Source      string
+	Gallery     string
 	Format      workbench.DocumentFormat
 	Deck        bool
 
@@ -543,7 +544,7 @@ func (r *registry) surfaces(owner *SessionState) Surfaces {
 			ID: fmt.Sprintf(windowIDFormat, window.seq), Label: window.opts.Label,
 			Badge: window.opts.Badge, Icon: window.opts.Icon, Kind: string(window.opts.Kind), Status: tabStatus(window),
 			Pinned: pinned(window),
-			Source: window.opts.Source, Format: window.opts.Format, Deck: window.opts.Deck,
+			Source: window.opts.Source, Gallery: window.opts.Gallery, Format: window.opts.Format, Deck: window.opts.Deck,
 		}
 		if terminal, ok := window.terminal(); ok {
 			drawn.CommandName = window.opts.CommandName

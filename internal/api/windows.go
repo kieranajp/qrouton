@@ -36,7 +36,7 @@ func hasTab(tabs *qroutonv1.Surfaces, id string) bool {
 	return false
 }
 
-// forgetTabs drops the choice of a closed tab, unless another tab took over its source.
+// forgetTabs drops the choice of a closed tab, unless another tab took over its gallery.
 func (v *viewState) forgetTabs(previous, tabs *qroutonv1.Surfaces) {
 	slug := tabs.GetSession()
 	own := v.selected[slug]
@@ -52,11 +52,11 @@ func (v *viewState) forgetTabs(previous, tabs *qroutonv1.Surfaces) {
 
 func successor(previous, tabs *qroutonv1.Surfaces, id string) string {
 	for _, closed := range previous.GetTabs() {
-		if closed.GetId() != id || closed.GetSource() == "" {
+		if closed.GetId() != id || closed.GetGallery() == "" {
 			continue
 		}
 		for _, tab := range tabs.GetTabs() {
-			if tab.GetSource() == closed.GetSource() {
+			if tab.GetGallery() == closed.GetGallery() {
 				return tab.GetId()
 			}
 		}

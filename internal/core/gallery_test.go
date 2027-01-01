@@ -520,3 +520,63 @@ func TestOpenGalleryRefusesEverythingButAnAssetFolder(t *testing.T) {
 		t.Fatalf("refused folders opened %v", w.list())
 	}
 }
+
+// Catches a folder named like an editor's tab selecting or stopping that editor, or the editor
+// taking the gallery's place.
+func TestAFolderGalleryAndAnEditorOfTheSameNameStayApart(t *testing.T) {
+	t.Parallel()
+	for _, editorFirst := range []bool{true, false} {
+		w, _ := testWindows(t)
+		owner := w.shown()
+		const folder = "thoughts/assets/report.txt:12"
+		galleryFile(t, owner.Root(), "assets/report.txt:12/01.png")
+		w.newDocument = func(_ *SessionState, _ string, line int) (workbench.WindowOptions, error) {
+			return workbench.WindowOptions{
+				Kind: workbench.KindTerminal, Label: "Editor", Command: []string{"/bin/cat"},
+				Source: fmt.Sprintf("thoughts/assets/report.txt:%d", line),
+			}, nil
+		}
+		gallery := func() string {
+			t.Helper()
+			id, err := w.OpenGallery(owner.Slug(), folder)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if page, err := w.Content(id); err != nil || len(page.Assets) == 0 {
+				t.Fatalf("the gallery opened %+v, %v", page, err)
+			}
+			return id
+		}
+		editor := func() string {
+			t.Helper()
+			id, err := w.OpenDocumentAt(owner.Slug(), "thoughts/assets/report.txt", 12)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := w.Write(id, []byte("unsaved")); err != nil {
+				t.Fatalf("the editor is not running: %v", err)
+			}
+			return id
+		}
+		var shown, edited string
+		if editorFirst {
+			edited, shown = editor(), gallery()
+		} else {
+			shown, edited = gallery(), editor()
+		}
+		if again := gallery(); again != shown || editor() != edited {
+			t.Fatalf("editor first %v: the gallery went from %q to %q", editorFirst, shown, again)
+		}
+		galleryFile(t, owner.Root(), "assets/report.txt:12/02.png")
+		fresh := gallery()
+		if fresh == shown || w.exists(shown) || editor() != edited || len(w.list()) != 2 {
+			t.Fatalf("editor first %v: %q replaced %q among %v", editorFirst, fresh, shown, w.list())
+		}
+		agents, err := w.openAgentWindow(owner, workbench.WindowOptions{
+			Kind: workbench.KindTerminal, Label: "Editor", Source: folder, Command: []string{"/bin/cat"},
+		})
+		if err != nil || agents == fresh || !w.exists(fresh) {
+			t.Fatalf("editor first %v: the agent's %q closed the gallery %q, %v", editorFirst, agents, fresh, err)
+		}
+	}
+}

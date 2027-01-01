@@ -29,6 +29,8 @@ message Tab {
   string source = 12;
   string format = 13;
   bool deck = 14;
+  // gallery is the folder OpenGallery took, and source is then empty.
+  string gallery = 15;
 }
 
 // WindowService reaches a session's tabs.

@@ -6355,6 +6355,20 @@ fn galleries_alone_keep_the_documents_menu_open_and_out_of_its_count(cx: &mut Te
         accessible(&submenu, "MenuItem", "platform")["description"],
         "7"
     );
+    // Catches a gallery's row lit by a tab that only has a source of the same name, or not by its own.
+    for (source, gallery, lit) in [
+        ("thoughts/assets/platform", "", None),
+        ("", "thoughts/assets/platform", Some(true)),
+    ] {
+        sender.send_modify(|view| {
+            view.surfaces.tabs[0].source = source.into();
+            view.surfaces.tabs[0].gallery = gallery.into();
+            view.surfaces.selected = "plan".into();
+        });
+        cx.run_until_parked();
+        let row = accessible(&tree(cx), "MenuItem", "platform").clone();
+        assert_eq!(row["selected"].as_bool().filter(|on| *on), lit, "{row}");
+    }
     sender.send_modify(|view| view.chrome.galleries.truncate(1));
     cx.run_until_parked();
     tree(cx);
