@@ -525,6 +525,20 @@ fn spec_question() {
     });
 }
 
+/// A phase, and a section with no line above its title. Their titles stand at one height.
+#[test]
+#[ignore]
+fn plan_screens() {
+    let plan = format!("{PLAN}## Blockers\n\nNone.\n");
+    let path = "thoughts/shared/plans/P4-2026-12-19-one-workbench-several-clients.md";
+    for (name, screen) in [("plan-phase", 0), ("plan-blockers", 6)] {
+        let view = || reading("PLAN", "P4", path, &plan);
+        draw(name, &SIZES[1..2], None, view, |this, window, cx| {
+            review(this, Op::At(screen), window, cx)
+        });
+    }
+}
+
 /// A patch of every repository, with a path too long for its row.
 #[test]
 #[ignore]
@@ -2173,34 +2187,40 @@ fn settings_folders_to_fix() {
 
 #[test]
 #[ignore]
-fn settings_over_a_draft() {
+fn settings_accounts() {
     let (_runtime, rpc) = offline();
-    for (width, scale) in [(920., 100), (640., 100), (920., 150)] {
-        capture(
-            "settings-agents-draft",
-            (width, 690., scale),
-            |window, cx| {
-                let view = v1::SettingsView {
-                    runners: vec![v1::RunnerLegend {
-                        id: "claude".into(),
-                        label: "Claude Code".into(),
-                        default_command: "claude --dangerously-skip-permissions".into(),
-                    }],
-                    ..Default::default()
-                };
-                Settings::sample(
-                    gpui::WeakEntity::new_invalid(),
-                    rpc.clone(),
-                    1,
-                    scale as f32 / 100.,
-                    view,
-                    window,
-                    cx,
-                )
-            },
-            |settings, _, _| settings.sample_draft(),
-            None,
-        );
+    for state in ["draft", "session", "dashboard"] {
+        for (width, scale) in [(920., 100), (640., 100), (920., 150)] {
+            capture(
+                &format!("settings-agents-{state}"),
+                (width, 690., scale),
+                |window, cx| {
+                    let view = v1::SettingsView {
+                        runners: vec![v1::RunnerLegend {
+                            id: "claude".into(),
+                            label: "Claude Code".into(),
+                            default_command: "claude --dangerously-skip-permissions".into(),
+                        }],
+                        ..Default::default()
+                    };
+                    Settings::sample(
+                        gpui::WeakEntity::new_invalid(),
+                        rpc.clone(),
+                        1,
+                        scale as f32 / 100.,
+                        view,
+                        window,
+                        cx,
+                    )
+                },
+                |settings, _, _| match state {
+                    "draft" => settings.sample_draft(),
+                    "session" => settings.sample_accounts("harbour"),
+                    _ => settings.sample_accounts(""),
+                },
+                None,
+            );
+        }
     }
 }
 

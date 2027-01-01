@@ -44,6 +44,7 @@ A few values on the boards differ from the design. Build these versions.
 | Focus ring | Butter in some base styles, overridden to blue | Blue, always |
 | Refresh on the Dashboard | An arrow leaving a box | The Refresh icon, because it turns while a check runs |
 | A draft whose to-do is gone | “The agent rewrote this item” | “The agent changed or removed an item while you were editing it”, because the app can’t tell which |
+| Beside **Add profile…** in Settings | Two sentences about profiles and sign-in | Nothing, or why **Sign in** is off when there is no session |
 
 
 ---

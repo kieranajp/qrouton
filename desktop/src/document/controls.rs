@@ -562,7 +562,7 @@ impl DocumentPane {
                             let mut body = marked(column())
                                 .px(units(margin))
                                 .gap(units(7.))
-                                .pt(units(8.));
+                                .pt(units(if kind == Kind::Spec { 5. } else { 8. }));
                             if kind == Kind::Spec {
                                 body = body.child(self.question_heading(id));
                             } else {

@@ -462,13 +462,16 @@ impl DocumentPane {
                 key
             };
             let [place, title] = r.found(i, &[&name, &title])?.try_into().ok()?;
-            if !status.is_empty() {
+            if status.is_empty() {
+                // The height of the line that other screens have above the title.
+                body = body.pt(units(5. + BODY.1 + 7.));
+            } else {
                 let status = if phase && stage == Stage::Met {
                     "Met".into()
                 } else {
                     status
                 };
-                body = body.pt(units(8.)).child(
+                body = body.pt(units(5.)).child(
                     row()
                         .child(
                             secondary()

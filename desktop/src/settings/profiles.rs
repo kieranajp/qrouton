@@ -777,11 +777,9 @@ impl Settings {
             &key,
         );
         let hint = if self.drafting {
-            DRAFT_LOGIN.to_string()
-        } else if slug.is_empty() {
-            DASHBOARD_LOGIN.to_string()
+            Some(DRAFT_LOGIN)
         } else {
-            login_destination(slug)
+            slug.is_empty().then_some(DASHBOARD_LOGIN)
         };
         body = body.child(
             divider(self.flow())
@@ -792,7 +790,7 @@ impl Settings {
                     move |this, _, w, cx| this.begin(key.clone(), Mode::Add, String::new(), w, cx),
                     cx,
                 ))
-                .child(small().min_w_0().child(format!("{MANAGE} {hint}"))),
+                .children(hint.map(|hint| small().min_w_0().child(hint))),
         );
         if let Some(edit) = active.filter(|e| e.mode == Mode::Add && e.key.runner == r.id) {
             body = body.child(self.profile_editor(edit, r, None, cx))

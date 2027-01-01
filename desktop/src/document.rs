@@ -1705,6 +1705,7 @@ impl DocumentPane {
                 };
                 return column()
                     .w_full()
+                    .pt(units(5.))
                     .child(secondary().px(units(margin)).mb(units(7.)).child(badge))
                     .child(content)
                     .into_any_element();

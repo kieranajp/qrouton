@@ -1162,7 +1162,7 @@ impl Workbench {
             .gap(units(MAIN_GAP))
             .justify_between()
             .child(
-                row().min_w_0().gap(units(16.)).child(mark()).child(
+                row().min_w_0().gap(units(MAIN_GAP)).child(mark()).child(
                     self.bind(
                         Control::title("title", "Session actions", title)
                             .latched(matches!(self.popup, Some(Popup::Identity(_))))

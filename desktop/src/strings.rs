@@ -902,13 +902,8 @@ pub(crate) mod prefs {
     pub const ADVANCED: &str = "Advanced commands (JSON)";
     pub const ARGS_ERROR: &str = "Enter a command and close any open quotes.";
     pub const JSON_ERROR: &str = "Use a JSON object with a list of arguments for each runner.";
-    pub const MANAGE: &str =
-        "Profile changes apply immediately. Sessions keep their original profile.";
     pub const DASHBOARD_LOGIN: &str = "Open a session to sign in.";
     pub const DRAFT_LOGIN: &str = "Create this session first, then sign in.";
-    pub fn login_destination(slug: &str) -> String {
-        format!("Sign in opens a tab in {slug}.")
-    }
     pub const RESUME_PROFILE: &str = "Resume profile edit";
     pub const PROFILE_NAME: &str = "Profile name";
     pub const ADD_PROFILE: &str = "Add profile…";
