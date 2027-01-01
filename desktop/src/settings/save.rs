@@ -77,8 +77,13 @@ impl Item for v1::ThoughtsRow {
     }
     fn same(&self, other: &Self) -> bool {
         let orgs = |row: &Self| {
-            let names = row.orgs.split(',').map(|name| name.trim().to_owned());
-            names.filter(|name| !name.is_empty()).collect::<Vec<_>>()
+            let mut names = Vec::new();
+            for name in row.orgs.split(',').map(str::trim) {
+                if !name.is_empty() && !names.contains(&name) {
+                    names.push(name);
+                }
+            }
+            names.join(",")
         };
         self.is(other) && self.path.trim() == other.path.trim() && orgs(self) == orgs(other)
     }
@@ -200,12 +205,15 @@ impl<T: Item> Entry<T> {
     }
 
     fn follow(&mut self, done: &Self, list: &[T]) {
-        let stored = done
-            .new
-            .as_ref()
-            .map(|new| list.iter().find(|item| item.is(new)).unwrap_or(new));
-        self.old = stored.cloned();
+        self.old = done.new.as_ref().map(|new| as_saved(new, list));
     }
+}
+
+/// What a save left of this item, with the ID it was given. The list was read after the
+/// save, so a row that differs holds another window's change, which nobody here has seen.
+fn as_saved<T: Item>(sent: &T, list: &[T]) -> T {
+    let stored = list.iter().find(|item| item.same(sent));
+    stored.unwrap_or(sent).clone()
 }
 
 impl Change {
@@ -253,7 +261,14 @@ impl Change {
             (Self::Commands(next), Self::Commands(done)) => next.old = done.new.clone(),
             (Self::Owner(next), Self::Owner(done)) => next.follow(done, &view.orgs),
             (Self::Shared(next), Self::Shared(done)) => next.follow(done, roots),
-            (Self::Sticker(next), Self::Sticker(done)) => next.follow(done, &view.stickers),
+            (Self::Sticker(next), Self::Sticker(done)) => {
+                next.follow(done, &view.stickers);
+                if let (Some(old), Some(new)) = (&next.old, &mut next.new)
+                    && new.id.is_empty()
+                {
+                    new.id.clone_from(&old.id);
+                }
+            }
             _ => (),
         }
     }
@@ -454,8 +469,7 @@ fn saved_before<R: Row>(rows: &[R]) -> usize {
 
 fn land<R: Row>(row: &mut R, sent: &Entry<R::Item>, stored: &[R::Item]) {
     if let Some(new) = &sent.new {
-        let item = stored.iter().find(|item| item.is(new)).unwrap_or(new);
-        row.see(Some(item.clone()));
+        row.see(Some(as_saved(new, stored)));
     }
 }
 

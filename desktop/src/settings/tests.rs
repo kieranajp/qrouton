@@ -15,6 +15,8 @@ enum Answer {
     },
 }
 
+type Rival = Box<dyn FnOnce(&mut v1::SettingsView) + Send>;
+
 /// Settings as a daemon keeps them. It compares whole lists and gives new stickers an ID.
 #[derive(Clone)]
 pub(super) struct Daemon {
@@ -22,6 +24,8 @@ pub(super) struct Daemon {
     answer: Arc<Mutex<Answer>>,
     /// Every save it was asked for.
     asked: Arc<Mutex<Vec<v1::SettingsInput>>>,
+    /// What another window saves after the next save, before its result is read back.
+    rival: Arc<Mutex<Option<Rival>>>,
     gate: Arc<tokio::sync::Semaphore>,
 }
 
@@ -31,6 +35,7 @@ impl Daemon {
             view: Arc::new(Mutex::new(view)),
             answer: Arc::new(Mutex::new(Answer::Yes)),
             asked: Default::default(),
+            rival: Default::default(),
             gate: Arc::new(tokio::sync::Semaphore::new(1)),
         }
     }
@@ -40,6 +45,9 @@ impl Daemon {
     /// Saves something from another window.
     fn elsewhere(&self, change: impl FnOnce(&mut v1::SettingsView)) {
         change(&mut self.view.lock().unwrap());
+    }
+    fn overtakes(&self, change: impl FnOnce(&mut v1::SettingsView) + Send + 'static) {
+        *self.rival.lock().unwrap() = Some(Box::new(change));
     }
     fn answers(&self, answer: Answer) {
         *self.answer.lock().unwrap() = answer;
@@ -61,7 +69,7 @@ impl Daemon {
         view.stickers = input.stickers;
         for (index, sticker) in view.stickers.iter_mut().enumerate() {
             if sticker.id.is_empty() {
-                sticker.id = format!("new-{index}");
+                sticker.id = format!("new-{index}-{}", self.asked());
             }
         }
         let input = input.thoughts.unwrap_or_default();
@@ -92,6 +100,9 @@ impl save::Store for Daemon {
                 return Err(Status::unavailable("gone"));
             }
             Answer::Yes => self.store(merged),
+        }
+        if let Some(change) = self.rival.lock().unwrap().take() {
+            self.elsewhere(change);
         }
         Ok((false, self.view()))
     }
@@ -422,6 +433,168 @@ fn a_change_to_the_same_item_is_refused_and_keeps_the_typed_text(cx: &mut TestAp
     rig.click("save-again");
     assert_eq!(rig.daemon.view().stickers[0].label, "Mine");
     assert!(!rig.shown("save-again"));
+}
+
+// Catches another window's change, made between a save and the read after it, taken for
+// what this window saved and then written over.
+#[gpui::test]
+fn a_change_that_overtakes_the_read_after_a_save_is_kept(cx: &mut TestAppContext) {
+    type Find = fn(&Form) -> &Entity<Input>;
+    type Get = fn(&v1::SettingsView) -> String;
+    let cases: [(Page, Find, [&str; 3], Get, fn(&mut v1::SettingsView)); 6] = [
+        (
+            Page::Stickers,
+            |f| &f.stickers[0].label,
+            ["One", "Two", "Theirs"],
+            |view| view.stickers[0].label.clone(),
+            |view| view.stickers[0].label = "Theirs".into(),
+        ),
+        (
+            Page::Folders,
+            |f| &f.shared[0].path,
+            ["/one", "/two", "/theirs"],
+            |view| view.thoughts.as_ref().unwrap().roots[0].path.clone(),
+            |view| view.thoughts.as_mut().unwrap().roots[0].path = "/theirs".into(),
+        ),
+        (
+            Page::General,
+            |f| &f.editor,
+            ["one {path}", "two {path}", "theirs {path}"],
+            |view| view.editor.clone(),
+            |view| view.editor = "theirs {path}".into(),
+        ),
+        (
+            Page::Folders,
+            |f| &f.thoughts,
+            ["/one", "/two", "/theirs"],
+            |view| view.thoughts.as_ref().unwrap().default_root.clone(),
+            |view| view.thoughts.as_mut().unwrap().default_root = "/theirs".into(),
+        ),
+        (
+            Page::Agents,
+            |f| &f.commands.fields[0].1,
+            ["one", "two", "theirs"],
+            |view| agents::parse(&view.launch).unwrap()["claude"].join(" "),
+            |view| view.launch = r#"{"claude":["theirs"]}"#.into(),
+        ),
+        (
+            Page::Agents,
+            |f| &f.commands.raw,
+            [
+                r#"{"claude":["one"]}"#,
+                r#"{"claude":["two"]}"#,
+                r#"{"claude":["theirs"]}"#,
+            ],
+            |view| view.launch.clone(),
+            |view| view.launch = r#"{"claude":["theirs"]}"#.into(),
+        ),
+    ];
+    for (case, (page, find, [one, two, theirs], get, change)) in cases.into_iter().enumerate() {
+        for queued in [true, false] {
+            let mut rig = rig(page, cx);
+            if case == 5 {
+                rig.click("advanced-launch");
+            }
+            let field = rig.field(find);
+            let commit = |rig: &mut Rig| {
+                let target = rig.form(|f, _| {
+                    let mut fields = f.fields();
+                    fields.find(|(_, own)| **own == field).unwrap().0
+                });
+                rig.settings
+                    .update(&mut rig.own, |s, cx| s.commit(&target, true, cx));
+            };
+            let set = |rig: &mut Rig, text: &str| {
+                field.update(&mut rig.own, |field, cx| field.set(text.into(), cx))
+            };
+            let held = rig.daemon.hold();
+            rig.daemon.overtakes(change);
+            set(&mut rig, one);
+            commit(&mut rig);
+            set(&mut rig, two);
+            if queued {
+                commit(&mut rig);
+            }
+            drop(held);
+            rig.draw();
+            if !queued {
+                commit(&mut rig);
+                rig.draw();
+            }
+            let case = format!("{case}, queued {queued}");
+            assert_eq!(get(&rig.daemon.view()), theirs, "{case}");
+            assert_eq!(rig.troubles(), 1, "{case}");
+            assert_eq!(rig.text(&field), two, "{case}");
+        }
+    }
+}
+
+// Catches a removal that takes what another window has just made of the item with it.
+#[gpui::test]
+fn a_removal_keeps_what_overtook_the_read_after_a_save(cx: &mut TestAppContext) {
+    let mut rig = rig(Page::Stickers, cx);
+    let held = rig.daemon.hold();
+    rig.daemon
+        .overtakes(|view| view.stickers[0].label = "Theirs".into());
+    let label = rig.field(|f| &f.stickers[0].label);
+    rig.write(&label, "Mine");
+    rig.press("enter");
+    rig.click("remove-sticker-0");
+    drop(held);
+    rig.draw();
+    assert_eq!(rig.daemon.view().stickers[0].label, "Theirs");
+    assert!(rig.form(|f, cx| f.stickers.iter().any(|s| s.name(cx) == "Theirs")));
+}
+
+// Catches a sticker changed while it was being added losing the ID that its sessions use,
+// and another window's change to a new one written over.
+#[gpui::test]
+fn a_sticker_changed_while_it_is_added_keeps_its_id(cx: &mut TestAppContext) {
+    for overtaken in [false, true] {
+        let mut rig = rig(Page::Stickers, cx);
+        rig.click("add-sticker");
+        let label = rig.field(|f| &f.stickers[2].label);
+        let held = rig.daemon.hold();
+        if overtaken {
+            rig.daemon
+                .overtakes(|view| view.stickers[2].label = "Theirs".into());
+        }
+        for text in ["One", "Two"] {
+            rig.write(&label, text);
+            rig.press("enter");
+        }
+        drop(held);
+        rig.draw();
+        let stickers = rig.daemon.view().stickers;
+        let want = if overtaken { "Theirs" } else { "Two" };
+        assert_eq!(stickers.len(), 3);
+        assert_eq!(
+            (stickers[2].id.as_str(), stickers[2].label.as_str()),
+            ("new-2-1", want)
+        );
+        assert_eq!(rig.troubles(), overtaken as usize);
+        assert_eq!(rig.text(&label), "Two");
+    }
+}
+
+// Catches a list of owners that the daemon tidied read as another window's change.
+#[gpui::test]
+fn a_folder_the_daemon_tidied_can_be_changed_again(cx: &mut TestAppContext) {
+    let mut rig = rig(Page::Folders, cx);
+    let held = rig.daemon.hold();
+    rig.daemon.overtakes(|view| {
+        view.thoughts.as_mut().unwrap().roots[0].orgs = "harbour, orchard".into();
+    });
+    let (orgs, target) = rig.form(|f, _| (f.shared[0].orgs.clone(), f.shared[0].target()));
+    for text in ["harbour,orchard, harbour", "harbour"] {
+        orgs.update(&mut rig.own, |field, cx| field.set(text.into(), cx));
+        rig.settings
+            .update(&mut rig.own, |s, cx| s.commit(&target, true, cx));
+    }
+    drop(held);
+    rig.draw();
+    let roots = rig.daemon.view().thoughts.unwrap().roots;
+    assert_eq!((roots[0].orgs.as_str(), rig.troubles()), ("harbour", 0));
 }
 
 // Catches half a path saved, and its folder made, because the user looked at another app.
