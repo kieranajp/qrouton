@@ -474,6 +474,31 @@ fn audit() -> String {
     text
 }
 
+const SOURCE: &str = r#"//! How long a refund waits before it is sent again.
+
+use std::time::Duration;
+
+/// Gives up after a day, because the provider forgets the key by then.
+const LIMIT: Duration = Duration::from_secs(24 * 60 * 60);
+
+pub struct Retry {
+    attempt: u32,
+    key: String,
+}
+
+impl Retry {
+    /// The wait before the next attempt, or nothing once it is time to stop.
+    pub fn wait(&self) -> Option<Duration> {
+        // One second, then twice as long each time.
+        let wait = Duration::from_secs(1) * 2u32.checked_pow(self.attempt)?;
+        (wait < LIMIT).then_some(wait)
+    }
+
+    pub fn header(&self) -> (&'static str, &str) {
+        ("Idempotency-Key", &self.key)
+    }
+}
+"#;
 const CODE: &str = "# Retry rules\n\nThe worker sends each event again until it lands.\n\n\
 ```go\n// Settle rounds once, at the end.\nfunc Settle(amount Money, tries int) (Money, error) {\n\tif tries > 24 {\n\t\treturn nil, errors.New(\"gave up\")\n\t}\n\n\treturn amount.RoundHalfEven(2), nil\n}\n```\n\n\
 The page asks for the same thing:\n\n\
@@ -615,6 +640,39 @@ fn pointed_note() {
         view
     };
     draw("document-file", &sizes, None, file, |_, _, _| ());
+}
+
+/// A source file with a match, with a selection and with a line the agent points at.
+#[test]
+#[ignore]
+fn source_file() {
+    let sizes = [SIZES[1], SIZES[4]];
+    let file = |line: i32| {
+        move || {
+            let mut view = reading("", "", "src/refunds/retry.rs", SOURCE);
+            let doc = Arc::make_mut(view.documents.get_mut("page").unwrap());
+            (doc.format, doc.line, doc.to) = (String::new(), line, line + i32::from(line > 0));
+            view.surfaces.tabs[1].format = String::new();
+            view.surfaces.tabs[1].label = "retry.rs".into();
+            view
+        }
+    };
+    draw("source", &sizes, None, file(0), |_, _, _| ());
+    draw("source-found", &sizes, None, file(0), |this, window, cx| {
+        this.run(Intent::Find("page".into()), window, cx);
+        this.paste_text(&this.address(), "attempt", cx);
+    });
+    draw("source-pointed", &sizes[..1], None, file(5), |_, _, _| ());
+    draw(
+        "source-selected",
+        &sizes[..1],
+        None,
+        file(0),
+        |this, _, cx| {
+            this.reader
+                .update(cx, |pane, cx| pane.change(cx, |ws| ws.select_all("page")));
+        },
+    );
 }
 
 /// Code in a page, in a spec's decision and in an open research section.
