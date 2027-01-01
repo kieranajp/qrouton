@@ -56,6 +56,27 @@ func TestAnUntitledDocumentWithNoNumberShowsItsFilename(t *testing.T) {
 	}
 }
 
+// Catches a document that calls itself Untitled losing that title to its filename.
+func TestADocumentTitledUntitledKeepsItsTitle(t *testing.T) {
+	dir := sessionDir(t, t.TempDir(), session.Manifest{Slug: "named"})
+	for name, text := range map[string]string{
+		"heading.md": "# Untitled\n",
+		"front.md":   "---\ntitle: Untitled\n---\nBody\n",
+	} {
+		sessionDoc(t, dir, name, time.Now())
+		if err := os.WriteFile(filepath.Join(sessionpaths.Thoughts(dir), name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var reader Reader
+	for range 2 {
+		docs := reader.Read(dir).Documents
+		if len(docs) != 2 || docs[0].Title != "Untitled" || docs[1].Title != "Untitled" {
+			t.Fatalf("documents = %+v", docs)
+		}
+	}
+}
+
 // Catches nested media dropped, a folder without media listed, or the loose
 // files merged with a real folder called Unsorted.
 func TestGalleriesAreTheAssetFoldersThenTheLooseMedia(t *testing.T) {

@@ -23,7 +23,7 @@ type titleScan struct {
 	previous, next map[string]cachedTitle
 }
 
-// title also says whether the document is a slide deck.
+// title is empty for a document without one. It also says whether the document is a slide deck.
 func (s *titleScan) title(root *os.Root, path, key string, info fs.FileInfo) (string, bool) {
 	if old, ok := s.previous[key]; ok && old.info.Size() == info.Size() && old.info.ModTime() == info.ModTime() && os.SameFile(old.info, info) {
 		s.next[key] = old
@@ -31,16 +31,16 @@ func (s *titleScan) title(root *os.Root, path, key string, info fs.FileInfo) (st
 	}
 	file, err := root.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return untitled, false
+		return "", false
 	}
 	defer file.Close()
 	opened, err := file.Stat()
 	if err != nil || !opened.Mode().IsRegular() || !os.SameFile(opened, info) {
-		return untitled, false
+		return "", false
 	}
 	prefix, err := io.ReadAll(io.LimitReader(file, titlePrefixLimit))
 	if err != nil {
-		return untitled, false
+		return "", false
 	}
 	text := strings.ToValidUTF8(string(prefix), "�")
 	read := cachedTitle{opened, documentTitle(text), markdown.Marp(text)}
@@ -61,5 +61,5 @@ func documentTitle(text string) string {
 			return title
 		}
 	}
-	return untitled
+	return ""
 }

@@ -493,8 +493,11 @@ func documentsUnder(home, dir, prefix string, scan *titleScan, name func(string)
 			if deck && kind == KindNote {
 				kind = KindSlides
 			}
-			if title == untitled && id == "" {
-				title = strings.TrimSuffix(entry.Name(), filepath.Ext(entry.Name()))
+			if title == "" {
+				title = untitled
+				if id == "" {
+					title = strings.TrimSuffix(entry.Name(), filepath.Ext(entry.Name()))
+				}
 			}
 		}
 		out = append(out, Document{
