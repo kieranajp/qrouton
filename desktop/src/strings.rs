@@ -233,8 +233,9 @@ pub const DISCARD_CLOSE: &str = "Discard and close";
 pub const DISCARD_SWITCH: &str = "Discard and switch";
 pub const DISCARD_RESTART: &str = "Discard and restart";
 pub const CONFIRM_SEND: &str = "Send and press Enter?";
-pub const TAKE_AND_SEND_DETAIL: &str = "This takes control of the provider terminal and submits any unfinished input. Clear any terminal draft first.";
-pub const SEND_DETAIL: &str = "This submits any unfinished input. Clear any terminal draft first.";
+pub const TAKE_AND_SEND_DETAIL: &str = "Another window has the agent’s terminal, and this takes it over. Any unfinished text there is sent too, so clear it first.";
+pub const SEND_DETAIL: &str =
+    "Any unfinished text in the agent’s terminal is sent too, so clear it first.";
 pub const SEND: &str = "Send";
 pub const STOP_DETAIL: &str =
     "The process in this terminal will stop. The session and other tabs stay open.";

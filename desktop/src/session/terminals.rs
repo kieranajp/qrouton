@@ -214,7 +214,7 @@ impl Terminals {
                 {
                     return Ok(());
                 }
-                if let Some(target) = self.user_target(conn, view, &source).await? {
+                if let Some(target) = self.take(conn, view, &source).await? {
                     self.send(conn, view, scope, target, request);
                 }
                 return Ok(());
@@ -334,11 +334,24 @@ impl Terminals {
         view: &mut View,
         source: &Target,
     ) -> Result<Option<Target>, Status> {
-        if self.active != source.id
-            || !self
-                .cache
-                .get(&source.id)
-                .is_some_and(|t| t.pane.accepts_input() && t.pane.accepts_source(source))
+        if self.active != source.id {
+            view.notice = Some(strings::CANCELLED.into());
+            return Ok(None);
+        }
+        self.take(conn, view, source).await
+    }
+
+    /// Takes control of a terminal, and leaves the keyboard where it is.
+    async fn take(
+        &mut self,
+        conn: &mut impl TerminalRpc,
+        view: &mut View,
+        source: &Target,
+    ) -> Result<Option<Target>, Status> {
+        if !self
+            .cache
+            .get(&source.id)
+            .is_some_and(|t| t.pane.accepts_input() && t.pane.accepts_source(source))
         {
             view.notice = Some(strings::CANCELLED.into());
             return Ok(None);
@@ -602,7 +615,8 @@ impl Terminals {
                     let pane = &self.cache[&target.id].pane;
                     pane.ready() && pane.screen.lock().unwrap().mouse_epoch == report.epoch
                 }
-                Input::Guide(..) => true,
+                // These go to the agent wherever the keyboard is.
+                Input::Send(..) | Input::Guide(..) => true,
                 _ => input.background() || self.active == target.id,
             }
     }
@@ -1097,6 +1111,51 @@ pub(super) mod tests {
         let result = terms.written().await;
         terms.finish_write(&rpc, &mut view, result);
         assert_eq!(view.notice, None);
+    }
+
+    // Catches Send refusing while a shell has the keyboard, going to that shell, or moving the
+    // keyboard. The agent's terminal is this window's in one case and another's in the other.
+    #[tokio::test]
+    async fn a_send_reaches_the_agent_while_a_shell_has_the_keyboard() {
+        for ours in [true, false] {
+            let (mut terms, mut view, mut rpc) = review_fixture();
+            if !ours {
+                let provider = terms.cache.get_mut("provider").unwrap();
+                provider.release();
+                provider.pane.started = true;
+                rpc.takeover = Some(v1::AcquireControlResponse {
+                    generation: grant().generation,
+                    revision: grant().revision,
+                });
+            }
+            terms.active = "tab".into();
+            terms.publish(&mut view);
+            let target = view.send_target().unwrap().clone();
+            let (mut commands, _, _task) = channels(
+                std::path::PathBuf::new().into(),
+                crate::session::Mode::Fixture,
+            );
+            let (actions, mut sent) = mpsc::channel(1);
+            commands.actions = actions;
+            let mut receipt = commands.review(&view, "review", Review::Send(target));
+            let cmd = sent.try_recv().unwrap();
+            terms
+                .action(&mut rpc, &mut view, cmd.scope, cmd.action)
+                .await
+                .unwrap();
+            assert_eq!(terms.active, "tab");
+            assert!(receipt.try_recv().is_err(), "answered early");
+            let (data, reply) = rpc
+                .writes
+                .lock()
+                .unwrap()
+                .pop_front()
+                .expect("nothing was sent");
+            // The stand-in checks that it is for the agent's terminal.
+            assert_eq!(data, b"Send");
+            reply.send(Ok(())).unwrap();
+            assert!(receipt.await.unwrap().is_ok());
+        }
     }
 
     // Catches a request sent without control, or a refusal reported as maybe sent.
@@ -1793,16 +1852,12 @@ impl View {
     }
 
     pub(crate) fn send_target(&self) -> Result<&Target, &'static str> {
-        let provider = self
-            .panes
+        self.panes
             .iter()
             .find(|p| {
                 p.target.id == self.chrome.terminal && !p.target.lifetime.is_empty() && p.ready()
             })
-            .ok_or("Provider unavailable")?;
-        if self.active != provider.target.id {
-            return Err("Focus the provider terminal to send");
-        }
-        Ok(&provider.target)
+            .map(|p| &p.target)
+            .ok_or("The agent isn’t running")
     }
 }
