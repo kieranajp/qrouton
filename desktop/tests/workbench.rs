@@ -1663,7 +1663,7 @@ async fn concurrent_review_preserves_drafts_rejects_stale_saves_and_sends_only_w
     assert_eq!(
         std::fs::read_to_string(captured).unwrap(),
         format!(
-            "\x1b[200~I've answered the design questions in {}. Please fold them into Decisions.\x1b[201~\n",
+            "\x1b[200~[qrouton] The user has answered the design questions in {}. Please fold them into Decisions.\x1b[201~\n",
             doc.source
         )
     );
@@ -1697,12 +1697,12 @@ async fn concurrent_review_preserves_drafts_rejects_stale_saves_and_sends_only_w
         (
             "A1",
             "accept",
-            "I've triaged the findings in thoughts/shared/audits/A1-retries.md. Please plan the accepted findings.",
+            "[qrouton] The user has triaged the findings in thoughts/shared/audits/A1-retries.md, and asks you to plan the accepted ones.",
         ),
         (
             "T1",
             "done",
-            "I've updated the todos in thoughts/shared/todos/T1-launch.md.",
+            "[qrouton] The user has updated the todos in thoughts/shared/todos/T1-launch.md.",
         ),
     ] {
         let (opened, id) = observer.review_document(code).await;

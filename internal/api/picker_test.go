@@ -81,7 +81,7 @@ func TestGuidedConfirmTypesOneLineAndOneEnterAndEveryWindowSeesTheWait(t *testin
 	if err := confirm(grant.GetGeneration()); err == nil || !strings.Contains(err.Error(), core.ErrSwitching.Error()) {
 		t.Fatalf("a second confirm = %v", err)
 	}
-	if text := got(); !strings.HasPrefix(text, draft+"\x1b[200~Please write a summary") || strings.Count(text, "\r") != 1 {
+	if text := got(); !strings.HasPrefix(text, draft+"\x1b[200~[qrouton] The user pressed Switch to guided.") || strings.Count(text, "\r") != 1 {
 		t.Fatalf("typed %q", text)
 	}
 
