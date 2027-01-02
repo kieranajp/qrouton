@@ -2705,7 +2705,7 @@ fn send_enter_cancels_even_on_send_and_changed_provider_invalidates_held_space(
         dialog["description"]
             .as_str()
             .unwrap()
-            .contains("unfinished input")
+            .contains("unfinished text")
     );
     // Sending loses nothing, so its key is the main one and comes last.
     let (keep, send) = (cx.debug_bounds("keep"), cx.debug_bounds("confirm-send"));

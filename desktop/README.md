@@ -359,7 +359,8 @@ until you press Escape or click where to type.
 
 Saving never types into the terminal. **Send answers**, **Plan the
 accepted fixes** and **Tell the agent** each ask before sending a fixed
-line to the provider. Clear unfinished input before confirming. Enter
+line to the agent, whichever terminal has the keyboard. Clear unfinished
+text in the agent’s terminal before confirming. Enter
 cancels the prompt. After an unconfirmed Send, check the conversation
 before trying again. **Tell the agent** stays disabled until the saved
 list differs from the initial list or the last confirmed update.
