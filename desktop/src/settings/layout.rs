@@ -421,6 +421,7 @@ impl Render for Settings {
                         id: "discard-settings",
                         action: Some(strings::DISCARD),
                         safe: strings::KEEP_EDITING,
+                        destroys: true,
                     },
                     None,
                     |action| {

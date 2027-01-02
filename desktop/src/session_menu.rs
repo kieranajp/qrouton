@@ -81,6 +81,7 @@ impl Request {
             id: "apply-session",
             action: Some(action),
             safe: "Cancel",
+            destroys: true,
         }
     }
 }

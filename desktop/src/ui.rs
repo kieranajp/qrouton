@@ -1900,6 +1900,8 @@ pub struct Prompt {
     /// Missing where there is nothing left to do but close it.
     pub action: Option<&'static str>,
     pub safe: &'static str,
+    /// Whether going ahead stops or loses something.
+    pub destroys: bool,
 }
 
 impl Prompt {
@@ -1910,6 +1912,7 @@ impl Prompt {
             id: "stop",
             action: Some(strings::STOP_AND_CLOSE),
             safe: strings::KEEP_OPEN,
+            destroys: true,
         }
     }
 }
@@ -1953,7 +1956,21 @@ pub fn confirmation(
         id,
         action,
         safe,
+        destroys,
     } = prompt;
+    let (go, stay) = if destroys {
+        (Button::Danger, Button::Strong)
+    } else {
+        (Button::Primary, Button::Neutral)
+    };
+    let action = action.map(|action| confirm(Control::button(id, action, go)));
+    let keep = keep(Control::button("keep", safe, stay));
+    // The stronger key comes last.
+    let (first, last) = if destroys {
+        (action, Some(keep))
+    } else {
+        (Some(keep), action)
+    };
     dialog(column(), "confirm", title.clone(), Edge::Crust, scale)
         .role(Role::AlertDialog)
         .aria_description(detail.clone())
@@ -1973,8 +1990,8 @@ pub fn confirmation(
                 .gap(units(8.))
                 .justify_end()
                 .flex_wrap()
-                .children(action.map(|action| confirm(Control::button(id, action, Button::Danger))))
-                .child(keep(Control::button("keep", safe, Button::Strong))),
+                .children(first)
+                .children(last),
         )
 }
 

@@ -771,6 +771,25 @@ fn round_trip_between_owned_grids_expires_paste_and_preedit_even_when_updates_co
     assert_ne!(cx.debug_bounds("grid-job").unwrap().size, job.size);
 }
 
+// Catches a question about a shell with nothing in it, or none about one that is busy.
+#[gpui::test]
+fn an_idle_shell_closes_at_once_and_a_busy_one_asks(cx: &mut TestAppContext) {
+    let (_root, sender, cx) = running_job(cx);
+    for (status, asks) in [("running", true), ("idle", false)] {
+        sender.send_modify(|view| {
+            let tab = view.surfaces.tabs.iter_mut().find(|tab| tab.id == "job");
+            tab.unwrap().status = status.into();
+        });
+        cx.run_until_parked();
+        click(cx, "close-job");
+        tree(cx);
+        assert_eq!(cx.debug_bounds("stop").is_some(), asks, "{status}");
+        if asks {
+            press(cx, "escape");
+        }
+    }
+}
+
 #[gpui::test]
 fn confirmation_starts_safe_and_enter_keeps_the_process_even_after_tab(cx: &mut TestAppContext) {
     let (root, _sender, cx) = running_job(cx);
@@ -2688,6 +2707,9 @@ fn send_enter_cancels_even_on_send_and_changed_provider_invalidates_held_space(
             .unwrap()
             .contains("unfinished input")
     );
+    // Sending loses nothing, so its key is the main one and comes last.
+    let (keep, send) = (cx.debug_bounds("keep"), cx.debug_bounds("confirm-send"));
+    assert!(keep.unwrap().right() < send.unwrap().left());
     cx.simulate_keystrokes("tab");
     assert_eq!(focused(cx), "Send");
     press(cx, "enter");

@@ -129,7 +129,8 @@ If a block needs a fourth level, it holds too much. Split it or move something o
 - One blue button per view. Settings has none, because nothing there is the point of the screen.
 - It sits in the footer at the left of a document pane, next to a short sentence saying what it will do. It sits at the bottom right of a dialog, last.
 - When it can’t be used yet, it dims and the sentence beside it says why: “Nothing accepted yet”.
-- In a dialog that destroys something there is no blue button. The safe choice is the stronger key and the destructive one is a plain key with red text.
+- In a dialog that destroys something there is no blue button. The safe choice is the stronger key and the destructive one is a plain key with red text. A dialog that only asks, such as the one before **Send**, loses nothing. It has the blue button as usual and no red.
+- Closing a shell asks only while something is running in it.
 
 ## Density
 

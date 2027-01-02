@@ -187,6 +187,7 @@ impl Request {
                 words::CLEAN_UP
             }),
             safe: words::KEEP_IT,
+            destroys: true,
         };
         match &self.clean.stage {
             Stage::Asking => (),
