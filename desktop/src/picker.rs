@@ -1,4 +1,4 @@
-use crate::session::Rpc;
+use crate::{machine::Machine, session::Rpc, strings};
 use qrouton_rpc::v1::{
     self, picker_service_client::PickerServiceClient,
     repository_service_client::RepositoryServiceClient,
@@ -18,13 +18,13 @@ fn same_release(client: &str, daemon: &str) -> bool {
 }
 
 /// Refuses a daemon that may not check the summary before it replaces the agent.
-pub(crate) fn check_release(client: &str, daemon: &str) -> Result<(), Status> {
+pub(crate) fn check_release(client: &str, daemon: &str, on: &Machine) -> Result<(), Status> {
     if same_release(client, daemon) {
         return Ok(());
     }
-    Err(Status::failed_precondition(
-        "Switching to guided requires matching desktop and workbench builds to verify the outgoing summary.",
-    ))
+    Err(Status::failed_precondition(strings::guided_mismatch(
+        on.host(),
+    )))
 }
 impl Picker {
     pub fn pending(chrome: &v1::ChromeFields) -> Option<Self> {
@@ -63,7 +63,11 @@ impl Picker {
 
     pub async fn confirm(self, rpc: Rpc, input: v1::PickerInput) -> Result<(), Status> {
         if !self.request.is_empty() {
-            check_release(crate::session::DESKTOP.build, &rpc.identity.build)?;
+            check_release(
+                crate::session::DESKTOP.build,
+                &rpc.identity.build,
+                &rpc.machine,
+            )?;
         }
         check_picks(&rpc, &input.repos).await?;
         if !rpc.active() {

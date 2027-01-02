@@ -86,8 +86,18 @@ var internalCommand = &cli.Command{
 	Usage:       internalUsage,
 	Description: internalDescription,
 	Hidden:      true,
-	Subcommands: append([]*cli.Command{agentcmd.Command, mcpcmd.Command, agenteventcmd.EventCommand, agenteventcmd.NoticeCommand, shellcmd.Command, relaycmd.Command, linkProcessCommand, hostscmd.Command, daemonCommand},
+	Subcommands: append([]*cli.Command{agentcmd.Command, mcpcmd.Command, agenteventcmd.EventCommand, agenteventcmd.NoticeCommand, shellcmd.Command, relaycmd.Command, linkProcessCommand, hostscmd.Command, daemonCommand, buildCommand},
 		onlyWithService(environmentcmd.Command)...),
+}
+
+// buildCommand lets make give the window the label this program will compare it with.
+var buildCommand = &cli.Command{
+	Name:  buildCommandName,
+	Usage: buildUsage,
+	Action: func(c *cli.Context) error {
+		_, err := fmt.Fprintln(c.App.Writer, api.Build(version))
+		return err
+	},
 }
 
 func onlyWithService(commands ...*cli.Command) []*cli.Command {

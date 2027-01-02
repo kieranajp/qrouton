@@ -1114,7 +1114,7 @@ impl Dialog {
     }
 
     fn ask(&mut self, build: &str, cx: &mut Context<Self>) {
-        if let Err(error) = check_release(build, &self.rpc.identity.build) {
+        if let Err(error) = check_release(build, &self.rpc.identity.build, &self.rpc.machine) {
             self.error = error.message().into();
             return;
         }

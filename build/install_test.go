@@ -52,3 +52,33 @@ func TestInstallReplacesTheOldCommandAndUninstallLeavesNothing(t *testing.T) {
 	run("install", "bin/qrouton", "lib/qrouton", "lib/qrouton/qrouton-window")
 	run("uninstall")
 }
+
+// Catches a window built under another label than the launcher's, which refuses to switch to guided.
+func TestTheWindowTakesTheLaunchersLabel(t *testing.T) {
+	checkout, tools := t.TempDir(), t.TempDir()
+	makefile, err := os.ReadFile("../Makefile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, body := range map[string]string{
+		filepath.Join(checkout, "Makefile"):      string(makefile),
+		filepath.Join(checkout, "qrouton"):       "#!/bin/sh\n[ \"$*\" = 'internal build' ] && echo abc-123\n",
+		filepath.Join(checkout, "desktop", "ok"): "",
+		filepath.Join(tools, "cargo"):            "#!/bin/sh\nmkdir -p target/release && printf %s \"$QROUTON_BUILD\" > target/release/qrouton-window\n",
+	} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.CommandContext(t.Context(), "make", "-C", checkout, "-o", "build", "window-build")
+	cmd.Env = append(os.Environ(), "PATH="+tools+string(os.PathListSeparator)+os.Getenv("PATH"), "MAKEFLAGS=", "QROUTON_BUILD=")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("make window-build: %v\n%s", err, out)
+	}
+	if label, err := os.ReadFile(filepath.Join(checkout, "qrouton-window")); err != nil || string(label) != "abc-123" {
+		t.Fatalf("the window is labelled %q, %v", label, err)
+	}
+}

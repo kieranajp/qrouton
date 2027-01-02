@@ -869,7 +869,8 @@ fn a_mismatched_build_is_refused_before_control_is_taken(cx: &mut TestAppContext
     dialog.update(cx, |d, cx| d.ask("1.2.4", cx));
     bench.draw(cx);
     assert_eq!(bench.sent.take(), Vec::<String>::new());
-    assert!(dialog.read_with(cx, |d, _| d.busy.is_none() && d.error.contains("matching")));
+    assert!(dialog.read_with(cx, |d, _| d.busy.is_none()
+        && d.error == strings::guided_mismatch(None)));
 }
 
 // Catches a refusal that loses the picks, and a lost reply that reads as nothing sent.

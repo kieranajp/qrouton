@@ -143,6 +143,9 @@ const (
 	rehearsalSocket     = "daemon.sock"
 	windowBuildFlag     = "--build"
 
+	buildCommandName = "build"
+	buildUsage       = "print the label that qrouton-window must share"
+
 	notifySocketEnvVar = "NOTIFY_SOCKET"
 	notifyReady        = "READY=1"
 	configHomeEnvVar   = "XDG_CONFIG_HOME"

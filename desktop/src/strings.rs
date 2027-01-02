@@ -442,6 +442,15 @@ pub const GUIDED_DETAIL: &str = "Research, plan, then implement. You can read th
 pub const OPEN_DETAIL: &str = "No set workflow. You can switch to guided at any point.";
 pub const SWITCH_DETAIL: &str = "The agent starts a new conversation with a summary of this one, then researches and plans before it changes anything.";
 pub const SWITCH_WARNING: &str = "qrouton will send one line to the agent and press Enter. Send or clear any unfinished text there, and answer any question, first.";
+/// A restart moves only this computer's daemon to the window's version.
+pub fn guided_mismatch(host: Option<&str>) -> String {
+    match host {
+        None => "Restart qrouton to finish updating, then switch to guided.".into(),
+        Some(host) => format!(
+            "{host} has a different version of qrouton. Install the same one on both, then switch to guided."
+        ),
+    }
+}
 pub const ASKING_AGENT: &str = "Asking the agent…";
 pub const MAYBE_ASKED: &str =
     "The request may have been sent. Check the agent’s terminal before you try again.";

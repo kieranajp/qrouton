@@ -46,8 +46,10 @@ help:
 build:
 	CGO_ENABLED=0 go build -o $(BIN) .
 
-window-build:
-	cd desktop && QROUTON_BUILD="$${QROUTON_BUILD:-$$(git rev-parse HEAD)}" cargo build --locked --release
+# The launcher gives the label, as a changed checkout adds a digest of the launcher to it.
+window-build: build
+	label=$${QROUTON_BUILD:-$$(./$(BIN) internal build)} && \
+	cd desktop && QROUTON_BUILD="$$label" cargo build --locked --release
 	install -m 755 desktop/target/release/$(WINDOW) ./$(WINDOW).new
 	mv -f ./$(WINDOW).new ./$(WINDOW)
 
