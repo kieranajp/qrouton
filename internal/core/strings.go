@@ -100,10 +100,14 @@ const (
 	bugReportRetention        = 30 * time.Minute
 	bugReportPostTimeout      = 30 * time.Second
 
-	specAnswersInFormat = "I've answered the design questions in %s. Please fold them into Decisions."
-	auditTriageInFormat = "I've triaged the findings in %s. Please plan the accepted findings."
-	todoUpdatedFormat   = "I've updated the todos in %s."
-	summaryRequest      = "Please write a summary of this conversation in .qrouton/handoff.md: what the work is, what’s settled, what’s ruled out and what’s still open. qrouton then switches this session to guided, so don’t call escalate."
+	// typedByQrouton starts every line qrouton types, so an agent can tell it from the
+	// user's own words. workspace-windows.md explains it to them.
+	typedByQrouton = "[qrouton] "
+
+	specAnswersInFormat = typedByQrouton + "The user has answered the design questions in %s. Please fold them into Decisions."
+	auditTriageInFormat = typedByQrouton + "The user has triaged the findings in %s, and asks you to plan the accepted ones."
+	todoUpdatedFormat   = typedByQrouton + "The user has updated the todos in %s."
+	summaryRequest      = typedByQrouton + "The user pressed Switch to guided. Write a summary of this conversation in .qrouton/handoff.md: what the work is, what’s settled, what’s ruled out and what’s still open. qrouton makes the switch once it’s written, so don’t call escalate."
 	conversationSubmit  = "\r"
 	pasteStart          = "\x1b[200~"
 	pasteEnd            = "\x1b[201~"
