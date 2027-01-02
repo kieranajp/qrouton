@@ -670,7 +670,10 @@ impl Workbench {
         if self.view.can_close(id)
             && let Some(tab) = self.view.surfaces.tabs.iter().find(|t| t.id == id)
         {
-            if tab.kind == "terminal" && !matches!(tab.status.as_str(), "succeeded" | "failed") {
+            // The daemon calls a shell idle while nothing runs in it.
+            if tab.kind == "terminal"
+                && !matches!(tab.status.as_str(), "succeeded" | "failed" | "idle")
+            {
                 self.confirm_action(
                     Decision::Stop {
                         id: id.into(),
@@ -895,6 +898,7 @@ impl Workbench {
                         Leave::Swap(_) => strings::DISCARD_SWITCH,
                     }),
                     safe: strings::KEEP_EDITING,
+                    destroys: true,
                 },
                 Decision::Send { target, .. } => ui::Prompt {
                     title: strings::CONFIRM_SEND.into(),
@@ -906,6 +910,7 @@ impl Workbench {
                     id: "confirm-send",
                     action: Some(strings::SEND),
                     safe: strings::CANCEL,
+                    destroys: false,
                 },
             };
             let dialog = ui::confirmation(
